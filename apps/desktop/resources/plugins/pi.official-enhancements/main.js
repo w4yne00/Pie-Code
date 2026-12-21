@@ -7,7 +7,7 @@
  */
 
 "use strict";
-const { writeFile } = require("node:fs/promises");
+const { readFile, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
 const { createMemoryService } = require("./memory/service.js");
 const { MEMORY_COMPRESSION_PROMPT, memoryTool } = require("./memory/prompts.js");
@@ -41,6 +41,17 @@ function publishMemoryPolicyState(settings) {
       for (const key of ["aiReadEnabled", "aiWriteEnabled", "userEnabled", "projectEnabled"]) state[key] = settings[key] === true;
     }
     const path = join(await pi.plugin.getDataPath(), "memory-policy.json");
+    if (!state.enabled) {
+      let previous;
+      try {
+        previous = JSON.parse(await readFile(path, "utf8"));
+      } catch (error) {
+        if (error?.code === "ENOENT" || error instanceof SyntaxError) return;
+        console.error("[official-enhancements] memory policy read failed", error?.code);
+        return;
+      }
+      if (previous?.enabled !== true) return;
+    }
     await writeFile(path, JSON.stringify(state), { encoding: "utf8", mode: 0o600 });
   });
   policyPublications = publication.catch((error) => {
@@ -239,11 +250,10 @@ const TITLES_PER_MINUTE = 3;
 /**
  * What a fresh install runs with.
  *
- * The bundled copy is quieter than the marketplace build: naming a conversation
- * is on, because it costs one completion per session and asks nothing of the
- * user, while the next-message suggestion and the prompt rewrite are opt-in —
- * they spend a completion on every turn or every draft, and a fresh install
- * should not spend completions nobody asked for. All three are switched in the
+ * The bundled copy starts quieter than the marketplace build: naming a
+ * conversation, next-message suggestions, and the prompt rewrite are all
+ * opt-in, because a fresh install should not spend completions nobody asked
+ * for. All three are switched in the
  * plugin's own window, which is the only settings surface — nothing is declared
  * in `contributes.settings`, so the host's generated settings sheet never shows
  * a second, competing copy of these values.

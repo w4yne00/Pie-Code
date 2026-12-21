@@ -88,6 +88,7 @@ test("bundled Enhancements makes no model request until each capability is enabl
   const memoryState = await invoke("memory.state");
   assert.equal(memoryState.ok, true, JSON.stringify(memoryState));
   assert.equal(memoryState.settings.enabled, false);
+  await assert.rejects(readFile(join(dataDir, "plugins", "data", id, "memory-policy.json"), "utf8"), { code: "ENOENT" });
   const findMemory = () => runtime.getTools().find((tool) => tool.pluginId === id && tool.name === "memory");
   assert.equal(findMemory(), undefined);
   await assert.rejects(transform(), { code: "ENHANCEMENT_DISABLED" });
