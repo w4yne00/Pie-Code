@@ -20,6 +20,7 @@ const modesApi = await import("../src/features/modes/modes-api.ts");
 const settingsModel = await import("../src/features/modes/modes-settings-model.ts");
 const planning = await import("../src/stores/helpers/planning-projection.ts");
 const safety = await import("../src/lib/remote-session-safety.ts");
+const suggestionMessage = await import("../src/lib/composer-suggestion-message.ts");
 
 const t = (key) => `t:${key}`;
 
@@ -309,6 +310,7 @@ function loadApi(bridge) {
   const imports = {
     "@pi-desktop/shared": shared,
     "./plan-history": { projectPlanHistory: (messages) => messages },
+    "./composer-suggestion-message": suggestionMessage,
     "./remote-session-safety": safety,
     "./remote-ipc-safety": { guardRemoteInvocation() {} },
   };

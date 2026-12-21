@@ -114,7 +114,7 @@ export function registerPluginUiIpc({
     async (
       event,
       payload:
-        | { requestId?: unknown; shown?: unknown; reason?: unknown; revision?: unknown }
+        | { requestId?: unknown; shown?: unknown; reason?: unknown; revision?: unknown; action?: unknown; retained?: unknown }
         | null,
     ) => {
       registrar.assertMainWindowSender(event);
@@ -132,6 +132,8 @@ export function registerPluginUiIpc({
       settleComposerSuggestion({
         requestId,
         shown: payload?.shown === true,
+        ...(payload?.action === "regenerate" ? { action: "regenerate" } : {}),
+        ...(payload?.retained === true ? { retained: true } : {}),
         ...(reason ? { reason } : {}),
         ...(revision ? { revision } : {}),
       });

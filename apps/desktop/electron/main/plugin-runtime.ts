@@ -5707,6 +5707,7 @@ export class PluginRuntime {
         getCapabilities: async () => ({
           sessionUserMessagePersisted: loaded.permissions.has("session.observe"),
           composerSuggestionCandidates: true,
+          composerSessionSuggestions: true,
         }),
         getAppearance: async () =>
           this.services.getAppearance?.() ?? {

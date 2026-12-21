@@ -5421,6 +5421,6 @@ See ADR 0344.
 
 ## Bundled Official Enhancements defaults
 
-- Enable only generated session titles on first use. Keep next-message
-  suggestions, prompt enhancement, and AI memory opt-in. Preserve explicit
-  settings and keep the deterministic fallback and manual-title protections.
+- Keep generated session titles, next-message suggestions, prompt enhancement,
+  and AI memory off on first use. Preserve explicit settings and keep the
+  deterministic fallback and manual-title protections.

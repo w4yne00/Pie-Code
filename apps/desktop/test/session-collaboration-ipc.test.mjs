@@ -95,6 +95,7 @@ function rendererApi(invoke) {
   });
   const { api } = load("../src/lib/api.ts", {
     "@pi-desktop/shared": shared,
+    "./composer-suggestion-message": load("../src/lib/composer-suggestion-message.ts", {}),
     "./plan-history": load("../src/lib/plan-history.ts", {}),
     "./remote-ipc-safety": load("../src/lib/remote-ipc-safety.ts", {
       "@pi-desktop/shared": shared,

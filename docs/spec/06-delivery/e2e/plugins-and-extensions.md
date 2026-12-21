@@ -3885,8 +3885,11 @@ registry-only installation and credential isolation.
 - **Preconditions**: A fresh Desktop profile with bundled Official Enhancements
   and a ready model. Use a synthetic completion provider in automated tests.
 - **Steps**: Open the Enhancements settings, complete a turn in a new session,
-  then switch titles off and prompt enhancement on. Reload the plugin.
-- **Expected**: Only titles start enabled; the first completed turn can replace
+  enable automatic titles, complete another turn, then switch titles off and
+  prompt enhancement on. Reload the plugin.
+- **Expected**: Automatic titles, next-message suggestions, prompt enhancement,
+  and AI memory start disabled, so the first completed turn makes no extra
+  model request. After explicit enablement the next completed turn can replace
   the fallback title without reading the full transcript, offering a suggestion,
   or recalling memory. A manual name wins. Explicit settings survive reload.
 - **Specs linked**: `04-ux/08-component-spec.md` §3.4; ADR 0323.
@@ -3894,6 +3897,31 @@ registry-only installation and credential isolation.
 - **Milestone**: M6+.
 - **Status**: Plugin-process coverage in
   `apps/desktop/test/bundled-official-enhancements.test.mjs`.
+
+## E2E-PLUGIN-bundled-enhancements-memory-and-suggestions
+
+- **Preconditions**: Isolated profile and a loopback completion provider. Enable
+  memory and AI recall, seed a synthetic preference, and enable three follow-ups
+  with both controls. Keep AI writes off for the recall path.
+- **Steps**: Ask about the preference. Inspect the provider request and tool
+  response. Select the second suggestion in the left `composerControl` slot,
+  switch sessions and return, refresh, then accept.
+- **Expected**: Recall guidance, not memory bodies or save instructions, reaches
+  the system prompt. A real tool invocation returns the matching fact. One
+  completion yields three lines. The other session shows none of them; return
+  restores the selected line at no cost. Refresh replaces the group once.
+  Accept fills only the draft and creates no user message.
+- **Additional checks**: With memory off there is no memory tool or policy.
+  Enable writes in Agent, save and delete a fact, and verify Plan and Goal
+  cannot write. Reach the capacity threshold, compact and reload: the reduced
+  level and pending write survive together. A rejected summary must leave
+  the original file unchanged. Prompt enhancement preserves the user's goal,
+  scope, negations and approval boundaries; a custom template still wins.
+- **Coverage**: `node scripts/e2e-plugin-ui-slots.mjs --enhancements` (Electron
+  recall and slot journey, repeat with `--memory-off` to verify exclusion),
+  `apps/desktop/test/bundled-official-enhancements.test.mjs`
+  (process lifecycle and compaction), and upstream plugin contract tests.
+- **Specs linked**: `07-plugins/03-plugin-api.md`, `07-plugins/16-trusted-extensions.md`.
 
 ## E2E-1175: A plugin suggestion rides in the Composer placeholder and is taken with Tab
 
