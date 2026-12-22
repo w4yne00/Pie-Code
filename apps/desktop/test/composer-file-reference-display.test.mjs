@@ -59,9 +59,9 @@ test("accepted files become compact references while directories keep completion
   assert.match(composer, /function isPersistedScratchReference\(path: string\)/);
   assert.match(
     composer,
-    /Boolean\(fileReference\.plugin\) \|\|[\s\S]*?fileReference\.kind === "session" \|\|[\s\S]*?isPersistedScratchReference\(fileReference\.path\)/,
+    /reference\.plugin \|\| reference\.kind === "session" \|\|[\s\S]*?!reference\.lineRange && isPersistedScratchReference\(reference\.path\)/,
   );
-  assert.match(composer, /kept = current\.filter\(survives\)/);
+  assert.match(composer, /draftAfterWorkspaceChange\(source, current,/);
   assert.doesNotMatch(
     composer,
     /current\.filter\(\(fileReference\) => Boolean\(fileReference\.token\)\)/,
@@ -80,7 +80,7 @@ test("composer renders atomic inline chips and serializes paths on send", () => 
   // A file chip's title is its path; a plugin mark's is its plugin.
   assert.match(
     composer,
-    /isPluginMark\(reference\)\s*\? \(reference\.plugin\?\.pluginId \?\? ""\)\s*: reference\.kind === "agent"\s*\? `@\$\{reference\.path\}`\s*: reference\.path/,
+    /isPluginMark\(reference\)\s*\? \(reference\.plugin\?\.pluginId \?\? ""\)\s*: composerMentionText\(reference\) \?\? reference\.path/,
   );
   assert.match(composer, /chip\.title = origin/);
   assert.match(

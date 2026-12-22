@@ -91,22 +91,24 @@ with sessions is omitted from `detachedPaths` and remains readable as a standalo
 legacy group; removing a root from group membership never deletes sessions or files.
 Existing path projects are projected as legacy single-root groups at read time;
 their path-scoped memory and filesystem instructions remain readable.
-Replacing the sole root of a legacy or stored single-root group is an explicit
-project relocation, not a detach, only when the old root no longer exists on
-disk. The host retains the original project id and updates its canonical path
-in the same transaction as the group edit, moves the old path's
-`projectMemory` key and bound scheduled-task `workspacePath`, and absorbs only
-an empty target project row. Existing chats and scheduled tasks therefore
-retain their owner. A target that already owns chats, tasks, or memory blocks
-the edit without changing either project. When the old root still exists, the
-edit is an ordinary swap: the old project keeps its chats, tasks, and memory
-and stays readable as a standalone project. The two-step repair (#1869) is
-covered too: after the replacement was first saved next to the missing root,
-an edit that leaves only the replacement relocates the missing root's project
-onto it when exactly one removed root is missing on disk and owns chats, tasks,
-or memory and the replacement's project owns none; the stored group id is kept.
-Otherwise, and for removed roots that still exist, multi-root detachment keeps
-the existing standalone-project behavior.
+
+Replacing a missing sole local root with one new folder keeps the original
+project row and its session and task ownership. The host updates the canonical
+path, moves path-scoped project memory and bound scheduled-task workspace paths
+(including recognizable legacy aliases), and records the sidebar move in the
+same transaction as the group update. Shared group memory and instructions stay
+with the stored group ID. A legacy group's projected ID
+follows its new path. An uncustomized row at the exact destination can be
+replaced only if it has no independent data. Another project or its path
+alias, destination project memory, project-specific settings, and bound
+tasks are not merged. Running source turns or admitted scheduled runs block the
+edit, including an unbound task already running in the project. The edit is
+also refused when it would strand isolated Git sessions or discard
+project-specific MCP or Skill state. Only a complete scan may prune disabled
+project capability state; unavailable or unreadable definitions are not
+confirmed deletions.
+This is an explicit edit, not a startup migration; the schema is unchanged.
+
 5. **Plan/Goal checkpoints are immutable host artifacts** with recorded path,
    hash, and size; the existing approval row also carries execution fields.
    Startup interruption is the process-epoch fence and no work is replayed.
@@ -577,6 +579,7 @@ type SidebarPreferences = {
     order?: number; // renderer-local manual order
   }>;
   projectMeta: Record<string, {
+    name?: string;
     pinned?: boolean;
     archived?: boolean;
     collapsed?: boolean;
@@ -588,6 +591,7 @@ type SidebarPreferences = {
     archived: boolean;
   };
   openProjectPaths: string[];
+  projectRelocationSequence?: number;
 };
 ```
 
@@ -603,6 +607,10 @@ type SidebarPreferences = {
   Without a backup, migrate a valid legacy cache, including an explicitly empty
   tab list. Only if neither copy is valid, recover registered Projects from
   `projects.list`. Existing valid layouts never reopen intentionally closed tabs.
+- A pending move follows the project path in retained tabs and project metadata.
+  Its sequence is stored with the layout; Main only acknowledges it after the
+  backup is durable. Restart or a later move replays still-pending entries in
+  order, skipping those the backup already includes.
 - An unreadable backup must not be replaced with empty startup state; a failed
   catalog read must not persist an empty recovery result. Writes are limited to
   2 MiB, flushed and atomically renamed through dedicated trusted-Main-frame IPC.
@@ -703,6 +711,7 @@ CREATE TABLE models (
   deprecated        INTEGER NOT NULL DEFAULT 0,
   discovery_state   TEXT CHECK (discovery_state IN ('published', 'unlisted')),
   updated_at        INTEGER NOT NULL,
+  reported_context_window INTEGER,
   PRIMARY KEY (provider_id, model_id)
 ) WITHOUT ROWID;
 ```
@@ -722,6 +731,13 @@ unknown. No provider configuration, credentials, sessions, or turns are changed.
 Configured missing rows retain an `unlisted` marker across restart; an endpoint
 change clears it. Older apps refuse the newer schema rather than interpreting
 it incorrectly; rollback requires the pre-migration backup.
+
+Schema v34 adds nullable `reported_context_window`, separate from the enriched
+display limit in `context_window`. The Host verifies `pi.sqlite.v33.bak` before
+adding the column transactionally. Existing cache rows retain their display
+data and have no trusted report until refreshed. To roll back, restore the
+pre-upgrade profile, including transcripts and other files outside SQLite;
+the v33 database backup alone is not a full profile backup.
 
 ### 4.5 sessions
 
@@ -2004,12 +2020,37 @@ and host error, so one unclassifiable head cannot starve every session's writes
 (D656). A restarted host is a new generation and retries the head at once.
 Quarantined appends are never replayed automatically, and `session.delete`
 drops that session's quarantined appends too.
+Before archiving, the outbox saves the rejected snapshot, reason, timestamp,
+and a unique transfer ID in a recovery-only row in the queue file. It removes
+that row only after the archive commits. A later flush can finish an interrupted
+transfer after restart, even without a live host. The ID distinguishes an
+already archived transfer from an independent append with the same message key.
+Both files remain JSON arrays and legacy appends and archives still load. Pending
+transfers are wrapped so older builds reject the queue without replaying or
+overwriting it. Use the newer build to finish outstanding transfers before
+downgrading; a queue without pending transfers keeps the original format.
+
+If a same-key update arrives during the final host attempt, the committed
+queue retains the older snapshot and its last known refusal for recovery,
+but only the newer snapshot is eligible for host replay after an interruption.
+Without a newer snapshot, an interrupted attempt whose outcome was not
+committed can still be retried normally. A failed strict drain ends the final
+attempt and leaves the latest same-key snapshot eligible for host replay without
+archiving the superseded snapshot. If the archive cannot be read or written due
+to a filesystem error, the outbox logs it and retains pending transfers without
+blocking later valid appends or treating them as undelivered history. Pending
+transfers share the 1024-entry enqueue capacity with active appends; one extra
+slot is reserved for a superseded in-flight snapshot. A full queue never evicts
+uncommitted recovery records to admit a new append.
+
 Every outbox and dead-letter snapshot, including an empty array, is written
 to its sibling temporary file before replacing the committed file by rename.
 Interrupted writes leave the previous committed snapshot readable; a failed
-replacement rejects the persistence operation instead of reporting success.
+active-queue replacement rejects the persistence operation.
 This prevents process termination during clearing from truncating recovery
 files. Existing corrupt files still fail closed without rewriting their bytes.
+Failed session cleanup keeps the affected records available for retry without
+replaying them while the same process can still finish the cleanup.
 When the 1024-entry cap remains
 full after a flush attempt, enqueue logs the rejected key/session and rejects;
 it does not report that entry as queued. Generic foreign-key errors are not
@@ -2122,6 +2163,10 @@ existing message/turn usage. `session.recordUsage` merges identities into the
 existing turn `usage_json`; no schema migration or historical rewrite is needed.
 Identified records are idempotent across event replay, outbox retries, tool results
 and parent/subagent rollups. Legacy token-only rows remain readable and additive.
+For the same operation and token total, a replay fills missing cache-read,
+cache-write, and reasoning counts without replacing explicit counts with missing
+values. The existing total-token and cost precedence still selects the snapshot;
+a later snapshot with a larger total replaces the older one as before.
 An unknown price is distinct from a known zero price; partial known costs remain
 on the individual operations. Late usage targets its captured turn and does not
 revive it or debit the currently active turn. Immediate nested parent and owning

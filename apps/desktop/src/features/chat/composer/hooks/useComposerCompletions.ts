@@ -226,64 +226,40 @@ export function useComposerCompletions({
       const references = fileReferencesRef.current;
       const request = { path };
       pendingFolder.current = request;
-      void api
-        .fsResolveRef(path, referenceSessionId || undefined, {
-          allowDirectory: true,
-        })
+      void api.fsResolveRef(path, referenceSessionId || undefined, { allowDirectory: true })
         .catch(() => ({ match: null }))
         .then(({ match }) => {
           if (pendingFolder.current !== request) return;
           pendingFolder.current = null;
           if (references !== fileReferencesRef.current) return;
-          if (
-            match?.root !== "workspace" ||
-            match.target !== "directory" ||
-            match.projectRoot?.primary === false ||
-            match.matchedBy !== "exact-relative" ||
-            match.relativePath !== path
-          ) {
-            useAppStore
-              .getState()
-              .showToast(t("chat.directoryUnavailable", { name: path }), {
-                variant: "error",
-              });
+          if (match?.root !== "workspace" || match.target !== "directory" ||
+              match.projectRoot?.primary === false || match.matchedBy !== "exact-relative" ||
+              match.relativePath !== path) {
+            useAppStore.getState().showToast(t("chat.directoryUnavailable", { name: path }), { variant: "error" });
             return;
           }
-          const exists = references.some(
-            (reference) =>
-              reference.kind === "directory" &&
-              reference.path === match.absolutePath,
-          );
-          const next = exists
-            ? references
-            : [
-                ...references,
-                createFileReference(
-                  match.absolutePath,
-                  undefined,
-                  referenceSessionId,
-                  { kind: "directory" },
-                ),
-              ];
+          const exists = references.some((reference) =>
+            reference.kind === "directory" && reference.path === match.absolutePath);
+          const next = exists ? references : [
+            ...references,
+            createFileReference(match.absolutePath, undefined, referenceSessionId, { kind: "directory" }),
+          ];
           applyEditorDraft(result.value, next, result.cursor);
         });
       return;
     }
-    const acceptedAgent = result.agentReference;
-    if (acceptedAgent) {
-      // The same atomic chip a file gets: it displays and deletes as one
-      // thing, and serializes to `@name` only at send time.
+    const mention = result.mention;
+    if (mention) {
       const token = nextChipToken();
+      // Slash completion leaves the caret after an editable argument separator.
+      const insert = mention.kind === "skill" ? `${token} ` : token;
       applyEditorDraft(
-        result.value.slice(0, result.cursor) + token + result.value.slice(result.cursor),
+        result.value.slice(0, result.cursor) + insert + result.value.slice(result.cursor),
         [
           ...fileReferencesRef.current,
-          createFileReference(acceptedAgent.name, acceptedAgent.name, referenceSessionId, {
-            kind: "agent",
-            token,
-          }),
+          createFileReference(mention.id, mention.label, referenceSessionId, { kind: mention.kind, token }),
         ],
-        result.cursor + token.length,
+        result.cursor + insert.length,
       );
       return;
     }

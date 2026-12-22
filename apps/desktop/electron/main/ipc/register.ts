@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { desktopChannelEnabled } from "../../../product-features.ts";
 import { dialog, shell, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from "electron";
 import { err, ErrorCodes, IPC, ok, type LifecycleDialogChoice, type Result } from "@pi-desktop/shared";
 import type { AgentHostBridge } from "../agent-host-bridge";
@@ -7,7 +8,7 @@ import type { HostProcess } from "../host-process";
 import { ROUTE_LOCAL, type BackendRouter } from "../remote/backend-router";
 import { registerAgentExtensionIpc } from "../agent-extensions-ipc";
 import { readNpmPath, writeNpmPath } from "../npm-preferences";
-import { registerAgentIpc } from "./agent-ipc";
+import { registerAgentIpc, type AgentIpcDependencies } from "./agent-ipc";
 import { registerAppIpc } from "./app-ipc";
 import { registerDiagnosticsIpc } from "./diagnostics-ipc";
 import { registerStartupAnimationIpc } from "./startup-animation-ipc";
@@ -58,6 +59,8 @@ export type RegisterIpcDependencies = {
   traySessions: ReturnType<typeof createTraySessions>;
   taskbarUnreadBadge: ReturnType<typeof createTaskbarUnreadBadge>;
   getSidecar: () => AgentSidecar | null;
+  sidecarRecovery: AgentIpcDependencies["sidecarRecovery"];
+  cancelSessionTools: AgentIpcDependencies["cancelSessionTools"];
   getAgentHostBridge: () => AgentHostBridge | null;
   /**
    * Resolves the remote backend router once it exists. Renderer IPC calls whose
@@ -211,8 +214,16 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
 
 
   const ipcHandlers = new Map<string, (...args: any[]) => Promise<any>>();
+  const assertChannelEnabled = (channel: string) => {
+    if (!desktopChannelEnabled(channel)) {
+      throw Object.assign(new Error("This feature is unavailable in Pie Code"), {
+        errorCode: "PERMISSION_DENIED",
+      });
+    }
+  };
   const handle = (channel: string, fn: (...args: any[]) => Promise<any>) => {
     const handler = async (...args: any[]) => {
+      assertChannelEnabled(channel);
       const result = await fn(...args);
       traySessions.observeInvoke(channel);
       taskbarUnreadBadge.observeInvoke(channel);
@@ -225,6 +236,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     // runs the existing local handler byte-for-byte unchanged.
     ipcMain.handle(channel, async (_event, ...args) =>
       wrap(async () => {
+        assertChannelEnabled(channel);
         const router = getBackendRouter?.();
         if (router) {
           const outcome = await router.route(channel, args);
@@ -239,7 +251,10 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     fn: (event: IpcMainInvokeEvent, ...args: any[]) => Promise<any>,
   ) => {
     ipcMain.handle(channel, async (event, ...args) =>
-      wrap(() => fn(event, ...args)),
+      wrap(async () => {
+        assertChannelEnabled(channel);
+        return fn(event, ...args);
+      }),
     );
   };
   const assertMainWindowSender = (event: IpcMainInvokeEvent): void => {
@@ -297,6 +312,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     persistenceOutbox,
     logger,
     plugins,
+    pluginViews,
     sessionCapabilityContext,
     enrichSession,
     acquireSessionOperation,
@@ -439,11 +455,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     registrar,
     getHost,
     getSidecar,
+    sidecarRecovery: dependencies.sidecarRecovery,
     getAgentHostBridge,
-    cancelSessionTools: (sessionId: string, reason?: string) => {
-      plugins.cancelSessionTools(sessionId, reason);
-      userMcp.cancelSessionCalls(sessionId);
-    },
+    cancelSessionTools: dependencies.cancelSessionTools,
     logger,
     agentExtensions,
     persistenceOutbox,

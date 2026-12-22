@@ -91,8 +91,8 @@ test("renderer api and store expose one guarded move action", () => {
 
 test("sidebar sessions drag onto project groups without a menu fallback", () => {
   assert.match(sidebar, /const SESSION_DRAG_MIME = "application\/x-pi-desktop-session";/);
-  assert.match(sidebar, /draggable=\{!running && !isRemoteSession\(session\)\}/);
-  assert.match(sidebar, /if \(running \|\| isRemoteSession\(session\)\)[\s\S]*?event\.preventDefault\(\)/);
+  assert.match(sidebar, /draggable=\{!deleting && !running && !isRemoteSession\(session\)\}/);
+  assert.match(sidebar, /if \(deleting \|\| running \|\| isRemoteSession\(session\)\)[\s\S]*?event\.preventDefault\(\)/);
   assert.match(sidebar, /beginSessionDrag\(event, session\.id\)/);
   assert.match(sidebar, /onDragEnd=\{endSessionDrag\}/);
   assert.match(sidebar, /is-dragging/);
@@ -200,7 +200,7 @@ test("session move and prompt setup share a per-session critical section", () =>
     /handle\(IPC\.invoke\.agentPrompt,[\s\S]*?\n  \}\);\n\n  handle\(IPC\.invoke\.agentCompact/,
   )?.[0] ?? "";
   assert.match(promptHandler, /acquireSessionOperation\(req\.sessionId\)/);
-  assert.match(promptHandler, /finally \{[\s\S]*?releaseSessionOperation\(\)/);
+  assert.match(promptHandler, /finally \{[^{}]*releaseSessionOperation(?:\?\.)?\(\)/);
   const planDispatch = main.match(
     /async function dispatchApprovedPlan\([\s\S]*?\n\}\n\nasync function drainApprovedPlanExecutions/,
   )?.[0] ?? "";

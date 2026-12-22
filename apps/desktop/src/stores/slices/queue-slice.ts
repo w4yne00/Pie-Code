@@ -1,5 +1,5 @@
 import i18n from "i18next";
-import { fileLineLabel, formatFileInsert } from "@pi-desktop/shared";
+import { ErrorCodes, serializeInlineComposerFileReferences } from "@pi-desktop/shared";
 import type {
   AgentQueueChangedEvent,
   AgentPromptAttachment,
@@ -14,6 +14,7 @@ import {
   isPendingQueuedPrompt,
   isPromotedQueuedPrompt,
   promoteQueuedPrompt,
+  queuedDraftFromHost,
   queuedPromptForSession,
   removeQueuedPrompt,
   reorderQueuedPrompt,
@@ -38,6 +39,7 @@ import type { StoreAccess } from "./types";
 
 type PromptAttachmentConverter = (
   references: ComposerDraftSnapshot["fileReferences"],
+  lineLabelStarts?: ReadonlyMap<string, number>,
 ) => AgentPromptAttachment[];
 
 export type QueueSliceDependencies = StoreAccess & {
@@ -98,19 +100,7 @@ export function createQueueSlice({
       id: entry.id,
       sessionId: entry.sessionId,
       content: entry.content,
-      draft: queuedDrafts.get(entry.id) ?? {
-        text: entry.content,
-        fileReferences: (entry.attachments ?? []).map((attachment) => {
-          const token = attachment.lineRange
-            ? fileLineLabel(attachment.path, attachment.lineRange)
-            : formatFileInsert(attachment.path, "file").trim();
-          return {
-            ...attachment,
-            // Keep restored inline files removable with their visible @path.
-            ...(attachment.kind === "file" && entry.content.includes(token) ? { token } : {}),
-          };
-        }),
-      },
+      draft: queuedDrafts.get(entry.id) ?? queuedDraftFromHost(entry.content, entry.attachments ?? []),
       createdAt: Date.parse(entry.createdAt) || Date.now(),
       // The Host owns ordering and priority: entries arrive in delivery order.
       ...(entry.priority === undefined ? {} : { priority: entry.priority }),
@@ -160,7 +150,7 @@ export function createQueueSlice({
   return {
     enqueuePrompt: async (content, draft, requestedSessionId) => {
       const sessionId = requestedSessionId ?? get().activeSessionId;
-      if (!sessionId) return false;
+      if (!sessionId || get().deletingSessionIds.has(sessionId)) return false;
       if (isRemoteSession(get().sessions.find((session) => session.id === sessionId)) || sessionId.startsWith("remote:")) return false;
       const startGoal = get().sessions.find((session) => session.id === sessionId)?.mode === "goal";
       const selection = runtime.sessionModeSelections.get(sessionId) ?? 0;
@@ -182,7 +172,12 @@ export function createQueueSlice({
       set((state) => ({
         queuedPrompts: enqueueQueuedPrompt(state.queuedPrompts, item),
       }));
-      const attachments = promptAttachmentsFromDraft(queuedDraft.fileReferences);
+      const lineLabelStarts = new Map<string, number>();
+      if (queuedDraft.fileReferences.some((reference) => reference.lineRange) &&
+          serializeInlineComposerFileReferences(queuedDraft.text, queuedDraft.fileReferences, lineLabelStarts) !== content) {
+        lineLabelStarts.clear();
+      }
+      const attachments = promptAttachmentsFromDraft(queuedDraft.fileReferences, lineLabelStarts);
       return api
         .queuePrompt({
           sessionId,
@@ -373,18 +368,17 @@ export function createQueueSlice({
       } catch (error) {
         runtime.retractOptimisticUserMessage(sessionId, message);
         const failure = messageErrorFromUnknown(error);
-        get().showToast(
-          failure.code === "TURN_NOT_FOUND"
-            ? i18n.t("chat.steeringUnavailable")
-            : failure.message,
-          { variant: "error" },
-        );
+        const detail = failure.code === "TURN_NOT_FOUND" ? i18n.t("chat.steeringUnavailable")
+          : failure.code === ErrorCodes.FILE_LINE_REFERENCE_INVALID || failure.code === ErrorCodes.FILE_LINE_REFERENCE_TOO_LARGE
+            ? i18n.t(`errors.${failure.code}`, { defaultValue: failure.message }) : failure.message;
+        get().showToast(detail, { variant: "error" });
         return false;
       }
     },
 
-    sendPrompt: async (content, draft, requestedSessionId, onAccepted) => {
+    sendPrompt: async (content, draft, requestedSessionId, onAccepted, revisionOfProposalId) => {
       let sessionId = requestedSessionId ?? get().activeSessionId;
+      if (sessionId && get().deletingSessionIds.has(sessionId)) return false;
       const target = get().sessions.find((session) => session.id === sessionId) ?? (sessionId ? { id: sessionId } : undefined);
       if (!sessionAllows(target, "canPrompt")) return false;
       if (draft?.fileReferences.length && !sessionAllows(target, "canAttach")) return false;
@@ -407,8 +401,10 @@ export function createQueueSlice({
           materializedKey = key;
         }
         if (!sessionId) throw new Error(i18n.t("errors.noActiveSession"));
+        if (get().deletingSessionIds.has(sessionId)) return false;
         if (get().pendingPlans[sessionId]?.status === "pending") return false;
         if (get().runningSessions[sessionId]) {
+          if (revisionOfProposalId) return false;
           // Native Pi children have no Desktop prompt queue. Reject the send
           // here so the caller restores the draft instead of round-tripping a
           // queue item the backend refuses.
@@ -500,6 +496,7 @@ export function createQueueSlice({
             sessionId,
             content,
             startGoal,
+            ...(revisionOfProposalId ? { revisionOfProposalId } : {}),
             messageId: optimisticMessage.id,
             viewingSessionId: isRemoteSession(current) ? null : viewingSessionIdForPrompt(get(), sessionId),
             attachments: draft ? promptAttachmentsFromDraft(draft.fileReferences) : [],

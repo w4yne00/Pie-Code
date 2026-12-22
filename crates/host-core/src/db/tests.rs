@@ -1687,8 +1687,11 @@ fn project_group_update_detaches_roots_with_chats_without_orphaning_them() {
                 second.to_string_lossy().into(),
             ],
             None,
+            &[],
+            |_, _| Ok(()),
         )
-        .unwrap();
+        .unwrap()
+        .group;
     assert_eq!(updated.name, "Adjusted");
     assert_eq!(updated.roots.len(), 2);
     assert_eq!(updated.roots[0].path, group.primary_path);
@@ -1714,6 +1717,8 @@ fn project_group_update_detaches_roots_with_chats_without_orphaning_them() {
             "Adjusted again",
             &[second.to_string_lossy().into()],
             None,
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap_err()
         .to_string()
@@ -1730,8 +1735,11 @@ fn project_group_update_detaches_roots_with_chats_without_orphaning_them() {
             "Adjusted again",
             &[primary.to_string_lossy().into()],
             None,
+            &[],
+            |_, _| Ok(()),
         )
-        .expect("a root with chats can be detached from the group");
+        .expect("a root with chats can be detached from the group")
+        .group;
     assert_eq!(detached.roots.len(), 1);
     assert_eq!(detached.roots[0].path, group.primary_path);
     assert_eq!(detached.detached_paths.len(), 1);
@@ -1787,8 +1795,11 @@ fn project_group_update_switches_the_primary_root() {
             "Switchable",
             &all_folders(),
             Some(&canonical_member),
+            &[],
+            |_, _| Ok(()),
         )
-        .unwrap();
+        .unwrap()
+        .group;
     assert_eq!(switched.primary_path, canonical_member);
     assert_eq!(
         switched
@@ -1832,6 +1843,8 @@ fn project_group_update_switches_the_primary_root() {
             "Switchable",
             std::slice::from_ref(&canonical_primary),
             Some(&canonical_member),
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap_err()
         .to_string()
@@ -1842,7 +1855,9 @@ fn project_group_update_switches_the_primary_root() {
             &group.id,
             "Switchable",
             std::slice::from_ref(&canonical_primary),
-            None
+            None,
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap_err()
         .to_string()
@@ -1907,11 +1922,13 @@ fn single_root_replacement_preserves_legacy_project_and_its_owned_data() {
             "Relocated",
             &[new.to_string_lossy().into_owned()],
             Some(&new.to_string_lossy()),
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap();
 
     let canonical_new = crate::db::canonical_project_path(&new.to_string_lossy()).unwrap();
-    assert_eq!(updated.primary_path, canonical_new);
+    assert_eq!(updated.group.primary_path, canonical_new);
     assert_eq!(
         db.project_path(source).unwrap().as_deref(),
         Some(canonical_new.as_str())
@@ -1999,9 +2016,13 @@ fn single_root_replacement_refuses_a_non_empty_target_project() {
             "Source",
             &[new.to_string_lossy().into_owned()],
             Some(&new.to_string_lossy()),
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap_err();
-    assert!(error.to_string().contains("non-empty project"));
+    assert!(error
+        .downcast_ref::<super::ProjectRelocationConflict>()
+        .is_some());
     assert_eq!(
         db.project_path(source).unwrap(),
         Some(group.primary_path.clone())
@@ -2049,10 +2070,12 @@ fn single_root_replacement_refuses_orphaned_target_memory() {
             "Source",
             &[new.to_string_lossy().into_owned()],
             Some(&new.to_string_lossy()),
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap_err()
         .to_string()
-        .contains("non-empty project"));
+        .contains("already has project data"));
     assert_eq!(db.project_path(source).unwrap(), Some(group.primary_path));
     assert_eq!(
         db.get_project_memory(&new.to_string_lossy())
@@ -2088,6 +2111,8 @@ fn single_root_replacement_rolls_back_an_empty_target_delete_on_failure() {
             "Source",
             &[new.to_string_lossy().into_owned()],
             Some(&new.to_string_lossy()),
+            &[],
+            |_, _| Ok(()),
         )
         .is_err());
     assert!(db.get_project(target).unwrap().is_some());
@@ -2140,10 +2165,12 @@ fn single_root_replacement_keeps_sessions_when_the_old_folder_still_exists() {
             "Swap",
             &[other.to_string_lossy().into_owned()],
             Some(&other.to_string_lossy()),
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap();
 
-    assert_eq!(updated.primary_path, canonical_other);
+    assert_eq!(updated.group.primary_path, canonical_other);
     assert_eq!(
         db.project_path(source).unwrap().as_deref(),
         Some(canonical_old.as_str())
@@ -2192,11 +2219,13 @@ fn legacy_single_root_replacement_keeps_sessions_when_the_old_folder_still_exist
             "Swap",
             &[other.to_string_lossy().into_owned()],
             Some(&other.to_string_lossy()),
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap();
 
     // Pre-relocation behavior: the legacy record is returned unchanged.
-    assert_eq!(updated.primary_path, canonical_old);
+    assert_eq!(updated.group.primary_path, canonical_old);
     assert_eq!(
         db.project_path(source).unwrap().as_deref(),
         Some(canonical_old.as_str())
@@ -2241,9 +2270,11 @@ fn two_step_stale_root_repair_relocates_the_stale_project() {
             "Moved",
             &[canonical_old.clone(), new.to_string_lossy().into_owned()],
             Some(&canonical_new),
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap();
-    assert_eq!(first.roots.len(), 2);
+    assert_eq!(first.group.roots.len(), 2);
     let shadow = db.ensure_project(&canonical_new, false).unwrap();
     assert_ne!(shadow, source);
 
@@ -2253,13 +2284,15 @@ fn two_step_stale_root_repair_relocates_the_stale_project() {
             "Moved",
             &[new.to_string_lossy().into_owned()],
             Some(&canonical_new),
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap();
 
-    assert_eq!(healed.id, group.id);
-    assert_eq!(healed.primary_path, canonical_new);
-    assert_eq!(healed.roots.len(), 1);
-    assert!(!healed.detached_paths.contains(&canonical_old));
+    assert_eq!(healed.group.id, group.id);
+    assert_eq!(healed.group.primary_path, canonical_new);
+    assert_eq!(healed.group.roots.len(), 1);
+    assert!(!healed.group.detached_paths.contains(&canonical_old));
     assert_eq!(
         db.project_path(source).unwrap().as_deref(),
         Some(canonical_new.as_str())
@@ -2320,9 +2353,11 @@ fn two_step_stale_root_repair_keeps_detach_when_the_replacement_has_chats() {
             "Pair",
             &[new.to_string_lossy().into_owned()],
             Some(&canonical_new),
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap();
-    assert_eq!(updated.roots.len(), 1);
+    assert_eq!(updated.group.roots.len(), 1);
     assert_eq!(
         db.project_path(source).unwrap().as_deref(),
         Some(canonical_old.as_str())
@@ -2368,11 +2403,13 @@ fn removing_an_existing_root_with_chats_still_detaches_it() {
             "Pair",
             &[kept.to_string_lossy().into_owned()],
             None,
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap();
-    assert_eq!(updated.roots.len(), 1);
-    assert_eq!(updated.primary_path, canonical_kept);
-    assert!(!updated.detached_paths.contains(&canonical_removed));
+    assert_eq!(updated.group.roots.len(), 1);
+    assert_eq!(updated.group.primary_path, canonical_kept);
+    assert!(!updated.group.detached_paths.contains(&canonical_removed));
     assert_eq!(
         db.project_path(source).unwrap().as_deref(),
         Some(canonical_removed.as_str())
@@ -2421,8 +2458,11 @@ fn project_group_update_allows_a_root_renamed_away_externally() {
                 canonical_stale.clone(),
             ],
             Some(&canonical_replacement),
+            &[],
+            |_, _| Ok(()),
         )
-        .expect("a root the group already owns may be missing on disk");
+        .expect("a root the group already owns may be missing on disk")
+        .group;
     assert_eq!(updated.primary_path, canonical_replacement);
     assert_eq!(updated.roots.len(), 2);
     assert_eq!(updated.roots[0].path, canonical_replacement);
@@ -2435,8 +2475,11 @@ fn project_group_update_allows_a_root_renamed_away_externally() {
             "Renamed away",
             &[replacement.to_string_lossy().into()],
             Some(&canonical_replacement),
+            &[],
+            |_, _| Ok(()),
         )
-        .expect("the stale root can be dropped from the group");
+        .expect("the stale root can be dropped from the group")
+        .group;
     assert_eq!(healed.roots.len(), 1);
     assert_eq!(healed.roots[0].path, canonical_replacement);
     assert!(healed.detached_paths.contains(&canonical_stale));
@@ -2452,10 +2495,115 @@ fn project_group_update_allows_a_root_renamed_away_externally() {
                 missing.to_string_lossy().into(),
             ],
             Some(&canonical_replacement),
+            &[],
+            |_, _| Ok(()),
         )
         .unwrap_err()
         .to_string()
         .contains("not a directory"));
+}
+
+#[test]
+fn project_group_relocation_rolls_back_a_failed_group_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("old");
+    let new = dir.path().join("new");
+    std::fs::create_dir(&old).unwrap();
+    let db_path = dir.path().join("pi.sqlite");
+    let db = Database::open(&db_path).unwrap();
+    let group = db
+        .create_project_group("Original", &[old.to_string_lossy().into_owned()])
+        .unwrap();
+    let source = db.ensure_project(&group.primary_path, false).unwrap();
+    db.set_project_memory(&group.primary_path, "Path memory")
+        .unwrap();
+    db.set_project_group_instructions(&group.id, "Group instructions")
+        .unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    let replacement = canonical_project_path(&new.to_string_lossy()).unwrap();
+    let shadow = db.ensure_project(&replacement, false).unwrap();
+    db.kv_set(
+        "app",
+        "currentProjectId",
+        &serde_json::json!(shadow.to_string()),
+    )
+    .unwrap();
+
+    db.conn()
+        .execute_batch(
+            "CREATE TRIGGER reject_group_save BEFORE UPDATE ON kv
+             WHEN OLD.ns='projectGroups' BEGIN SELECT RAISE(ABORT,'test group write failure'); END;",
+        )
+        .unwrap();
+    let save = || {
+        db.update_project_group(
+            &group.id,
+            "Renamed",
+            std::slice::from_ref(&replacement),
+            Some(&replacement),
+            &[],
+            |_, _| Ok(()),
+        )
+    };
+    assert!(save()
+        .unwrap_err()
+        .to_string()
+        .contains("test group write failure"));
+    assert!(db.pending_sidebar_relocations().unwrap().is_empty());
+    assert_eq!(
+        db.project_path(source).unwrap().as_deref(),
+        Some(group.primary_path.as_str())
+    );
+    assert_eq!(
+        db.project_path(shadow).unwrap().as_deref(),
+        Some(replacement.as_str())
+    );
+    assert_eq!(
+        db.kv_get("app", "currentProjectId").unwrap(),
+        Some(serde_json::json!(shadow.to_string()))
+    );
+    assert_eq!(
+        db.get_project_memory(&group.primary_path).unwrap().content,
+        "Path memory"
+    );
+    assert!(db
+        .get_project_memory(&replacement)
+        .unwrap()
+        .content
+        .is_empty());
+    assert_eq!(
+        db.project_group_for_path(&group.primary_path)
+            .unwrap()
+            .unwrap()
+            .name,
+        "Original"
+    );
+
+    db.conn()
+        .execute_batch("DROP TRIGGER reject_group_save")
+        .unwrap();
+    let updated = save().unwrap();
+    assert_eq!(updated.group.id, group.id);
+    assert_eq!(updated.relocated_from, Some(group.primary_path));
+    drop(db);
+    let reopened = Database::open(&db_path).unwrap();
+    assert_eq!(
+        reopened.project_path(source).unwrap().as_deref(),
+        Some(replacement.as_str())
+    );
+    assert!(reopened.get_project(shadow).unwrap().is_none());
+    assert_eq!(
+        reopened.kv_get("app", "currentProjectId").unwrap(),
+        Some(serde_json::json!(source))
+    );
+    assert_eq!(
+        reopened.get_project_memory(&replacement).unwrap().content,
+        "Path memory"
+    );
+    assert_eq!(
+        reopened.get_project_group_instructions(&group.id).unwrap(),
+        "Group instructions"
+    );
 }
 
 #[test]
@@ -2558,8 +2706,11 @@ fn editing_a_legacy_project_with_an_extra_folder_upgrades_it_to_a_group() {
                 extra.to_string_lossy().into(),
             ],
             None,
+            &[],
+            |_, _| Ok(()),
         )
-        .unwrap();
+        .unwrap()
+        .group;
     assert!(!upgraded.legacy);
     let memory = db.get_project_group_memory(&upgraded.id).unwrap();
     assert!(memory.content.contains("Remember this."));

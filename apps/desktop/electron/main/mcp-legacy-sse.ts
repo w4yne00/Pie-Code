@@ -37,7 +37,19 @@ export type LegacySseTransport = McpTransport & {
   streamOpened: () => boolean;
 };
 
+type HttpTransportOptions = {
+  url: string;
+  headers: Record<string, string>;
+  timeoutMs: number;
+  fetchImpl: typeof fetch;
+  assertUrlAllowed?: (url: string) => void;
+};
+
 type SseEvent = { event: string; data: string };
+
+function invalidSseMessage(): McpError {
+  return mcpError("INVALID_RESPONSE", "mcp sse server sent an invalid JSON-RPC message");
+}
 
 function parseSseEvent(block: string): SseEvent | null {
   let event = "message";
@@ -64,13 +76,7 @@ async function cancelBody(response: Response): Promise<void> {
 }
 
 export function createLegacySseTransport(
-  options: {
-    url: string;
-    headers: Record<string, string>;
-    timeoutMs: number;
-    fetchImpl: typeof fetch;
-    assertUrlAllowed?: (url: string) => void;
-  },
+  options: HttpTransportOptions,
   handlers: McpTransportHandlers,
 ): LegacySseTransport {
   const streamController = new AbortController();
@@ -99,7 +105,10 @@ export function createLegacySseTransport(
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    let buffer = "";
+    let parts: string[] = [];
+    let bytes = 0;
+    let lineHasData = false;
+    let afterCR = false;
     let endpointSeen = false;
     const dispatch = (block: string) => {
       const event = parseSseEvent(block);
@@ -115,7 +124,7 @@ export function createLegacySseTransport(
         }
         // The message endpoint receives the configured credentials, so it
         // must stay on the origin the user configured.
-        if (next.origin !== new URL(options.url).origin) {
+        if ((next.protocol !== "http:" && next.protocol !== "https:") || next.origin !== new URL(options.url).origin) {
           throw mcpError("INVALID_RESPONSE", "mcp sse endpoint is on a different origin");
         }
         options.assertUrlAllowed?.(next.toString());
@@ -123,27 +132,46 @@ export function createLegacySseTransport(
         return;
       }
       if (event.event !== "message") return;
+      let message: unknown;
       try {
-        handlers.onMessage(JSON.parse(event.data) as JsonRpcMessage);
+        message = JSON.parse(event.data);
       } catch {
-        // A malformed event is not actionable; its request times out instead.
+        // Parser errors can include private fragments of the server's response.
+        throw invalidSseMessage();
       }
+      if (!message || typeof message !== "object" || Array.isArray(message)) throw invalidSseMessage();
+      handlers.onMessage(message as JsonRpcMessage);
     };
     try {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
         if (!value) continue;
-        buffer += decoder.decode(value, { stream: true });
-        for (;;) {
-          const boundary = /\r?\n\r?\n/.exec(buffer);
-          if (!boundary) break;
-          const block = buffer.slice(0, boundary.index);
-          buffer = buffer.slice(boundary.index + boundary[0].length);
-          dispatch(block);
+        const chunk = decoder.decode(value, { stream: true });
+        if (!chunk) continue;
+        let start = afterCR && chunk.startsWith("\n") ? 1 : 0;
+        afterCR = chunk.endsWith("\r");
+        const append = (text: string) => {
+          bytes += Buffer.byteLength(text);
+          if (bytes > MAX_SSE_EVENT_BYTES) throw mcpError("LIMIT_EXCEEDED", "mcp sse event is too large");
+          if (text) parts.push(text);
+        };
+        const ends = /\r\n|[\r\n]/g;
+        ends.lastIndex = start;
+        for (let end = ends.exec(chunk); end; end = ends.exec(chunk)) {
+          append(chunk.slice(start, end.index));
+          if (lineHasData || end.index > start) append("\n");
+          else {
+            dispatch(parts.join(""));
+            parts = [];
+            bytes = 0;
+          }
+          lineHasData = false;
+          start = ends.lastIndex;
         }
-        if (buffer.length > MAX_SSE_EVENT_BYTES) {
-          throw mcpError("LIMIT_EXCEEDED", "mcp sse event is too large");
+        if (start < chunk.length) {
+          append(chunk.slice(start));
+          lineHasData = true;
         }
       }
       onFailure(mcpError("UNAVAILABLE", "mcp sse stream closed"));
@@ -278,13 +306,7 @@ export function createLegacySseTransport(
  * the initialize exchange and fixed for the rest of the session.
  */
 export function createHttpTransportWithLegacyFallback(
-  options: {
-    url: string;
-    headers: Record<string, string>;
-    timeoutMs: number;
-    fetchImpl: typeof fetch;
-    assertUrlAllowed?: (url: string) => void;
-  },
+  options: HttpTransportOptions,
   handlers: McpTransportHandlers,
   streamable: McpTransport,
 ): McpTransport {
@@ -298,6 +320,7 @@ export function createHttpTransportWithLegacyFallback(
   let closed = false;
   return {
     send: async (message, timeoutMs = options.timeoutMs, signal) => {
+      if (closed) throw mcpError("UNAVAILABLE", "mcp session is closed");
       if (active) return active.send(message, timeoutMs, signal);
       try {
         await streamable.send(message, timeoutMs, signal);
@@ -325,7 +348,8 @@ export function createHttpTransportWithLegacyFallback(
           // A server that opened no event stream speaks neither transport;
           // its streamable status is the more useful report. Once the stream
           // is open, the legacy failure is the real one.
-          throw legacy.streamOpened() ? legacyError : error;
+          const status = (legacyError as McpError).status;
+          throw legacy.streamOpened() || status === 401 || status === 403 ? legacyError : error;
         } finally {
           pending = null;
         }
@@ -335,8 +359,8 @@ export function createHttpTransportWithLegacyFallback(
           legacy.close();
           throw mcpError("UNAVAILABLE", "mcp session closed");
         }
-        silenced = false;
         active = legacy;
+        silenced = false;
         await legacy.send(message, timeoutMs, signal);
       }
     },

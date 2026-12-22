@@ -1,5 +1,6 @@
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { installComposerDeletionGuard } from "./native-deletion";
+import { copyComposerSkills } from "./skill-clipboard";
 import type {
   ClipboardEvent,
   Dispatch,
@@ -43,7 +44,7 @@ export type ComposerInputProps = {
   onPaste: (event: ClipboardEvent<HTMLDivElement>) => void;
   onAcceptCompletion: (index: number, browse?: boolean) => void;
   onSubmit: (steering?: boolean) => void;
-  onInsertNewline: () => void;
+  onInsertNewline: (atEnd: boolean) => void;
   onInput: (source: string, caret: number, composing: boolean) => void;
   /** Terminal-style recall; returns true when the arrow key was consumed. */
   onHistoryNavigate: (direction: "older" | "newer") => boolean;
@@ -88,9 +89,16 @@ export function ComposerInput({
   onFocus,
   onBlur,
 }: ComposerInputProps) {
+  // The guard installs native listeners once; the break callback stays current
+  // through a ref so a re-render does not reset its redo bookkeeping.
+  const insertNewlineRef = useRef(onInsertNewline);
+  insertNewlineRef.current = onInsertNewline;
   useLayoutEffect(() => {
     const editor = inputRef.current;
-    return editor ? installComposerDeletionGuard(editor) : undefined;
+    if (!editor) return;
+    // Enter is owned here, not by React: the native beforeinput handler replaces
+    // Chromium's break-plus-placeholder insertion with one newline.
+    return installComposerDeletionGuard(editor, (atEnd) => insertNewlineRef.current(atEnd));
   }, [inputRef]);
   const navigation = suggestion?.navigation;
   return (
@@ -127,18 +135,12 @@ export function ComposerInput({
           autoCorrect="off"
           autoCapitalize="off"
           translate="no"
-          onCopy={onCopy}
-          onPaste={onPaste}
-          onBeforeInput={(event) => {
-            const native = event.nativeEvent as InputEvent;
-            if (
-              native.inputType === "insertParagraph" ||
-              native.inputType === "insertLineBreak"
-            ) {
-              event.preventDefault();
-              onInsertNewline();
-            }
+          onCopy={(event) => {
+            onCopy(event);
+            if (!event.defaultPrevented) copyComposerSkills(event);
           }}
+          onCut={copyComposerSkills}
+          onPaste={onPaste}
           onInput={(event) => {
             const element = event.currentTarget;
             const source = readEditorValue(element);

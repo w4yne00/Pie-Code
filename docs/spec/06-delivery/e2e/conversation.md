@@ -446,8 +446,14 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   `04-ux/09-interaction-patterns.md` §1.2
 - **Acceptance**: C (composer send)
 - **Milestone**: M2
-- **Status**: Source-level regression (`composer-ime.test.mjs`); full UI
-  keyboard journey remains Draft. Protocol smoke does not dispatch key events.
+- **Status**: `pnpm test:e2e:composer-tail-line` checks native multiline edits,
+  deletion, undo/redo, caret position and simulated IME in Electron. If the
+  native edit is refused in the middle or at the end, verify that the draft
+  and selection are unchanged, a retry is offered, and the next successful
+  Enter can be undone and redone. On Galaxy
+  Kylin V10 SP1 ARM64, repeat with a real Chinese IME: confirm candidates,
+  leave the final line empty, delete it, undo, redo and resume typing. Check
+  the exact sent text and that candidate confirmation never submits early.
 
 ## E2E-008e: Host speech transcribe and speak
 
@@ -645,16 +651,25 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   ten seconds before its first tool call.
 - **Steps**: 1) Send a prompt and let the reply stream for ~5 s. 2) Quit the
   app (Cmd+Q / tray Quit) mid-stream, relaunch, and open the session. 3) Repeat
-  the send, then kill the agent sidecar process mid-stream and observe the
-  transcript. 4) Repeat the send, press Stop mid-stream, then reopen the
+  the send, queue a follow-up, and kill the agent sidecar process mid-stream.
+  Repeat with the turn in the background or while a tool is running.
+  4) Repeat the send and press Stop mid-stream. Also press Stop while the
+  prompt is still being prepared, then kill the sidecar after dispatch and
+  before its acknowledgement. Send again after restart. Reopen the
   session from the sidebar and inspect `sessions/<id>.jsonl` and
   `sessions/<id>.inflight.json`. 5) Repeat the send and let it finish normally.
 - **Expected**: 2) The session shows the user prompt followed by the streamed
   text up to at most 1.5 s before the quit, as an `aborted` assistant row under
   an `aborted` turn; nothing earlier in the session is missing or truncated. 3)
-  The streaming row settles to `aborted` in place with its text, the same row
-  is present after a reload, and no `.inflight.json` remains. 4) The partial
-  reply is visible immediately after Stop and after reopening; the transcript
+  The streaming row settles to `aborted` in place. The running indicator and
+  tool spinner stop; the recovered reply, completed tool results and one
+  localized crash card remain after reopening. No `.inflight.json` remains.
+  A pending Host tool approval is withdrawn. The queued follow-up runs once
+  on the replacement sidecar after any transcript append retry settles and is
+  unaffected by the old turn's settlement. 4) If a partial reply was visible
+  when Stop was pressed, it stays visible after reopening. A crash after
+  Stop adds no failure card or toast, and
+  the next prompt still completes. The transcript
   file was not rewritten (its earlier lines are byte-identical) and the
   checkpoint file is gone once the aborted final row landed. 5) The completed
   reply has exactly one row per assistant fragment, no `aborted` duplicate, and
@@ -666,7 +681,14 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   `03-runtime/01-ipc-protocol.md`
 - **Acceptance**: C (abort), F (persistence)
 - **Milestone**: M2
-- **Status**: Draft
+- **Status**: Partially automated. `pnpm test:e2e:pie-code-offline --agent-crash`
+  runs the crash, reopen, queued follow-up, Stop/crash and direct follow-up
+  during restart paths in isolated Electron with a localhost model on
+  macOS/Linux. Desktop integration tests cover prompt preparation during
+  restart, early Stop, native session settlement and reopening, deferred
+  appends, an unrecoverable Host, and a stale settlement racing a successor.
+  Host Runtime tests cover canceling uncompleted tool calls when the sidecar exits. The full
+  quit and long-history sequence remains manual.
 
 ## E2E-SESSION-outbox-duplicate-id-does-not-drop-history
 
@@ -726,20 +748,37 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   `session.persistence.outbox.is.full`. 4) Confirm
   `session-message-outbox.dead-letter.json` holds that key with its payload and
   error, and that `session-message-outbox.json` drops below the cap. 5) Restart
-  the app and confirm the quarantined append is not replayed. 6) Optional:
-  delete the failing session and confirm its dead letter is dropped.
+  the app and confirm the quarantined append is not replayed. Deleting its
+  session removes its dead letter. 6) Repeat in an isolated profile with
+  synthetic appends. Keep the archive path unreadable or unwritable across a
+  restart with two refusing appends ahead of a healthy session. Complete a
+  regenerated reply in that session. Restore the path and finish the transfers.
+  Terminate the process immediately before and after the archive rename.
+  Also interrupt before the initial transfer record is committed after a
+  same-key update arrives during the final host attempt. Repeat with an update during
+  or after a failed strict transcript edit. Force session cleanup to fail
+  before the queue rename, then retry and restart.
 - **Expected**: The failing append is paused four times with a growing backoff
   and quarantined on the fifth consecutive failure, then skipped. Later
   appends from every session drain, no enqueue is rejected with `outbox is
   full`, and the queued outbox file empties. The dead letter survives a
-  restart without being replayed.
+  restart without being replayed. The archive write error is diagnosable and
+  unrelated appends and regenerated versions are still saved. At each
+  interruption point the rejected or superseded snapshot is archived exactly
+  once. Only the new same-key snapshot is replayed to the host, and a failed
+  strict edit does not archive the old snapshot. Retried cleanup removes the
+  deleted session's pending transfers. A pending transfer is not valid input
+  to a legacy queue reader.
 - **Specs linked**: `03-runtime/04-data-storage.md`,
   `03-runtime/06-host-rpc-protocol.md`, ADR 0041, D318, D444, D597, D656
 - **Acceptance**: F (persistence)
 - **Milestone**: M2
-- **Status**: Unit-covered (`persistence-outbox.test.mjs` bounded retry,
-  quarantine, dead-letter persistence and cap tests); desktop journey
-  outstanding
+- **Status**: Bounded retry, retention, and session deletion are covered by
+  `persistence-outbox.test.mjs`. Archive I/O errors, process interruptions,
+  same-key enqueue races, deletion retries, and downgrade handling use
+  `persistence-outbox-quarantine.test.mjs`. The regenerated reply path uses
+  `shutdown-regenerate-persistence.test.mjs`. The full desktop journey is
+  outstanding.
 
 ## E2E-SESSION-outbox-empty-snapshot-is-atomic
 
@@ -1500,7 +1539,14 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   changes occur. The keyboard hint includes Shift+Enter and a submit hint, while the
   command/file hint includes `/` and `@`. The slash menu still contains `/new`,
   `/compact`, `/agent-mode`, `/plan-mode`, and `/goal-mode`, followed by a
-  Skills group at the bottom. Selecting a Skill inserts `/skill:<id>`; sending
+  Skills group at the bottom. With public network access disconnected, select
+  an installed Skill, type arguments, and copy a selection spanning the chip:
+  the plain text keeps `/skill:<id>` and the selected arguments. Remove the
+  spaces around the chip, cut the draft, paste as plain text and submit: the
+  same Skill must resolve with the same arguments as a direct send. Cut the chip
+  and undo to restore its identity. Delete and undo its chip, then switch
+  sessions and restore the draft. No turn starts until explicit submission.
+  The restored chip sends `/skill:<id>` without becoming a file attachment; sending
   it keeps the typed command chip visible and the model calls `Skill` with the
   original ID before answering. Verify builtin, plugin, and user Skill prefixes,
   multiple inline references, and a prompt template sharing the unprefixed
@@ -1519,7 +1565,10 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - **Status**: Source-covered (`composer-placeholder-context.test.mjs`);
   slash-menu layout covered by `pnpm test:e2e:composer-autocomplete` after
   `pnpm build:js` (real React/Chromium and production CSS, deterministic command
-  fixtures; no provider required). Full provider/session scenario Draft;
+  fixtures; no provider required). `pnpm test:e2e:pie-code-offline` installs a
+  project Skill and verifies that explicit submission loads its on-disk body
+  through the real Skill tool using a loopback provider and a denying proxy.
+  Full provider/session scenario Draft;
   branch runs do not replace post-integration E2E
 
 ### Connected MCP slash selection (#1377)
@@ -1540,7 +1589,10 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
 - Submit a server/tool command with no task text or attachment. Main rejects it
   before opening or persisting a turn; adding task text or an attachment allows
   the selected tools to be offered to the model.
-- Disconnect, disable, or remove project access between menu selection and
+- After a tool call fails because its server disconnected, submit the same
+  command in the next turn. The selection survives without a discovery dial;
+  its next explicit tool call revalidates the live catalog before execution.
+- Disable the server or remove project access between menu selection and
   send. Sending fails before a new turn or history replacement. Steering uses
   the same validation; native Pi cannot silently accept Desktop MCP commands.
 - Coverage: `apps/desktop/test/composer-mcp.test.mjs` exercises the real command
@@ -1679,13 +1731,33 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   inside the window. 3) Repeat in a short window and scroll the menu to its last
   action. 4) Delete the session and observe the session list.
 - **Expected**: The menu stays within the viewport, the last action is reachable,
-  and the deleted session disappears from the list with its data removed.
-- **Specs linked**: `03-runtime/04-data-storage.md`,
+  and the deleted session disappears from the list. Its scratch files are
+  removed in the background.
+- **Large scratch variant**: Seed a disposable session with 20,000 small files
+  and keep a second conversation and a project file. Confirm deletion and
+  check the deleting label, then open the second transcript before the request
+  settles. Its selection survives the response. Other entry points cannot
+  reopen the pending session, and neither a late transcript response nor New
+  Task can bring it back. Only the removed session's scratch is cleaned. A
+  failed delete restores the row actions; a disk cleanup failure leaves a path
+  and error in the Host log and is retried on restart.
+- **Navigation races**: Exercise both orders of delete and transcript replies,
+  workspace changes that answer before or after cancellation, Back and Forward
+  across a pending row, and New Task when the remote draft disappears during
+  selection. Pending rows cannot accept new prompts. Old local and remote list
+  responses cannot bring a confirmed deletion back, even if refresh fails.
+- **Specs linked**: `03-runtime/03-tools-and-permissions.md` (§4b),
+  `03-runtime/04-data-storage.md`, `04-ux/08-component-spec.md` (§3.9),
   `04-ux/09-interaction-patterns.md`
 - **Acceptance**: F (delete session)
 - **Milestone**: M2
-- **Status**: Unit-covered (`sidebar-floating-menu.test.mjs`,
-  `sidebar-navigation.test.mjs`); rendered viewport scenario Draft
+- **Status**: `rpc::scratch_tests` holds active cleanup until an unrelated
+  read succeeds. `pnpm test:e2e` covers the real filesystem lifecycle and
+  samples timing. `session-delete-navigation.test.mjs` and
+  `sidebar-session-delete-user-path.test.mjs` cover navigation and row feedback;
+  `boot-remote-hosts.test.mjs` covers remote catalog invalidation;
+  viewport checks covered by
+  `sidebar-floating-menu.test.mjs` and `sidebar-navigation.test.mjs`
 
 ## E2E-021a: Rename session title persists without changing activity
 
@@ -2087,6 +2159,8 @@ this does not claim an installed full-app settings journey.
 - **Status**: Unit-covered (`renderer-branding.test.mjs`); scenario Documented
 
 ## E2E-057: Message-owned review history survives commits and rolls back safely
+
+- With a file expanded, stream assistant text: the selected round and displayed diff stay unchanged. A late edit in that round appears without reselecting it; switching sessions shows only the new session’s files.
 
 - **Preconditions**: A project-bound Agent session with a writable workspace;
   no Git repository is required.
@@ -3345,9 +3419,13 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   paste a screenshot and a large text selection.
 - **Expected**: Native disk files retain original paths and exact byte sizes;
   removable inline cards show human-readable size. No source contents cross
-  paste IPC or enter scratch/content-addressed snapshots. Small and large disk
-  files use the same reference flow; screenshots and generated text retain their
-  existing scratch/image behavior. Dispatch refreshes size, preserves metadata
+  paste IPC or enter scratch/content-addressed snapshots. Small and large
+  non-image disk files use the same reference flow. Native raster image files
+  within the import bounds (for example a screenshot tool's temporary PNG) are
+  copied into session scratch, attach as image chips and reach vision models as
+  image bytes even after the source is deleted; oversized images and SVGs keep
+  the reference flow. Screenshots and generated text retain their existing
+  scratch/image behavior. Dispatch refreshes size, preserves metadata
   through messages and model history, and clearly rejects unavailable or
   redirected sources. Forged ids/paths, another project and remote contexts are
   refused. Agent reads use normal permissions; referencing an external file does
@@ -3360,7 +3438,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   drives real React hooks, native disk-backed `File` objects, preload IPC,
   selection tokens, reference registration, prompt preparation and Composer
   history. A sparse 64 MiB + 1 byte source and a small file outside the project
-  retain size cards without renderer byte reads or scratch writes. The fixture
+  retain size cards without renderer byte reads or scratch writes, while a
+  native PNG in the same selection is imported to scratch and prepared as inline
+  image data. The fixture
   edits the large source before send and verifies refreshed size in model context.
   A second Electron process recalls the stored metadata and dispatches through
   the persisted reference records. Native clipboard metadata and provider
@@ -3370,6 +3450,19 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   Restore the saved selection before focusing the original control so selection
   updates cannot steal its final focus. Stale session/project previews restore
   neither focus nor selection (`composer-image-preview-focus.test.mjs`).
+- **Native clipboard check (macOS or Kylin/X11 with xclip)**: `pnpm test:e2e:composer-paste-image-file`
+  runs the built Desktop with a real Host, agent sidecar and preload IPC, writes
+  a temporary PNG outside the project to the general pasteboard as a file URL
+  (the PixPin/Finder shape from issue #2529), and pastes with a real paste
+  command. It previews, removes and pastes the image again, deletes the source before send, then
+  verifies the local vision-capable Chat Completions fixture receives the exact
+  PNG as an `image_url` part with no local file reference context, and that the
+  transcript stores `attachments/<sha256>`. Only the model endpoint is a local
+  fixture. Run in a disposable graphical session: the test replaces its clipboard.
+  On macOS or Linux, use `--isolated-clipboard` to exercise the same pipeline with a controlled file
+  list and DOM paste event without touching the system clipboard.
+  On Kylin, also repeat with a file copied from the native file manager; record the
+  desktop session type and result. A macOS pass does not verify Kylin.
 
 ## E2E-COMPOSER-deep-file-mentions: `@` reaches deep files in a large workspace
 
@@ -3704,9 +3797,13 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      visible completion replies.
   2. Advance the context estimate to 91% of `hardLimit`, send task C, and capture
      the first provider request; assert that compaction is installed first.
-  3. Trigger compaction during task D after tool results cross the 90% trigger
-     while remaining below the hard limit; capture the follow-up provider
-     request and confirm it uses the checkpoint.
+  3. Trigger compaction during task D after tool results cross the 90% trigger.
+     Send a correction while the controlled model is generating the summary,
+     then capture the follow-up provider request. Repeat with a rejected summary
+     and a retained window too large to fit on the first attempt. Include a
+     Chinese checkpoint with a long Chinese correction, and a correction that
+     arrives during the checkpoint write. Compact again without restarting,
+     and repeat with Stop during an overflow checkpoint write.
   4. Force summary plus retained-tail recovery to fail once below `hardLimit`
      and once at/above it; the soft failure may proceed unchanged, while the
      hard-boundary failure must not send the provider request.
@@ -3727,22 +3824,34 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
    and no bare A/B prompts. An approved-plan checkpoint uses active-turn
    retention so the instruction survives before `continue()`. An active
    checkpoint retains exactly the latest active user prompt, with no older
-   user prompts or pre-boundary assistant/tool messages. Restart honors
+   user prompts or pre-boundary assistant/tool messages. For ordinary
+   successful summaries, the captured request contains the goal, the
+   checkpoint, and the correction once each, in that order. Restart honors
    `retainedTailMode`, and legacy multi-user tails normalize to the latest user
    message. During recoverable overflow compaction, the existing assistant
    bubble stays streaming without an error card; a successful retry completes
    that same bubble once. A failed retry surfaces its terminal error. If
    automatic summary generation fails at the hard boundary, the
-   fallback retains a bounded recent user tail. The visible transcript remains
-   complete and checkpoint rows remain.
+   fallback keeps the recovery notice first, followed by the bounded recent
+   context and the correction. It includes the pending prompt or correction
+   in the request estimate, counts the rendered checkpoint text, and shortens
+   the older summary or recent window before failing. A usable truncated tool
+   result stays paired with its call. Old request usage does not size the new
+   prefix. An active goal reduced to just a truncation marker cannot authorize
+   continuation. A correction during the write still leaves exactly one
+   durable checkpoint and one matching divider on reopen; the next compaction
+   starts from that durable version. Stop leaves a written checkpoint intact
+   and cancels the overflow retry. Visible history remains complete.
 - **Specs linked**: `03-runtime/02-agent-runtime.md`,
   `03-runtime/04-data-storage.md`, `03-runtime/16-tool-result-limits.md`,
   `08-meta/decisions-log.md` (D623), ADR 0064, ADR 0136
 - **Acceptance**: C (chat/stream), F (persistence), Quality
 - **Milestone**: M5
-- **Status**: Unit-covered (`packages/agent-runtime/src/context-budget.test.ts`,
-  `runtime.test.ts`, `subagent-context.test.ts`); isolated overflow recovery
-  fixture passed through `pnpm test:e2e:transcript`; broader provider/UI journey Draft
+- **Status**: Runtime/provider request and unit regression coverage
+  (`packages/agent-runtime/src/compaction-continuation.test.ts`,
+  `context-budget.test.ts`, `runtime.test.ts`, `subagent-context.test.ts`);
+  isolated overflow recovery fixture passed through `pnpm test:e2e:transcript`;
+  broader provider/UI journey Draft
 
 ## E2E-177: Switching a long running session keeps the newest prompt in view
 
@@ -5036,16 +5145,18 @@ Build two actual runtimes with identical configuration and different scratch dir
 - Qualification: isolated Chromium geometry checks cover this layout regression;
   installed-client and live-provider checks remain separate.
 
-## E2E-PLUGIN-transcript-selection-view
+### E2E-COMPOSER-SAVED-FILE-LINES: Add saved file lines to a session draft
 
-- With an opted-in plugin installed, select part of a message bubble and
-  right-click. The item shows its localized title and host icon. Repeat with
-  no selection, a selection outside the bubble, and the plugin disabled.
-  Each of those menus omits the item.
-- Choose the item on a cold view and again on an already open view. Verify the
-  same docked tab receives one `view:selection` payload per click with the
-  session ID and excerpt only. Escape delivers nothing. Switching sessions
-  while the view is loading discards the pending excerpt.
-- With a side-question plugin, verify the quote preview can be removed
-  atomically and the first explicitly sent prompt contains only the excerpt
-  and the new question. The main conversation and its input remain intact.
+Open a saved text file in a local project's File Manager, select a range spanning
+multiple lines and add it to a draft that already contains text. Check the file
+name and inclusive line numbers, remove the chip, and verify the text remains.
+Add it again: no prompt is sent until the user submits, and the provider receives
+only the selected lines. Switch from the local conversation to a remote one
+with an existing draft, then back; both drafts must stay intact. Reopen a saved
+queue entry containing a typed copy of the chip label and remove the chip: the
+typed copy remains. Repeat with an edited or deleted file and verify a rejected
+regenerate leaves the current transcript intact. Denied reads, Stop during
+Read preparation, and an oversized selection must not send file contents to
+the provider. An oversized selection asks the user to choose a smaller one.
+Unsaved edits, remote files, and non-bundled replacement views cannot add a
+range; ordinary copy and offline PDF preview remain available.

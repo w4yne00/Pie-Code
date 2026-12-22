@@ -2,10 +2,18 @@ import { backgroundContinuationOrigin, backgroundCompletionMessage } from "../ru
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
+import type { PromptAdmission, SidecarRecovery } from "../runtime/sidecar";
 import { modeContinuationOrigin, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
 import { goalPromptMode, goalStartRequested } from "../runtime/goal-start";
 import { expandSlashInvocation, visionFromModelConfig, type ComposerTemplate } from "@pi-desktop/agent-runtime";
-import { appendPromptFallbackPaths, durableUserMessageId, preparePromptAttachments, type PreparedPromptAttachment } from "../prompt-attachments";
+import {
+  appendPromptFallbackPaths,
+  durableUserMessageId,
+  preparePromptAttachments,
+  preparePromptFileLineAttachments,
+  runtimePromptAttachments,
+  type PreparedPromptAttachment,
+} from "../prompt-attachments";
 import { resolveSessionReferences } from "../session-references";
 import { resolvePromptAgentMentions } from "../agent-mentions";
 import { executionFromResponse, resolveSessionMessageInput } from "@pi-desktop/host-runtime";
@@ -20,10 +28,13 @@ import type { IpcRegistrar } from "./types";
 import { isAutomationRequest } from "../runtime/user-message-provenance";
 import type { PluginSessionUserMessagePersisted } from "@pi-desktop/plugin-sdk";
 
+const abortSettledByCrash = { ok: true, aborted: true, settledByCrash: true } as const;
+
 export type AgentIpcDependencies = {
   registrar: IpcRegistrar;
   getHost: () => HostProcess | null;
   getSidecar: () => AgentSidecar | null;
+  sidecarRecovery: SidecarRecovery;
   getAgentHostBridge: () => AgentHostBridge | null;
   logger: Pick<Logger, "app">;
   agentExtensions: AgentExtensionBridge;
@@ -91,6 +102,7 @@ export function registerAgentIpc({
   registrar,
   getHost,
   getSidecar,
+  sidecarRecovery,
   getAgentHostBridge,
   logger,
   agentExtensions,
@@ -125,6 +137,7 @@ export function registerAgentIpc({
   // mark is what keeps a queued prompt from starting against a compacting
   // runtime (issue #2289).
   const compactingSessions = new Set<string>();
+  const promptAdmissions = sidecarRecovery?.promptAdmissions ?? new Map<string, Set<PromptAdmission>>();
   let host: HostProcess | null = null;
   let sidecar: AgentSidecar | null = null;
   let agentHostBridge: AgentHostBridge | null = null;
@@ -194,12 +207,7 @@ export function registerAgentIpc({
       sessionId: req.sessionId, expectedTurnId: req.expectedTurnId, message,
       content: appendPromptFallbackPaths(steerContent, prepared),
       ...(mcpExpansion ? { mcpServerIds: mcpExpansion.mcpServerIds, mcpToolNames: mcpExpansion.mcpToolNames } : {}),
-      attachments: prepared.filter((attachment) => attachment.inlineData || attachment.message.lineRange).map((attachment) => ({
-        path: attachment.message.ref, name: attachment.message.name, kind: attachment.message.kind,
-        mimeType: attachment.message.mimeType, size: attachment.message.size, data: attachment.inlineData,
-        ...(attachment.message.lineRange ? { lineRange: attachment.message.lineRange } : {}),
-        ...(attachment.message.inlinePath ? { inlinePath: attachment.message.inlinePath } : {}),
-      })),
+      attachments: runtimePromptAttachments(prepared),
     });
   });
 
@@ -212,16 +220,25 @@ export function registerAgentIpc({
     });
   }
 
+  function requirePromptSidecar(): AgentSidecar {
+    const current = getSidecar();
+    if (!current) throw new Error("sidecar unavailable");
+    return current;
+  }
+
   handle(IPC.invoke.agentPrompt, async (req: AgentPromptRequest) => {
     // Set only on an in-process request built by the Agent Host bridge for a
     // Host-started mode run turn; a renderer or plugin request never has it.
     const modeOrigin = modeContinuationOrigin(req);
     const background = backgroundContinuationOrigin(req);
     const startGoal = goalStartRequested(req);
-    if (!sidecar) throw new Error("sidecar unavailable");
     const voiceOrigin = parseVoiceOrigin(req.voiceOrigin);
+    if (req.revisionOfProposalId !== undefined && (typeof req.revisionOfProposalId !== "string" || !req.revisionOfProposalId.trim() || startGoal ||
+        req.sessionMessageId || req.truncateFromMessageId || req.truncateBefore !== undefined)) {
+      throw Object.assign(new Error("Invalid Plan revision prompt"), { errorCode: ErrorCodes.INVALID_ARGUMENT });
+    }
     if (req.sessionId.startsWith("native-pi:")) {
-      if (startGoal) rejectNativeAgentOperation(req.sessionId);
+      if (startGoal || req.revisionOfProposalId) rejectNativeAgentOperation(req.sessionId);
       // Desktop-managed MCP servers are not installed in native Pi sessions.
       if (/^\/mcp:\S/.test(req.content)) expandMcpInvocation(req.content, []);
       if (voiceOrigin) {
@@ -235,20 +252,39 @@ export function registerAgentIpc({
         });
       }
       setNotificationViewingSessionId(req.sessionId);
-      return sidecar.call("agent.prompt", {
-        sessionId: req.sessionId,
-        content: req.content,
-        userMessageId: req.messageId,
-      });
+      if (!getSidecar()) await sidecarRecovery.waitForRestart();
+      const nativeSidecar = requirePromptSidecar();
+      try {
+        return await nativeSidecar.call("agent.prompt", {
+          sessionId: req.sessionId,
+          content: req.content,
+          userMessageId: req.messageId,
+        });
+      } catch (error) {
+        if (getSidecar() === nativeSidecar) throw error;
+        const crash = sidecarRecovery.crashedTurn(nativeSidecar, req.sessionId);
+        if (!crash) throw error;
+        return { accepted: true, turnId: crash.turnId };
+      }
     }
+    const host = getHost();
     if (!host) throw new Error("host unavailable");
     if (background && background.host !== host) throw new Error("Background continuation belongs to an expired Host");
     if (startGoal && activeTurns.has(req.sessionId)) {
       const entry = await queueGoal({ ...req, userMessageId: req.messageId });
       return { accepted: true, turnId: entry.id };
     }
-    const releaseSessionOperation = await acquireSessionOperation(req.sessionId);
+    const admissions = promptAdmissions.get(req.sessionId) ?? new Set<PromptAdmission>();
+    const admission: PromptAdmission = {};
+    admissions.add(admission);
+    promptAdmissions.set(req.sessionId, admissions);
+    let releaseSessionOperation: (() => void) | undefined;
     try {
+    releaseSessionOperation = await acquireSessionOperation(req.sessionId);
+    if (!getSidecar()) {
+      await sidecarRecovery.waitForRestart();
+      requirePromptSidecar();
+    }
     // The mark is added while the compaction still holds the operation and
     // cleared only when the sidecar call settles, so a prompt that acquires
     // the operation after a compaction started always sees it here — checking
@@ -285,22 +321,31 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.NOT_FOUND,
       });
     }
-    if (background && (session.mode !== "agent" || settings.backgroundJobContinuationEnabled !== true || session.remoteWorkspace)) {
-      throw Object.assign(new Error("Background continuation is no longer allowed"), { errorCode: "PERMISSION_DENIED" });
+    if (req.revisionOfProposalId && session.mode !== "plan") {
+      throw Object.assign(new Error("Session is no longer in Plan mode"), { errorCode: ErrorCodes.CONFLICT });
     }
+    if (background && (session.mode !== "agent" || settings.backgroundJobContinuationEnabled !== true || session.remoteWorkspace)) {
+      throw Object.assign(new Error("Background continuation is no longer allowed"), { errorCode: ErrorCodes.PERMISSION_DENIED });
+    }
+    const localProjectPath = !session.remoteWorkspace && typeof session.projectPath === "string"
+      ? session.projectPath.trim() || undefined
+      : undefined;
     // Validate explicit MCP selection before a turn or history replacement.
     // Use the session's project, never the currently focused renderer project.
-    const mcpExpansion = !sessionMessage && /^\/mcp:\S/.test(req.content)
+    const expandCommands = !sessionMessage && !req.revisionOfProposalId;
+    const mcpExpansion = expandCommands && /^\/mcp:\S/.test(req.content)
       ? expandMcpInvocation(
           req.content,
           await composerCommandService.buildComposerCommands(
-            !session.remoteWorkspace && typeof session.projectPath === "string" ? session.projectPath.trim() || null : null,
+            localProjectPath ?? null,
             { remote: Boolean(session.remoteWorkspace) },
           ),
           Boolean(req.attachments?.length),
         )
       : null;
 
+    const attachments = req.attachments ?? [];
+    let fileLines = preparePromptFileLineAttachments(localProjectPath, attachments);
     const truncateFromMessageId =
       typeof req.truncateFromMessageId === "string"
         ? req.truncateFromMessageId.trim()
@@ -312,6 +357,8 @@ export function registerAgentIpc({
         ? Math.floor(req.truncateBefore)
         : undefined;
     if (truncateFromMessageId || truncateBefore !== undefined) {
+      const pendingCrash = sidecarRecovery?.pendingCrash?.(req.sessionId);
+      if (pendingCrash) await pendingCrash;
       cancelSessionTools(req.sessionId, "Session turn was replaced");
       // Host-owned cut: the kept prefix never crosses the JSON-RPC pipe
       // (issue #211). Abort any leftover running turn first so beginTurn
@@ -322,8 +369,9 @@ export function registerAgentIpc({
       // the request is in flight must not restate this abort as a completion.
       const regenerateTurnId = activeTurns.get(req.sessionId);
       lockAbortReason(req.sessionId, regenerateTurnId);
-      if (sidecar) {
-        await sidecar
+      const regenerateSidecar = getSidecar();
+      if (regenerateSidecar) {
+        await regenerateSidecar
           .call("agent.abort", { sessionId: req.sessionId })
           .catch(() => undefined);
       }
@@ -335,6 +383,7 @@ export function registerAgentIpc({
 
       try {
         await persistenceOutbox.flush(() => host);
+        if (fileLines.size) fileLines = preparePromptFileLineAttachments(localProjectPath, attachments);
         const truncated = await host.call<{
           revision?: {
             rootUserId?: string;
@@ -365,10 +414,10 @@ export function registerAgentIpc({
         });
         throw error;
       }
-      if (sidecar) {
-        sidecar.clearProjectInstructionRoot(req.sessionId);
-        sidecar.clearVendorAuthBindings(req.sessionId);
-        await sidecar
+      if (regenerateSidecar) {
+        regenerateSidecar.clearProjectInstructionRoot(req.sessionId);
+        regenerateSidecar.clearVendorAuthBindings(req.sessionId);
+        await regenerateSidecar
           .call("agent.disposeSession", { sessionId: req.sessionId })
           .catch(() => undefined);
       }
@@ -384,20 +433,26 @@ export function registerAgentIpc({
       session,
       settings,
     );
-    sidecar.setProjectInstructionRoot(req.sessionId, launch.workspaceRoot ?? launch.projectPath);
-
     // Open a durable turn row, then persist the user message under it.
+    if (!getSidecar()) await sidecarRecovery.waitForRestart();
+    const pendingCrash = sidecarRecovery?.pendingCrash?.(req.sessionId);
+    if (pendingCrash) await pendingCrash;
+    requirePromptSidecar();
     const turn = await host.call<{ turnId?: string }>("session.beginTurn", {
       sessionId: req.sessionId,
+      ...(req.revisionOfProposalId ? { revisionOfProposalId: req.revisionOfProposalId } : {}),
       providerId: launch.providerId,
       modelId: launch.modelId,
+      ...(launch.projectPath ? { expectedProjectPath: launch.projectPath } : {}),
       ...(sessionMessage ? { sessionMessageId: sessionMessage.origin.messageId } : {}),
     });
     const durableTurnId = String(turn?.turnId ?? "").trim();
     if (!durableTurnId) {
       throw new Error("session.beginTurn returned no turn");
     }
+    admission.turnId = durableTurnId;
     activeTurns.set(req.sessionId, durableTurnId);
+    if (admission.stopRequested) lockAbortReason(req.sessionId, durableTurnId);
     recordTurnStart(req.sessionId, durableTurnId);
     activeTurnUsages.delete(req.sessionId);
 
@@ -436,7 +491,7 @@ export function registerAgentIpc({
     let skillMentions: UiMessage["skillMentions"];
     let agentMentions: UiMessage["agentMentions"];
     const hasSlashToken = /(^|\s)\/\S/.test(req.content);
-    if (!sessionMessage && !mcpExpansion && (hasSlashToken || req.content.includes("@"))) {
+    if (expandCommands && !mcpExpansion && (hasSlashToken || req.content.includes("@"))) {
       try {
         const foundAgents = await resolvePromptAgentMentions({
           content: req.content,
@@ -509,11 +564,12 @@ export function registerAgentIpc({
         !session.remoteWorkspace && typeof session.projectPath === "string" && session.projectPath.trim()
           ? session.projectPath.trim()
           : undefined,
-        req.attachments ?? [],
+        attachments,
         supportsVision,
         // The text the durable message will hold: an image chip the Composer
         // left inline keeps its place in the prompt and in the transcript.
         promptContent,
+        fileLines,
       );
     } catch (error) {
       await finishTurn(req.sessionId, "error", (error as any)?.errorCode, {
@@ -639,18 +695,27 @@ export function registerAgentIpc({
     // provenance Main-owned and tied to the durable turn, never the prompt text.
     if (isTrustedCompletionNotice) completionNoticeTurns.add(durableTurnId);
     try {
+      if (!getSidecar()) await sidecarRecovery.waitForRestart();
+      const promptSidecar = requirePromptSidecar();
       let completion: UiMessage | undefined;
       if (background) {
-        if (getHost() !== host || getSidecar() !== sidecar || launch.sidecarParams.remoteWorkspace || !isTurnDispatchable(req.sessionId, durableTurnId)) {
-          throw new Error("Background continuation admission expired");
-        }
+        const assertDispatchable = () => {
+          if (getHost() !== host || getSidecar() !== promptSidecar || launch.sidecarParams.remoteWorkspace ||
+              !isTurnDispatchable(req.sessionId, durableTurnId)) {
+            throw new Error("Background continuation admission expired");
+          }
+        };
+        assertDispatchable();
         const snapshot = await host.call("backgroundContinuations.claim", { sessionId: req.sessionId, id: background.id, turnId: durableTurnId });
         completion = backgroundCompletionMessage(background.id, durableTurnId, snapshot);
         await host.call("session.appendMessage", { sessionId: req.sessionId, message: completion, turnId: durableTurnId });
         emitAgentEvent({ sessionId: req.sessionId, turnId: durableTurnId, ts: Date.now(), event: { type: "message_end", message: completion } });
-        if (getHost() !== host || getSidecar() !== sidecar || !isTurnDispatchable(req.sessionId, durableTurnId)) throw new Error("Background continuation dispatch expired");
+        assertDispatchable();
       }
-      result = await sidecar.call<{ accepted: boolean; turnId: string }>(
+      promptSidecar.setProjectInstructionRoot(req.sessionId, launch.workspaceRoot ?? launch.projectPath);
+      // From this point the transport owns this turn, even if its reply is lost.
+      admission.sidecar = promptSidecar;
+      result = await promptSidecar.call<{ accepted: boolean; turnId: string }>(
         "agent.prompt",
         {
           ...launch.sidecarParams,
@@ -667,20 +732,7 @@ export function registerAgentIpc({
           ...(mcpExpansion ? { mcpServerIds: mcpExpansion.mcpServerIds, mcpToolNames: mcpExpansion.mcpToolNames } : {}),
           ...(sessionMessage ? { sessionMessage: sessionMessage.origin } : {}),
           attachments: [
-            ...preparedAttachments
-              .filter((attachment) => attachment.inlineData || attachment.message.lineRange)
-              .map((attachment) => ({
-                path: attachment.message.ref,
-                name: attachment.message.name,
-                kind: attachment.message.kind,
-                mimeType: attachment.message.mimeType,
-                size: attachment.message.size,
-                data: attachment.inlineData,
-                ...(attachment.message.lineRange ? { lineRange: attachment.message.lineRange } : {}),
-                ...(attachment.message.inlinePath
-                  ? { inlinePath: attachment.message.inlinePath }
-                  : {}),
-              })),
+            ...runtimePromptAttachments(preparedAttachments),
             // A referenced conversation crosses the sidecar as quoted text for
             // this turn; the durable record above keeps it for later turns.
             ...sessionReferences.map((attachment) => ({
@@ -700,6 +752,15 @@ export function registerAgentIpc({
       );
     } catch (e) {
       if (background) await host.call("backgroundContinuations.fail", { sessionId: req.sessionId, id: background.id }).catch((error: unknown) => logger.app("session", "warn", "Background continuation failure could not be recorded", { data: String(error) }));
+      if (admission.sidecar && getSidecar() !== admission.sidecar) {
+        const crash = sidecarRecovery.crashedTurn(admission.sidecar, req.sessionId, durableTurnId);
+        if (crash) {
+          // The user row is already durable, and recovery owns the terminal
+          // event. Rejecting here would restore the draft and show a second error.
+          await crash.settled;
+          return { accepted: true, turnId: durableTurnId };
+        }
+      }
       completionNoticeTurns.delete(durableTurnId);
       if (preparedMode?.modeTurn) await modeRuns.abandonTurn(req.sessionId, durableTurnId).catch(() => undefined);
       await finishTurn(req.sessionId, "error", (e as any)?.errorCode, {
@@ -719,7 +780,9 @@ export function registerAgentIpc({
     });
     return result;
     } finally {
-      releaseSessionOperation();
+      admissions.delete(admission);
+      if (!admissions.size) promptAdmissions.delete(req.sessionId);
+      releaseSessionOperation?.();
     }
   });
 
@@ -807,7 +870,31 @@ export function registerAgentIpc({
   });
 
   handle(IPC.invoke.agentAbort, async (req: { sessionId: string; turnId?: string }) => {
-    if (!sidecar) throw new Error("sidecar unavailable");
+    const originalSidecar = getSidecar();
+    if (req.sessionId.startsWith("native-pi:")) {
+      if (!originalSidecar) throw new Error("sidecar unavailable");
+      const turnId = sidecarRecovery.lockNativeStop(originalSidecar, req.sessionId, req.turnId);
+      try {
+        return await originalSidecar.call("agent.abort", { ...req, ...(turnId ? { turnId } : {}) });
+      } catch (error) {
+        if (!turnId || !sidecarRecovery.crashedTurn(originalSidecar, req.sessionId, turnId)) throw error;
+        return abortSettledByCrash;
+      }
+    }
+    const admissions = promptAdmissions.get(req.sessionId);
+    const firstAdmission = admissions?.values().next().value;
+    const activeAtStop = activeTurns.get(req.sessionId);
+    // The renderer can show a successor's Stop while the previous turn still
+    // owns its durable teardown. A caller naming a turn keeps that identity.
+    const preparingSuccessor = firstAdmission && activeAtStop &&
+      firstAdmission.turnId !== activeAtStop && !isTurnDispatchable(req.sessionId, activeAtStop);
+    const targetAtStop = req.turnId ?? (preparingSuccessor ? undefined : activeAtStop);
+    const pendingAtStop = targetAtStop
+      ? [...(admissions ?? [])].find((admission) => admission.turnId === targetAtStop)
+      : firstAdmission;
+    // Stop belongs to the prompt being admitted, even before it has a turn ID.
+    if (pendingAtStop) pendingAtStop.stopRequested = true;
+    if (targetAtStop) lockAbortReason(req.sessionId, targetAtStop);
     // Prompt admission holds this same session operation until the sidecar has
     // accepted the turn. Waiting here closes the startup window where the
     // renderer already shows Stop but activeTurns/runtime are not ready yet.
@@ -815,14 +902,24 @@ export function registerAgentIpc({
     // runtime, and the prompt then starts after the user's first click.
     const releaseSessionOperation = await acquireSessionOperation(req.sessionId);
     try {
+    const stopTarget = targetAtStop ?? pendingAtStop?.turnId;
+    const stopTransport = pendingAtStop?.sidecar ?? originalSidecar;
+    if (stopTransport && stopTarget && getSidecar() !== stopTransport) {
+      const crash = sidecarRecovery.crashedTurn(stopTransport, req.sessionId, stopTarget);
+      if (crash) {
+        await crash.settled;
+        return abortSettledByCrash;
+      }
+    }
     const abortedTurnId = activeTurns.get(req.sessionId);
-    if (req.turnId && abortedTurnId !== req.turnId) return { ok: false, aborted: false };
+    if ((pendingAtStop || stopTarget) && (!stopTarget || abortedTurnId !== stopTarget)) {
+      return { ok: false, aborted: false };
+    }
+    const abortSidecar = getSidecar();
+    if (!abortSidecar) throw new Error("sidecar unavailable");
     logger.app("session", "info", "prompt aborted", { sessionId: req.sessionId });
     agentHostBridge?.markAborting(req.sessionId);
-    // Lock the abort reason before the first await: the cancel RPC can take a
-    // while, and a terminal event arriving in that window must not settle the
-    // turn as completed.
-    lockAbortReason(req.sessionId, abortedTurnId);
+    if (!targetAtStop && !pendingAtStop) lockAbortReason(req.sessionId, abortedTurnId);
     const executionId =
       approvedExecutionIdsBySession.get(req.sessionId) ??
       [...claimedExecutionSessions].find(
@@ -833,10 +930,16 @@ export function registerAgentIpc({
       // An open extension prompt resolves with its abort value (spec 16 §9).
       agentExtensions.cancelPrompts(req.sessionId);
       cancelSessionTools(req.sessionId, "Session turn was aborted");
-      result = await sidecar.call("agent.abort", {
+      result = await abortSidecar.call("agent.abort", {
         ...req,
         ...(abortedTurnId ? { turnId: abortedTurnId } : {}),
       });
+    } catch (error) {
+      if (!abortedTurnId || getSidecar() === abortSidecar) throw error;
+      const crash = sidecarRecovery.crashedTurn(abortSidecar, req.sessionId, abortedTurnId);
+      if (!crash) throw error;
+      await crash.settled;
+      result = abortSettledByCrash;
     } finally {
       // A turn that already stopped owning the session is refused inside the
       // finalizer, so the identity captured above is the only one used here.

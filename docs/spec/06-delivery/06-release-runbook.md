@@ -5,6 +5,11 @@
 > macOS signing/notarization remains the detailed qualification lane below.
 > Cross-references: [milestones](01-mvp-milestones.md) · [process model](../03-runtime/07-process-model.md) · [security](../05-security/01-security.md)
 
+For Pie Code releases from `main`, use the
+[Kylin offline release procedure](kylin-arm64-offline-install.md#pie-code-0240-release-qualification).
+It uses `pie-code-v<version>` tags and publishes the checked packages as-is.
+The `v<version>` tag and multi-platform workflow below are for PI-Desktop.
+
 ## 1. Build lanes
 
 | Lane | Command | Signing | Use |
@@ -108,7 +113,7 @@ Surfaces in scope:
 
 | Surface | Requirement |
 |---|---|
-| `apps/desktop/resources/models.dev/api.json` | Refreshed from https://models.dev/api.json before tagging; the release workflow packages this snapshot unchanged |
+| `apps/desktop/resources/models.dev/api.json` | Refreshed before tagging; each Debian package build fetches and dates its own snapshot |
 | `packages/shared/src/changelog-en.ts` | Newest-first English entries (source of truth, ADR 0009) |
 | `packages/shared/src/changelog-zh-CN.ts`, `changelog-zh-TW.ts`, `changelog-tr.ts`, `changelog-de.ts`, `changelog-es.ts`, `changelog-fr.ts`, `changelog-ko.ts`, `changelog-pt-BR.ts` | Same version set and highlight counts as English; a newly shipped locale is also registered in `packages/shared/src/changelog.ts` |
 | `packages/shared/src/changelog.test.ts` | Version added at the top of the newest-first list |
@@ -119,16 +124,18 @@ Surfaces in scope:
 
 Blocking steps:
 
-1. Refresh `apps/desktop/resources/models.dev/api.json` **before** tagging:
+1. Refresh the checked-in catalog **before** tagging for builds that do not produce a Debian package:
 
    ```bash
    curl -fsSL https://models.dev/api.json -o apps/desktop/resources/models.dev/api.json
    ```
 
    The version-bump script does not fetch this catalog. The release preflight
-   checks that the snapshot is a valid provider catalog, and the tagged tree
-   determines what artifacts ship. A no-op refresh (already current) still
-   counts. Do not treat a minified one-line JSON diff as absent.
+   checks that the snapshot is a valid provider catalog. Debian packaging
+   fetches the current catalog over HTTPS, validates it using the desktop
+   parser, and records its UTC fetch time inside the package. A failed fetch
+   or unusable catalog fails packaging. The Debian package check reports the
+   fetch time and model count from the packaged file.
 2. Edit `packages/shared/src/changelog-en.ts` **before**
    `node scripts/release.mjs <version>` / `git tag`:
    - Add a **newest-first** entry under `en` and every shipped product locale
@@ -508,9 +515,9 @@ publication:
   plugin removes `woff` and `truetype` `src` entries before Vite registers
   them as assets. The bundled Chromium supports `woff2` universally, so those
   faces would be emitted and never served.
-- **Brand marks are renderer-sized.** `src/assets/brand/logo-{light,dark}.png`
-  are the renderer assets. `build/icon_1024.png` and `build/logo_dark.png` are
-  electron-builder installer icons and must not be imported by the renderer.
+- **The brand mark is renderer-sized.** `src/assets/brand/logo.png` is derived
+  from the canonical `build/icon_1024.png`. The renderer must not import the
+  packaging icon directly.
 
 Renderer output measured on 2026-08-26 after applying these three controls,
 against the same tree at `v0.10.8`:
@@ -646,11 +653,10 @@ Shell smoke on each native runner:
 - Linux deb/rpm and the Windows portable ZIP remain notify-and-link update
   modes. Packaged macOS, Windows NSIS, and Linux AppImage use in-app
   `electron-updater`.
-- Linux x64 and arm64 packages are built on Ubuntu 22.04 (native `ubuntu-22.04`
-  and `ubuntu-22.04-arm` runners), so host-core needs glibc 2.35 or newer
-  (Ubuntu 22.04, Debian 12, Fedora 36+). Each tag job runs
-  `scripts/check-linux-host-glibc.mjs` and refuses a binary that needs a
-  newer glibc.
+- The native Linux runners package host-core built inside Debian 11 for
+  glibc 2.31. The Linux tag jobs inspect the actual Debian payload via
+  `scripts/check-linux-deb.mjs`. Use the
+  [Kylin offline procedure](kylin-arm64-offline-install.md) for target acceptance.
 - Linux arm64 microphone capture works on Raspberry Pi boards only:
   `@picovoice/pvrecorder-node` classifies Linux arm64 by `/proc/cpuinfo` CPU
   part. Speech-to-text (`transcribe-cpp` ships a `linux-arm64-cpu-vulkan`

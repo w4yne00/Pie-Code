@@ -554,11 +554,8 @@ export class McpServerClient {
     // Servers still on the 2024-11-05 HTTP+SSE transport reject the
     // streamable initialize POST (issue #2528); the spec's compatibility path
     // retries over their event stream.
-    transport = createHttpTransportWithLegacyFallback(
-      httpOptions,
-      handlers,
-      createStreamableHttpTransport(httpOptions, handlers),
-    );
+    const streamable = createStreamableHttpTransport(httpOptions, handlers);
+    transport = this.opts.pluginId ? streamable : createHttpTransportWithLegacyFallback(httpOptions, handlers, streamable);
     return transport;
   }
 

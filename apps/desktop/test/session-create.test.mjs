@@ -199,6 +199,7 @@ test("New Task reuses the selected composing slot even with a newer ineligible e
       },
     ],
     runningSessions: {},
+    deletingSessionIds: new Set(),
     sessionMeta: {},
     retainedTranscripts: {},
     pendingPlans: {},

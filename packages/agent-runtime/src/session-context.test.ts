@@ -197,6 +197,17 @@ describe("buildSessionContext", () => {
     expect(JSON.stringify(messages)).not.toContain("old answer");
   });
 
+  it("keeps a recovery notice ahead of even a single retained active goal", () => {
+    const goal = user("u1", "keep me", 1).message;
+    const entry = compaction("c1", 2, [goal]);
+    entry.details = { retainedTailMode: "active_turn", fallback: "retained_tail" };
+
+    expect(buildSessionContext([entry]).messages).toEqual([
+      expect.objectContaining({ role: "compactionSummary", summary: entry.summary }),
+      goal,
+    ]);
+  });
+
   it("does not replay DeepSeek reasoning into a different provider", () => {
     const keptUser = user("u2", "keep me", 3).message;
     const entry = compaction("c1", 2, [keptUser]);

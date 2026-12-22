@@ -43,6 +43,7 @@ describe("changelog catalog", () => {
     // 0.20.1, the first published release on the 0.20 line.
     expect(versions).toEqual([
       "0.24.0",
+      "0.23.1",
       "0.23.0",
       "0.22.0",
       "0.21.0",

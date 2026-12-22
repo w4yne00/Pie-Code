@@ -166,7 +166,7 @@ test("a model-list capacity report takes precedence over catalog limits", async 
   assert.equal(model.contextWindow, 321_000, "the endpoint reports its actual context window");
   assert.equal(model.maxTokens, 12_345, "the endpoint reports its actual output limit");
   assert.equal(model.catalogSource, "models.dev", "catalog metadata still identifies the model");
-  assert.deepEqual(cacheWrites[0].endpoint, { baseUrl: row.baseUrl, apiStyle: row.apiStyle });
+  assert.deepEqual(cacheWrites[0].endpoint, { baseUrl: row.baseUrl, apiStyle: row.apiStyle, updatedAt: row.updatedAt });
   assert.equal(cacheWrites[0].models[0].reportedContextWindow, 321_000);
   assert.equal(cacheWrites[0].models[1].contextWindow, 128_000);
   assert.equal(cacheWrites[0].models[1].reportedContextWindow, undefined);

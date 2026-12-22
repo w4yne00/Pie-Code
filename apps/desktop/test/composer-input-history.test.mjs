@@ -97,7 +97,7 @@ test("local file history restores path, size and reference metadata without a so
 test("input recall preserves line selections alongside local disk references", () => {
   installStorage();
   const references = [
-    { path: "/project/gpt.py", name: "gpt.py", kind: "file", token: "\ue001", lineRange: { start: 85, end: 86 } },
+    { path: "/project/gpt.py", name: "gpt.py", kind: "file", token: "\ue001", lineRange: { start: 85, end: 86, size: 930, mtimeMs: 98765, selectionSha256: "b".repeat(64) } },
     { path: "/outside/large.bin", name: "large.bin", kind: "file", token: "\ue002", size: 67108865, localReference: "11111111-2222-4333-8444-555555555555" },
   ];
   rememberComposerInput("source", snap("Compare \ue001 and \ue002", references));
@@ -105,6 +105,13 @@ test("input recall preserves line selections alongside local disk references", (
   const harness = createHarness("store", { sessionId: "source" });
   harness.run("older", { draftEmpty: true });
   assert.deepEqual(harness.state.applied[0].references, references.map(row => ({ ...row, attached: true })));
+});
+
+test("invalid stored line metadata cannot be recalled as an ordinary file", () => {
+  const storage = installStorage();
+  const bad = { path: "/project/notes.txt", name: "notes.txt", kind: "file", token: "\ue001", lineRange: { start: 2, end: 3, size: 24, mtimeMs: 10000 } };
+  storage.set(KEY, JSON.stringify({ sessions: [{ sessionId: "source", entries: [snap("Inspect \ue001", [bad])] }] }));
+  assert.deepEqual(loadComposerInputHistory("source"), []);
 });
 
 test("a conversation never recalls another conversation's prompts (AC1)", () => {
@@ -314,7 +321,7 @@ test("accepted history uses sendPrompt's materialized session, not later global 
 test("sendPrompt returns the accepted session for Home history recording", async () => {
   const source = await readStoreModule("slices/queue-slice.ts");
   const sendPrompt = source.slice(
-    source.indexOf("sendPrompt: async (content, draft, requestedSessionId, onAccepted)"),
+    source.indexOf("    sendPrompt: async ("),
   );
   assert.ok(sendPrompt.length > 0, "sendPrompt implementation not found");
   assert.match(
@@ -334,7 +341,7 @@ test("sendPrompt returns the accepted session for Home history recording", async
 test("history is recorded across the accepted composer paths", async () => {
   const source = await readComposerModule("hooks/useComposerSubmit.ts");
   const recordCalls = source.match(/remember\(\);/g) ?? [];
-  assert.equal(recordCalls.length, 4, "mode, extension, palette, and prompt paths record");
+  assert.equal(recordCalls.length, 5, "mode, extension, palette, revision, and prompt paths record");
 });
 
 test("the composer wires recall, its exits, and the record point (AC3)", async () => {
@@ -352,7 +359,7 @@ test("the composer wires recall, its exits, and the record point (AC3)", async (
   // leave browsing before the draft is cleared.
   assert.match(
     composer,
-    /const submitFromComposer = \(steering\?: boolean\) => \{\s*inputHistory\.exitBrowsing\(\);\s*return submit\(steering\);\s*\};/,
+    /const submitFromComposer = \(steering\?: boolean\) => \{\s*inputHistory\.exitBrowsing\(\);\s*return submit\(revisionPlan \? false : steering\);\s*\};/,
   );
   assert.match(composer, /onSubmit=\{\(steering\) => void submitFromComposer\(steering\)\}/);
   assert.match(composer, /submit=\{submitFromComposer\}/);

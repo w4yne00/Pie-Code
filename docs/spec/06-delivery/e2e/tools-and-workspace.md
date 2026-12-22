@@ -76,6 +76,11 @@ journeys cover successful reads, saves and directory browsing.
   tests cover sealing, cleanup, remote/legacy fallback and equal provider IDs in
   independent asynchronous executors. host-runtime/file-batch-bridge.test.ts
   verifies the explicit allowlist through a real stdio child.
+- In a scripted Agent turn, mix conflicting `path`/alias and `pattern`/`query`
+  calls with valid siblings. Only single-spelling and equal-value calls reach
+  Host registration and execution, with canonical arguments. The model
+  receives explicit conflict errors for the rejected calls. Covered in
+  `packages/agent-runtime/src/runtime.test.ts`.
 - Unknown capability/remote workspaces must retain whole-batch sequential writes;
   no local filesystem identity is used for a remote path. Resource and batch
   waits consume no capacity, and uncertain writes are not replayed.
@@ -565,47 +570,39 @@ journeys cover successful reads, saves and directory browsing.
 
 ## E2E-PROJECT-relocate-single-root-with-existing-sessions
 
-- **Preconditions**: A legacy or stored single-root local project has an idle
-  saved chat, a scheduled task, and project memory. Its directory can be
-  renamed outside the app. A second independent project can occupy the
-  replacement path for the conflict variant.
-- **Steps**: 1) Rename the only project directory outside the app. 2) Open Edit
-  project, add the replacement, promote it to Primary, remove the stale row,
-  and save once. 3) Reopen the original chat and run a workspace-dependent
-  Read or Bash call. 4) Inspect project memory, the scheduled task, the project
-  list, and the binding after restart. 5) Repeat with an empty shadow project
-  previously opened at the replacement path. 6) Repeat with a non-empty
-  independent target project and verify that saving is rejected. 7) Repeat the
-  two-step repair: save the replacement next to the stale row first, then save
-  again with only the replacement. 8) Repeat step 2 while the old folder still
-  exists (an ordinary swap to an unrelated folder).
-- **Expected**: The original project id and stored group id survive, its path
-  becomes the canonical replacement, and the existing chat, scheduled task, and
-  path-scoped memory remain available without recreating the session. The old
-  workspace call succeeds at the replacement path. An empty shadow row is
-  absorbed, leaving one project. A target with its own chats, tasks, or memory
-  blocks the operation with both projects and the original group unchanged.
-  The two-step repair ends in the same relocated state; if the replacement
-  already owns chats, tasks, or memory, the stale root detaches unchanged
-  instead. Relocation applies only when the old folder no longer exists: when
-  it still exists, its project keeps its chats, tasks, and memory and remains
-  a standalone project. Multi-root detachment still preserves a removed
-  existing root's chats as a standalone project; no automatic directory-move
-  detection or implicit merge of non-empty projects is introduced.
+- **Preconditions**: A local single-root project has a saved chat, a memory
+  entry, and a disabled task bound to the folder. For upgrade validation,
+  seed a throwaway profile with the released 0.23.1 host, then copy it.
+- **Steps**: Move the folder outside the app. Through Edit project, add the
+  replacement, make it Primary, remove the stale row, and save. Reopen the
+  original chat after restart and read a file relative to the new workspace.
+  Repeat with a target that already has a chat, memory, a bound task, a custom
+  name or separate sidebar preferences. On a case-insensitive volume, repeat
+  with a target that differs from a registered spelling only by case. Retry
+  during a chat or an admitted task, then finish it and save again. Repeat
+  with an isolated Git chat and with disabled project capabilities after a
+  startup scan of the missing original. Interrupt sidebar delivery after a
+  commit, then restart or move the same project again.
+- **Expected**: The same project, session, transcript, memory, and scheduled
+  task survive, and the workspace uses the new path before and after restart.
+  An occupied target is rejected, the editor stays open, and both projects
+  keep their own data. An active chat or task cannot change paths mid-run.
+  Retained tabs and their settings follow committed moves in order; a stale
+  session list or sidebar write cannot undo them. Imported workspace aliases
+  follow the original even if its parent moved. Unsupported moves do not
+  change the project or re-enable its capabilities.
+  Detaching a root from a multi-root project is unchanged.
 - **Specs linked**: `03-runtime/04-data-storage.md`,
-  `03-runtime/06-host-rpc-protocol.md` (Projects),
-  `04-ux/08-component-spec.md` (project editor).
-- **Acceptance**: C (project and chat interaction), D (workspace identity),
-  F (persistence), Quality.
-- **Milestone**: M5
-- **Status**: Host integration-covered by the `single_root_replacement_*`,
-  `legacy_single_root_replacement_keeps_sessions_when_the_old_folder_still_exists`,
-  `two_step_stale_root_repair_*`, and
-  `removing_an_existing_root_with_chats_still_detaches_it` regressions and the
-  `project_group_update_rpc_relocates_the_active_single_root_workspace`,
-  `project_group_update_rpc_follows_a_two_step_relocation`, and
-  `project_group_update_rpc_keeps_workspace_when_the_old_folder_exists` RPC
-  regressions; full UI scenario Draft
+  `03-runtime/06-host-rpc-protocol.md`, `04-ux/08-component-spec.md`.
+- **Acceptance**: C (existing chat), D (workspace identity), F (persistence).
+- **Milestone**: M6+
+- **Status**: Real host process and copied profile covered by
+  `node --test scripts/e2e-project-relocation.mjs` (set
+  `PI_DESKTOP_LEGACY_HOST_BIN` to the 0.23.1 executable for upgrade coverage).
+  Rendered edit, conflict, and chained workspace/session updates are covered
+  by `node scripts/e2e-project-edit.mjs --relocation` with controlled Host IPC.
+  The desktop `sidebar-backup.test.mjs` and `sidebar-recovery.test.mjs` cover
+  the disk write and replay, including a lost acknowledgement.
 
 ## E2E-048c: Detach a project folder with chats and delete it
 
@@ -712,6 +709,16 @@ journeys cover successful reads, saves and directory browsing.
 ## E2E-059: Embedded browser preview isolation and overlays
 
 - **Preconditions**: A local dev server is running; a URL or BrowserPreview artifact exists; HTML fixtures exist both inside and outside the workspace.
+- **Restricted intranet**: Run `pnpm test:e2e:browser-local-files`. The
+  fixture allows only its own HTTP and HTTPS origins. Check the second port
+  receives no direct, redirected, popup or subresource requests. An untrusted
+  localhost certificate must produce a certificate error. On the target image
+  also check an approved HTTPS endpoint with its trusted test CA. Repeat with
+  no policy to verify normal access. Run `node scripts/e2e-browser-console-read.mjs`
+  for debugger readiness and console events.
+- **Cold preview**: Close the Browser, open a small local HTML artifact via
+  BrowserPreview and let the page finish loading before the toolbar attaches.
+  Verify that the first open shows the HTML and filename without a retry.
 - **Steps**: 1) Activate the artifact, enter `localhost:<port>` and
   `localhost:<port>/index.html` without a scheme, and submit each. Enter a
   dotted host with a port (for example, `example.com:8080`), then verify an
@@ -866,12 +873,18 @@ journeys cover successful reads, saves and directory browsing.
   before UI mounting. Close C and try unknown/closed targets. Exercise every
   Browser API through real concurrent plugin invocations with spoofed argument
   identities. Restore missing renderer tabs while the panel is collapsed.
+  Open a guarded page that closes itself when console timing reveals an enabled
+  `Runtime` domain; snapshot, fill, click, evaluate and read its console, then
+  enable `Runtime` through raw CDP.
 - **Expected**: A's actions, pixels and screenshot path belong to A; B is
   unchanged and remains the only visible guest. No background action reveals
   a page. Renderer reload retains native identity and inputs. C executes before
   mounting. Unknown/closed targets fail without fallback. Restored tabs are
   scoped, duplicate-free and do not reopen or replace a user's selected resource.
   Hidden backing hosts remain invisible and release with the last parked page.
+  The guarded page stays open through every host operation and closes only
+  after the explicit `Runtime.enable`; later operations on it fail with
+  `UNAVAILABLE`.
 - **Automation**: `node scripts/e2e-browser-background.mjs`,
   `browser-background-session.test.mjs`, `browser-tab-restore.test.mjs`,
   `browser-capture-resize.test.mjs`, and `plugin-tool-invocations.test.mjs`.
@@ -2239,31 +2252,43 @@ are withdrawn with ADR 0165.
 
 ## E2E-234: Workspace security denylist and ignore layers
 
-- **Preconditions**: A project containing `.env`, `.env.example`,
-  `server.pem`, `keys/id_rsa`, `notes.txt`, `node_modules/pkg/index.js`,
-  `generated/out.txt`, `debug.log`, and a root `.pi-desktopignore` with
-  `generated/`. Every file contains the word `needle`. The session is Agent
-  in `auto` permission mode.
-- **Steps**: 1) Ask for `Read` of `.env`, then of `.env.example`. 2) Ask for
-  `Write` to `keys/id_rsa`. 3) Run an unscoped `Grep` and `Glob` for `needle`.
-  4) Run `Grep` with `path: node_modules/pkg` and with `path: generated`.
-  5) Repeat step 1 with a system `rg` installed and with
-  `PI_DESKTOP_DISABLE_RG=1`.
-- **Expected**: Steps 1 and 2 fail with `WORKSPACE_PATH_DENIED`, the
-  `.env.example` read succeeds, and no `keys/id_rsa` file is created. The
-  unscoped search lists `notes.txt` and `.env.example` only: `.env`,
-  `server.pem`, `node_modules`, `generated`, and `debug.log` are absent. The
-  explicit-path searches return one hit each. The in-process walker and the
-  `rg` fast path produce the same file set.
+- **Preconditions**: A synthetic project containing `.env`, `.env.example`, `.npmrc`,
+  `server.pem`, `keys/id_rsa`, `.env.local/settings.rs`, `notes.txt`,
+  `node_modules/pkg/index.js`, `generated/out.txt`, `debug.log`, and a root
+  `.pi-desktopignore` with `generated/`. Of these files, all except the ignore
+  file contain the word `needle`; use no real credentials. Add a JS bundle
+  containing `longHit` only after character 16,384 on a single line shorter
+  than 128 KiB. The session is Agent in `auto` mode.
+- **Steps**: 1) Ask for `Read` of `.env`, `.npmrc`, and `.env.example`.
+  2) Ask for `Write` and `Edit` of `.npmrc` and `Write` to `keys/id_rsa`.
+  3) Run an unscoped `Grep` for `needle` and a `Glob` for `**/*`.
+  4) Run `Grep` scoped to `.npmrc`, `node_modules/pkg`, and `generated`.
+  5) Search for `longHit` with a JS include glob. Repeat the `Grep` checks with
+  a system `rg` installed and with `PI_DESKTOP_DISABLE_RG=1`. 6) Read and write
+  ordinary source.
+- **Expected**: Protected reads and changes fail with `WORKSPACE_PATH_DENIED`;
+  `.npmrc` and `keys/id_rsa` remain unchanged. The template read and ordinary
+  source operations succeed. Unscoped searches include `notes.txt`,
+  `.env.example`, and `.env.local/settings.rs` but not `.env`, `.npmrc`,
+  `server.pem`, `keys/id_rsa`, `node_modules`, `generated`, or `debug.log`.
+  The search scoped to `.npmrc` returns no matches; each of the two other
+  scoped searches returns one hit.
+  The in-process walker and the `rg` fast path produce the same file set for
+  these fixtures. The bundle is found with the include glob, and its returned
+  line is clipped with a notice.
 - **Specs linked**: `03-runtime/15-workspace-ignore-rules.md`,
   `03-runtime/08-error-codes.md` §3.3, D032
 - **Acceptance**: B (workspace tools), Security
 - **Milestone**: M3+
 - **Status**: unit-covered by `crates/host-core/src/tools/mod.rs`
   (`security_denylist_blocks_read_write_edit_and_hides_search_results`,
+  `workspace_search_keeps_plain_source_in_directories_with_credential_names`,
+  `grep_walker_include_searches_before_clipping`,
+  `recursive_workspace_search_does_not_follow_file_links`,
   `default_ignores_and_workspace_ignore_file_hide_unscoped_walks_only`) and
-  `tools/ignore_rules.rs`; the Electron journey is documented and deferred by
-  the no-local-E2E policy
+  `tools/ignore_rules.rs`. Run `cargo test -p host-core --locked real_rg_ -- --ignored`
+  to verify the real backend explicitly; it requires ripgrep on PATH. The
+  rendered Electron journey is not automated.
 
 ## E2E-235: Dangling symlinks cannot write outside the workspace
 
@@ -2479,24 +2504,22 @@ are withdrawn with ADR 0165.
   through successful recovery. Terminal failure and Stop retain their existing
   closure behavior. Covered by the parameterized runtime overflow user-path test.
 
-## E2E-262: Transcript positioned file references open and scroll the host file viewer
+## E2E-262: Positioned project references and offline previews
 
-- **Preconditions:** Isolated Electron/Chromium, an active workspace and session,
-  the bundled file-manager view available, and deterministic filesystem IPC
-  fixtures.
-- **Steps:** Render a real transcript `path:line-range` reference followed by
-  sentence punctuation; click its verified file chip and wait for the host file
-  viewer to load. Unit coverage also exercises `path:line:column` and GitHub
-  `path#Lline[-Lend]` references.
-- **Expected:** Despite the bundled file-manager view being available, the
-  positioned reference opens in the host's read-only file tab. The file request
-  retains the range's starting line, and the viewer scrolls that line into the
-  visible center area. The path and file contents remain the same as the
-  reference target.
-- **Specs:** `04-ux/08` §11.8; ADR 0262.
-- **Status:** `node scripts/e2e-file-ref-line-scroll.mjs` mounts production
-  `LinkifiedText` and `FilesTab` in isolated Electron with filesystem IPC
-  fixtures; no real project files or provider are used.
+- Use a project with two sessions, a text file, a Markdown table, task list,
+  sibling image and an offline Chinese PDF. Load the bundled manager.
+- Click two locations in the same file. Verify the editor reaches each line,
+  a missing line reports a stale location and unsaved changes survive a
+  request for another file. Save same-named files in both sessions and
+  confirm their respective project roots and draft contents.
+- In preview, confirm the table, disabled checkbox and local image render
+  without a remote image request. Search Chinese text across PDF pages.
+  Credential paths remain blocked and remote files stay read-only.
+- With an older view, confirm the host file tab scrolls to the first line
+  of a range. Check initial install and upgrade select the bundled version.
+- Run `pnpm test:e2e:file-manager-directory`, `pnpm test:e2e:remote-file-manager`
+  and `node scripts/e2e-file-ref-line-scroll.mjs` using isolated fixtures.
+  See ADR 0262 and `04-ux/08` §11.8.
 
 ## E2E-263: Collapsing a project resets its loaded session history
 

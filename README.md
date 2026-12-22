@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/w4yne00/Pie-Code/pie-code/apps/desktop/build/linux-icons/512x512.png" alt="Pie Code logo" width="104" />
+<img src="https://raw.githubusercontent.com/w4yne00/Pie-Code/main/apps/desktop/build/linux-icons/512x512.png" alt="Pie Code logo" width="104" />
 
 # Pie Code
 
@@ -8,8 +8,7 @@
 
 A desktop coding workspace for Galaxy Kylin ARM64 and networks without public internet access.
 
-**[Download for Kylin ARM64](https://github.com/w4yne00/Pie-Code/releases/download/pie-code-v0.23.0/pie-code_0.23.0_arm64.deb)** ·
-[Release notes](https://github.com/w4yne00/Pie-Code/releases/tag/pie-code-v0.23.0) ·
+**[Downloads and release notes](https://github.com/w4yne00/Pie-Code/releases/tag/pie-code-v0.24.0)** ·
 [简体中文](README.zh-CN.md)
 
 </div>
@@ -18,7 +17,7 @@ A desktop coding workspace for Galaxy Kylin ARM64 and networks without public in
 
 Pie Code is a fork of [PI-Desktop](https://github.com/vastsa/PI-Desktop). It keeps the project and session workspace, and adapts installation, model setup, and the desktop experience for Kylin.
 
-- **Offline installation on Kylin.** The ARM64 Debian package targets Galaxy Kylin V10 SP1 (2403) with glibc 2.31 or later. The `0.23.0` package is the current delivery for the `0.23.x` line.
+- **Offline installation on Kylin.** The ARM64 Debian package targets Galaxy Kylin V10 SP1 (2403) with glibc 2.31 or later. The `0.24.0` release also provides a generic Linux amd64 Debian package.
 - **Local or intranet models.** Connect a custom OpenAI-compatible service, discover the models it exposes, or add a model ID manually. The bundled model catalog can be browsed without public internet access; it contains metadata, not model weights.
 - **Coding in a local project.** Review changes and test results in the workspace. Ask mode lets you approve file edits and shell commands, and you can stop a streaming response or reopen a saved session.
 - **Optional intranet MCP.** Add an HTTP MCP server from settings when you need it. The coding workspace also works without MCP servers.
@@ -26,15 +25,15 @@ Pie Code is a fork of [PI-Desktop](https://github.com/vastsa/PI-Desktop). It kee
 
 ## Install or update
 
-Download `pie-code_0.23.0_arm64.deb`, then copy it to the target computer if it has no public internet access.
+Download the Debian package matching the target computer, then transfer it if the computer has no public internet access.
 
 ```sh
-sudo dpkg -i ./pie-code_0.23.0_arm64.deb
+sudo dpkg -i ./pie-code_0.24.0_arm64.deb
 ```
 
 Open **Pie Code** from the application menu. To update an existing `0.23.0` installation, quit Pie Code and run the same command with the newly downloaded package. Sign out and back in to refresh the desktop and taskbar icons.
 
-The package was verified on an existing Kylin installation. A clean machine may need additional dependency packages; see the [offline installation guide](https://github.com/w4yne00/Pie-Code/blob/pie-code/docs/spec/06-delivery/kylin-arm64-offline-install.md). This release publishes an ARM64 Debian package only.
+A clean machine may need additional dependency packages. See the [offline installation guide](docs/spec/06-delivery/kylin-arm64-offline-install.md).
 
 ## Connect a model
 
@@ -44,6 +43,8 @@ The package was verified on an existing Kylin installation. A clean machine may 
 
 ## Source and license
 
-The [`pie-code` maintenance branch](https://github.com/w4yne00/Pie-Code/tree/pie-code) contains the Pie Code changes, based on PI-Desktop `v0.23.0`. The default `main` branch tracks the upstream PI-Desktop `0.24.x` source line. The release notes identify the source commit for the published package.
+Use the [`main` branch](https://github.com/w4yne00/Pie-Code/tree/main) as the base and pull request target for Pie Code development. The release notes identify the source commit for each published package.
+
+The current release line is `0.24.x`.
 
 Pie Code is distributed under the [GNU Lesser General Public License v3.0](LICENSE). Report Pie Code issues in the [issue tracker](https://github.com/w4yne00/Pie-Code/issues).

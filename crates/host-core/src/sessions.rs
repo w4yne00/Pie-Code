@@ -194,6 +194,9 @@ pub struct MessageUsage {
 pub struct FileLineRange {
     pub start: u64,
     pub end: u64,
+    pub mtime_ms: f64,
+    pub size: u64,
+    pub selection_sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -753,9 +756,12 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
                     .get("inlinePath")
                     .and_then(|v| v.as_str())
                     .map(str::to_string),
+                // A damaged line selection must never restore as a whole-file reference.
                 line_range: block
                     .get("lineRange")
-                    .and_then(|value| serde_json::from_value(value.clone()).ok()),
+                    .map(|value| serde_json::from_value(value.clone()))
+                    .transpose()
+                    .ok()?,
             })
         })
         .collect::<Vec<_>>();
@@ -6146,7 +6152,13 @@ mod tests {
                 size: None,
                 text: None,
                 inline_path: Some("/project/src/gpt.py (85:86)".into()),
-                line_range: Some(FileLineRange { start: 85, end: 86 }),
+                line_range: Some(FileLineRange {
+                    start: 85,
+                    end: 86,
+                    mtime_ms: 1234.0,
+                    size: 24,
+                    selection_sha256: "a".repeat(64),
+                }),
             },
         ]);
 
@@ -6156,17 +6168,24 @@ mod tests {
         assert_eq!(detail.messages[0].attachments, user.attachments);
         assert_eq!(detail.messages[0].content, "这是什么");
 
-        let record = transcripts::read_transcript(db.data_dir(), &session.id)
+        let mut record = transcripts::read_transcript(db.data_dir(), &session.id)
             .unwrap()
             .into_iter()
             .find(|record| record.id == user.id)
             .expect("attachment message record");
-        let blocks = record.blocks;
+        let blocks = &record.blocks;
         assert_eq!(blocks[1]["type"], "attachment");
         assert_eq!(blocks[1]["ref"], "attachments/abc123");
         assert_eq!(blocks[1]["inlinePath"], "@/scratch/pasted/image.png");
         assert!(blocks[1].get("data").is_none());
-        assert_eq!(blocks[2]["lineRange"], json!({ "start": 85, "end": 86 }));
+        assert_eq!(
+            blocks[2]["lineRange"],
+            json!({ "start": 85, "end": 86, "mtimeMs": 1234.0, "size": 24, "selectionSha256": "a".repeat(64) })
+        );
+        record.blocks[2]["lineRange"] = json!({ "start": 85, "end": 86 });
+        let restored = record_to_ui(record).attachments.unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].kind, "image");
     }
 
     #[test]
@@ -7172,8 +7191,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn fork_preserves_referenced_pasted_files_independently() {
+    #[tokio::test]
+    async fn fork_preserves_referenced_pasted_files_independently() {
         let db = test_db();
         let source =
             create_session(&db, Some("Attachments".into()), None, None, None, None).unwrap();

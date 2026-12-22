@@ -133,6 +133,35 @@ with only Host API controlled. Running-turn configuration remains queued.
 - **Component coverage:** `provider-model-list-refresh.test.mjs` also renders
   the actual settings panes and verifies saved bindings remain editable.
 
+## E2E-PROVIDER-saved-endpoint-context-window: Saved route capacity and upgrade
+
+- **Preconditions:** Built Host and JS packages, disposable profiles and
+  loopback-only HTTP. Run `pnpm test:e2e:model-discovery-state` with
+  `PI_DESKTOP_PREVIOUS_HOST_BIN` pointing to a v33 Host to verify real upgrade
+  and rollback. No real provider credentials or running user app are used.
+- **Steps:** Save a no-key Chat Completions provider with a catalog-owned
+  200,000-token binding and conversation history. Refresh Settings and
+  discover a 32,000-token window with a conversation open. Restart the Host
+  and resume the conversation. Try missing, invalid, unlisted, and offline
+  metadata, an alternate path, and a same-origin redirect. Restore the route,
+  try smaller and larger manual limits, and switch the saved endpoint.
+- **Expected:** The restarted session uses 32,000 and checkpoints before its
+  next Chat Completions request. The open Composer reflects the saved window
+  after Settings refresh, including fallback after a failed probe. Alternate
+  and redirected results cannot change saved model membership or provide a
+  saved-route report. Recovery restores 32,000 without re-saving. Manual and
+  unmarked limits retain precedence. Concurrent refreshes cannot revive a
+  stale report, and a routing edit clears it without hiding the configured
+  model. Launch sends no model-list requests. A v33 display-only cache does
+  not become trusted runtime metadata, and restoring the pre-upgrade files and
+  database backup opens the original conversation and binding in the old Host.
+- **Specs linked:** [Model catalog and selection](../../03-runtime/13-model-catalog-and-selection.md),
+  [provider config schema](../../03-runtime/12-provider-config-schema.md).
+- **Acceptance criterion:** B, C, F.
+- **Milestone:** M6+ compatibility maintenance.
+- **Status:** Automated in the isolated Host/IPC scenario and
+  `custom-provider-no-api-key-user-path.test.mjs` for Settings and Composer.
+
 ## E2E-PI-130-kernel-upgrade
 
 - **Preconditions:** Exact Pi 1.3.0 pins and migrated patches in a dedicated
@@ -273,7 +302,7 @@ with only Host API controlled. Running-turn configuration remains queued.
 
 - **Preconditions**: App running; no provider configured; the models.dev snapshot ships with the build.
 - **Steps**: 1) Open Settings → Model configuration and choose Add provider. 2) Confirm the searchable service chooser opens. Filter and select a built-in API-key service or **Custom endpoint**; the selection must open its matching form, never the plugin-only “selected service unavailable” state. Confirm the form has no stepper or Next/Back buttons. For **Custom endpoint**, Name and Base URL appear on one row with no helper paragraph under the URL (placeholder only), API Key and API format appear side by side on the next row (not behind Advanced), and a focused field plus its 2px accent ring stays fully inside the dialog, including on a window narrower than 1040px. The custom form has no authentication-mode switch; the API key is optional and its input stays enabled. 3) Enter a name and a base URL for a service that publishes a `/models` route, then paste an API key. Confirm the models section fills with the models THAT SERVICE returned without requiring a key for discovery; confirm a model the deployment does not host is absent. Also exercise the no-auth path with a custom endpoint: leave the key empty, select a discovered model, and save. 4) Type in the filter box and confirm the list narrows client-side with no network request per keystroke. 5) Confirm each row shows the models.dev-derived context/output for models the catalog knows, that its compact text tracks the published value instead of a coarser rounded one (a 1,050,000 window reads `1.05M`, never `1.1M`), and that a model with no catalog match still lists with generic defaults. 6) Select two models with the checkboxes. 7) Expand Advanced on one chosen row, override its limits and toggle thinking chips; confirm each numeric field has a five-chip preset ladder for common values, clicking a chip writes the value, hand editing remains possible, and a non-preset value leaves the ladder unselected. Set max output to 8,192 while its context window still follows the catalog. On a model whose published image input is enabled, toggle image input off and then back on before saving, so the explicit choice equals the current catalog value. Confirm the label and optional hint sit above one compact grouped control and do not force the options onto a second row at normal dialog width; confirm all seven canonical levels are available, that published levels start selected for a known reasoning model, and that a non-reasoning or unknown row shows the same chips unselected with the manual-override hint; enable one level on that row and confirm the other row is unaffected. 8) Open the form-level Advanced and confirm the API format is present but pre-derived. 9) Add a free-form model ID the service did not return; confirm it is added with 128,000 / 8,192 / no-thinking defaults, then enable a thinking level if the endpoint supports it; confirm re-adding the same ID in different letter case is rejected as already added. 10) Save.
-- **Expected**: The service is asked first and models.dev only enriches the answer and seeds known-model defaults. The no-auth custom path saves `authKind: "none"`, omits `secretValue`, and makes the configured provider available anywhere an enabled no-auth provider is selectable; named cloud preset behavior stays unchanged. Newly fetched or checked model rows stay collapsed until the user opens Advanced, so every selected model ID remains visible in the right pane after a multi-select. The settings picker always offers the seven canonical thinking levels, and the Composer later renders the explicit levels saved in the same model binding; an empty or `off`-only binding resolves to `off`. Discovery is debounced ~600 ms, does not mark loading until that window elapses, and a slow reply from an earlier keystroke never replaces a newer list; named add-path discovery waits for an API key, while an unsaved custom provider is probed with the typed base URL (and key, if any) before it exists. Preset ladders cover common context/output limits while preserving hand-edited values. The explicitly selected 8,192 output remains pinned independently of the catalog-sourced context window, and the image-input choice remains explicitly enabled after it is toggled back to the published value; neither is reinterpreted as "follow catalog" on save/reopen. Later catalog corrections change only values whose own source is `catalog`. Limit text renders through one shared compact formatter, so neighbouring published windows stay distinguishable (`1M` / `1.05M` / `1.1M`) and a compact limit never reads above its published value. Custom endpoint keeps API format beside the key and omits Base URL helper copy; named endpoints do not show format. Point the same custom form at an unreachable or unauthorized URL and confirm one classified sentence reaches the app toast while the left pane keeps its single “no list” label (not a raw JSON/HTML dump and not a second “no models” empty state); with cached rows from a later edit the same reason is toasted while the rows stay. Point a second provider at a base URL with no `/models` route and confirm the list falls back to the catalog, is labelled as coming from models.dev rather than the service, and still saves. The provider appears as a row with its host, model count and secret badge; the key is stored securely (not in plaintext config); `models` contains both bindings and `models[0]` remains the provider default.
+- **Expected**: The service is asked first and models.dev only enriches the answer and seeds known-model defaults. The no-auth custom path saves `authKind: "none"`, omits `secretValue`, and makes the configured provider available anywhere an enabled no-auth provider is selectable; named cloud preset behavior stays unchanged. Newly fetched or checked model rows stay collapsed until the user opens Advanced, so every selected model ID remains visible in the right pane after a multi-select. The settings picker always offers the seven canonical thinking levels, and the Composer later renders the explicit levels saved in the same model binding; an empty or `off`-only binding resolves to `off`. Discovery is debounced ~600 ms, does not mark loading until that window elapses, and a slow reply from an earlier keystroke never replaces a newer list; named add-path discovery waits for an API key, while an unsaved custom provider is probed with the typed base URL (and key, if any) before it exists. Preset ladders cover common context/output limits while preserving hand-edited values. The explicitly selected 8,192 output remains pinned independently of the catalog-sourced context window, and the image-input choice remains explicitly enabled after it is toggled back to the published value; neither is reinterpreted as "follow catalog" on save/reopen. Later catalog corrections change only values whose own source is `catalog`. Limit text renders through one shared compact formatter, so neighbouring published windows stay distinguishable (`1M` / `1.05M` / `1.1M`) and a compact limit never reads above its published value. Custom endpoint keeps API format beside the key and omits Base URL helper copy; named endpoints do not show format. Point the same custom form at an unreachable or unauthorized URL and confirm one classified sentence reaches the app toast while the left pane keeps its single “no list” label (not a raw JSON/HTML dump and not a second “no models” empty state); with cached rows from a later edit the same reason is toasted while the rows stay. Simulate a named preset returning 404 from its model-list route and confirm its catalog fallback is labelled as coming from models.dev. Switch that saved service to a custom endpoint returning 404: confirm no catalog candidates appear, manual IDs remain editable, and reopening the saved form keeps the custom address. The provider appears as a row with its host, model count and secret badge; the key is stored securely (not in plaintext config); `models` contains both bindings and `models[0]` remains the provider default.
 - **Specs linked**: `03-runtime/11-provider-model-system.md`, `03-runtime/12-provider-config-schema.md`, `03-runtime/13-model-catalog-and-selection.md`, `03-runtime/14-secrets-storage.md`, `04-ux/06-settings-ia.md`
 - **Acceptance**: B (multi-model provider configuration, save key)
 - **Milestone**: M2
@@ -967,6 +996,9 @@ with only Host API controlled. Running-turn configuration remains queued.
 
 ## E2E-066: Provider model catalog survives restart and offline refresh
 
+Catalog refresh in steps 7–8 applies to upstream PI-Desktop. For Pie Code,
+use the [offline workbench scenario](release-and-platform.md#e2e-pie-code-offline-workbench).
+
 - **Preconditions**: A saved provider matches a models.dev provider/API URL and
   has at least two catalog models; a deterministic fixture can make
   `https://models.dev/api.json` unavailable and can also make a provider
@@ -998,6 +1030,13 @@ with only Host API controlled. Running-turn configuration remains queued.
 - **Milestone**: M5
 - **Status**: Unit-covered (`providers::tests`, `model-cache.test.mjs`,
   `models-dev-catalog.test.mjs`); full restart/offline UI scenario Draft
+
+For the Pie Code Linux release, the packaged snapshot and the offline
+settings-to-coding journey are verified through the
+[Kylin acceptance procedure](../kylin-arm64-offline-install.md). The provider
+discovery regression (`pnpm test:e2e:model-discovery-state`) uses a real
+anonymous loopback service and verifies that a manual ID survives discovery,
+an outage, and a Host restart.
 
 ## E2E-080: Models.dev metadata and generic unknown models
 
@@ -1089,9 +1128,10 @@ with only Host API controlled. Running-turn configuration remains queued.
      `prompt is too long: N tokens > M maximum` once.
   8. Run a turn where the model calls `new_context` well below the hard budget.
   9. Invoke `/compact` manually while idle.
-  10. Use a saved non-OAuth Responses endpoint whose catalog-owned window is
-      1,050,000, whose discovery record reports 500,000, and whose output cap
-      is 128,000. Report 400,000 occupied tokens and submit a follow-up.
+  10. With a manually entered model on a no-auth Chat Completions fixture,
+      capture requests across a budget reminder and an automatic summary.
+      Repeat the reminder on a Copilot fixture: without steering, with text
+      steering, and with steering that also selects an MCP tool.
 - **Expected**:
   - The summary request of every checkpoint carries the session's own
     conversation identity: on the Responses-shaped providers
@@ -1178,12 +1218,15 @@ with only Host API controlled. Running-turn configuration remains queued.
     prompt crosses the hard budget, the runtime rebuilds a smaller tail from
     the full transcript and carries the existing summary forward instead of
     reporting that there is no new context to compact.
-  - The budget reminders appear at most once each per checkpoint window, never
-    in the transcript, and never in a persisted system prompt. On a model
-    without mid-conversation system messages (for example a local OpenAI
-    compatible endpoint) the leading system message of the request that carries
-    a reminder is byte-identical to the previous request's, so the provider's
-    prefix cache stays warm.
+  - The budget reminders appear at most once each per checkpoint window and
+    never in the visible transcript. The compatible fixture receives the
+    same reusable prefix and tool declarations before and after the reminder.
+    Only that request gets a trailing user-form reminder, after any steering,
+    with no proactive cache traffic. The reminder does not affect Copilot's
+    request initiator; genuine steering still counts as user input even when
+    it changes the tool declarations. The entered model ID is used unchanged;
+    ordinary turns and summary requests send no authentication header to the
+    no-auth endpoint.
   - Idle `/compact` succeeds and shows its own informational toast on top of the
     compaction warning, because the user asked for it. Compaction failures
     surface once through `CONTEXT_COMPACTION_FAILED` without duplicate error
@@ -1198,7 +1241,7 @@ with only Host API controlled. Running-turn configuration remains queued.
   ADR 0136, D158, D203, D275
 - **Acceptance**: C (chat/stream), F (persistence), Quality
 - **Milestone**: M5
-- **Status**: Partially automated (`runtime.test.ts`,
+- **Status**: Partially automated (`compaction-continuation.test.ts`, `runtime.test.ts`,
   `context-compaction.test.mjs`, `assistant-turns.test.mjs`, host-core
   transcript/session unit tests); full provider/UI journey Draft
 
@@ -2433,8 +2476,10 @@ conversation content or credentials. A skipped test remains NOT RUN, not PASS.
   refuses cross-origin redirects and aborts with the original signal.
 - **Security coverage:** `provider-https-metadata.test.mjs` additionally checks
   mandatory client authentication, untrusted server certificates, hostname
-  mismatch, compressed responses, and late-tunnel cleanup. The metadata policy
-  tests reject fallback on other TLS/network errors or HTTP failures.
+  mismatch, compressed responses, and late-tunnel cleanup. Cancelling during
+  a TLS handshake closes the tunnel and preserves the original timeout reason.
+  The metadata policy tests reject fallback on other TLS/network errors or
+  HTTP failures.
 - **Specs linked:** `03-runtime/07-process-model.md`,
   ADR `provider-metadata-client-certificate-retry`, issue #1676.
 - **Acceptance:** Recovery without an Electron major upgrade, TLS verification

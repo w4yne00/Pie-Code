@@ -555,6 +555,20 @@ may be retained while exactly one workspace supplies the visible shell context.
 
 ### 1.8 Work panel entry and resources (D128, D142, D154, D173, D179, D207, D221)
 
+- Explicitly opening the bundled File Manager opts the local project into a
+  default tab for this renderer lifetime. Automatic artifact previews do not
+  opt in. Existing and new sessions in the project receive a plain entry
+  without opening their dock, replacing a selected tab or the empty launcher,
+  or copying a file location. Temporary sessions, remote sessions, and other
+  projects do not inherit it. Moving a session to another project removes an
+  entry inherited from the old project.
+- Closing the entry (including bulk close) opts out only that session until
+  it reopens File Manager itself; closing the last tab does not reset the
+  project default. Switching projects or sessions, or closing the tab, hides
+  that session's editor but retains its selected folder, file and unsaved text
+  for manual reopening. Saving uses that editor's own folder. Session deletion,
+  renderer reload, and plugin teardown release the editor.
+
 - The shell starts without a visible work panel. The viewport-fixed toggle and
   `Cmd/Ctrl + J` both toggle the active session's panel: they reveal the
   retained context without creating a resource tab, and collapse the visible
@@ -1233,9 +1247,10 @@ another session never covers it or moves focus; returning to the originating
   `plans.pending` can rehydrate a still-pending row. The approval card does not
   expose a validity/deadline concept.
 Mode/provider/model/permission/shell configuration and new prompts remain
-disabled while an active `pending` approval or turn exists. During pending
-approval the existing draft remains in the textarea but is read-only; only
-Approve and Reject remain enabled on the approval surface. Reject, expiry, or
+disabled while an active `pending` approval or turn exists. During local Plan
+approval, the composer accepts revision instructions. Sending them rejects the
+current proposal before starting another planning turn in that session.
+Approve and Reject remain available on the approval card. Reject, expiry, or
 interruption re-enables them; terminal proposal snapshots do not keep the gate
 closed. The renderer retains the latest checkpoint/execution status per session
 only for its current lifetime, so rejected, expired, interrupted, approved,

@@ -20,8 +20,9 @@ function fixture(t) {
   let state = {
     activeSessionId: undefined, page: "chat", sessions: [], messages: [],
     sessionMeta: {}, pendingPlans: {}, planCheckpoints: {}, planningStates: {},
-    runningSessions: {}, agentStatuses: {}, latestTurnResults: {}, sessionOutcomes: {},
+    runningSessions: {}, deletingSessionIds: new Set(), agentStatuses: {}, latestTurnResults: {}, sessionOutcomes: {},
     sessionCompactions: {}, sessionHistory: {}, retainedSessionIds: [], retainedTranscripts: {},
+    fileManagerProjects: new Set(), fileManagerTabReceipts: {},
     workPanelContexts: {}, workPanelTabs: [], activeWorkPanelTabId: null,
     workPanelOpen: false, workPanelFileRequest: null, navStack: [], navIndex: -1,
     settings: {}, providers: [], providerModels: {}, recentModels: [], draftConfiguration: null,

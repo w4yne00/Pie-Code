@@ -133,6 +133,10 @@ export type PluginViewMeta = {
   pluginName: string;
   icon?: string;
   order: number;
+  /** This bundled File Manager build can safely open independent session pages. */
+  sessionFileManager?: true;
+  /** The view accepts versioned positions through its opaque location. */
+  positionedFileManager?: true;
   acceptsTranscriptSelection?: boolean;
 };
 

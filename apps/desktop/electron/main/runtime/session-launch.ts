@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { desktopFeatures } from "../../../product-features.ts";
 import {
   capabilitiesFromModelConfig,
   clampThinkingLevel,
@@ -22,8 +23,6 @@ import {
   type McpServerRecord,
   type Mode,
   type ModelBinding,
-  type ModelInfo,
-  modelWireIdsEqual,
   normalizeMode,
   type Risk,
   type SessionThinkingLevel,
@@ -324,28 +323,6 @@ export function createSessionLaunchRuntime({
     return root;
   }
 
-  async function discoveredContextWindow(provider: RuntimeProvider, modelId: string): Promise<number | undefined> {
-    try {
-      const { models } = await runtimeState.host!.call<{
-        models: (Pick<ModelInfo, "modelId" | "discoveryState"> & { reportedContextWindow?: number })[];
-      }>("providers.listModels", {
-        providerId: provider.id,
-        endpoint: { baseUrl: provider.baseUrl ?? "", apiStyle: provider.apiStyle ?? "" },
-      });
-      const window = models.find((model) =>
-        model.discoveryState === "published" && modelWireIdsEqual(model.modelId, modelId),
-      )?.reportedContextWindow;
-      return typeof window === "number" && Number.isSafeInteger(window) && window > 0
-        ? window
-        : undefined;
-    } catch (error) {
-      if (!isHostUnavailable(error)) {
-        logger.app("provider", "warn", "model discovery cache read failed", { data: String(error) });
-      }
-      return undefined;
-    }
-  }
-
   async function resolveAgentRuntimeLaunch(
     sessionId: string,
     session: any,
@@ -358,7 +335,8 @@ export function createSessionLaunchRuntime({
       thinkingLevel?: SessionThinkingLevel;
     } = {},
   ) {
-    if (!runtimeState.host) throw new Error("host unavailable");
+    const host = runtimeState.host;
+    if (!host) throw new Error("host unavailable");
     await modelsDevCatalog.ensureLoaded();
     const remoteWorkspace = session.remoteWorkspace as { hostKey: string; path: string } | undefined;
     const remoteBoot = remoteWorkspace ? getActiveRemoteHostsBoot() : null;
@@ -366,7 +344,7 @@ export function createSessionLaunchRuntime({
     const commandShell = remoteWorkspace
       ? await remoteBoot!.workspaceCommandShell(remoteWorkspace.hostKey)
       : (await resolveEffectiveCommandShell()).effective!;
-    const providers = await runtimeState.host!.call<{ providers: RuntimeProvider[] }>(
+    const providers = await host.call<{ providers: RuntimeProvider[] }>(
       "providers.list",
       { includeDisabled: false },
     );
@@ -403,7 +381,7 @@ export function createSessionLaunchRuntime({
     const isVendorAccount = !isExtensionAgent && provider.authKind === OAUTH_AUTH_KIND;
     const secret = isExtensionAgent || isVendorAccount
       ? { value: undefined }
-      : await runtimeState.host!.call<{ value?: string }>("providers.getSecret", {
+      : await host.call<{ value?: string }>("providers.getSecret", {
           id: provider.id,
         });
     if (!secret.value && !isExtensionAgent && !isVendorAccount && provider.authKind !== "none") {
@@ -458,20 +436,32 @@ export function createSessionLaunchRuntime({
     // row that would undo it (#2120). The subagent path and enrichProvider
     // already apply the binding; the main session was the one path that
     // dropped it. Without a stored binding the catalog answer stands.
-    const boundModelConfig = storedModel
+    let modelConfig = storedModel
       ? modelConfigWithBinding(catalogModelConfig, storedModel)
       : catalogModelConfig;
-    // The saved endpoint can serve a different window from the published model.
-    // Follow its discovered value for catalog-owned bindings, like the inspector.
-    const discoveredWindow = !isVendorAccount && storedModel?.contextWindowSource === "catalog"
-      ? await discoveredContextWindow(provider, modelId)
-      : undefined;
-    const modelConfig = discoveredWindow === undefined ? boundModelConfig : {
-      ...boundModelConfig,
-      contextWindow: discoveredWindow,
-      catalogContextWindow: discoveredWindow,
-      limit: { ...boundModelConfig.limit, context: discoveredWindow },
-    };
+    if (storedModel?.contextWindowSource === "catalog" && !isVendorAccount && baseUrl) {
+      try {
+        const { contextWindow } = await host.call<{ contextWindow: number | null }>(
+          "providers.reportedContextWindow",
+          {
+            providerId: provider.id, modelId,
+            endpoint: { baseUrl, apiStyle: apiStyle ?? "", updatedAt: provider.updatedAt },
+          },
+        );
+        if (contextWindow !== null && Number.isSafeInteger(contextWindow) && contextWindow > 0) {
+          modelConfig = {
+            ...modelConfig,
+            contextWindow,
+            catalogContextWindow: contextWindow,
+            limit: { ...modelConfig.limit, context: contextWindow },
+          };
+        }
+      } catch (error) {
+        if (!isHostUnavailable(error)) {
+          logger.app("provider", "warn", "reported context lookup failed", { data: String(error) });
+        }
+      }
+    }
     // Only a pure image-generation endpoint is rejected: a model the user
     // marked for image generation that also supports conversation keeps its
     // chat eligibility (#2253). The catalog row (or a catalog miss on a custom
@@ -767,7 +757,7 @@ export function createSessionLaunchRuntime({
       overrides.mode ?? session.mode ?? settings.defaultMode ?? "agent",
     );
     let jevApiKey: string | undefined;
-    if (mode === "agent" && settings.jevEnabled === true) {
+    if (desktopFeatures.onlineServices && mode === "agent" && settings.jevEnabled === true) {
       try {
         const saved = await runtimeState.host!.call<{ value?: string | null }>(
           "secrets.getForRuntime",
@@ -801,7 +791,7 @@ export function createSessionLaunchRuntime({
         ...(jevApiKey ? { jevApiKey } : {}),
         // A disabled feature is absent from the prompt rather than advertised
         // and refused on every call (ADR 0342 §13).
-        ...(mode === "agent" && settings.computerUse?.enabled === true
+        ...(desktopFeatures.computerUse && mode === "agent" && settings.computerUse?.enabled === true
           ? { computerUseEnabled: true }
           : {}),
         // Codemode is opt-in and Agent-only (ADR codemode-sandbox-boundary).

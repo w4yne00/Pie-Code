@@ -121,7 +121,11 @@ test(
     );
     assert.equal(initializes().length, 3, "one failed call repairs the session once");
     assert.equal(runtime.statusFor("expiry-e2e").state, "failed");
-    assert.deepEqual(await runtime.toolsForProject(project), []);
+    assert.deepEqual(
+      (await runtime.toolsForProject(project)).map((tool) => tool.toolName),
+      ["echo", "new_tool"],
+      "offline declarations remain available for explicit retry",
+    );
     assert.equal(initializes().length, 3, "assembly does not retry failed recovery");
     assert.equal(fixture.executions.length, 2);
     fixture.initializeStatus = 200;

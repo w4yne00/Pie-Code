@@ -8,7 +8,9 @@ import test from "node:test";
 import {
   HOME_DRAFT_KEY,
   adoptHomeDraftForSession,
+  bindRevisionDraft,
   captureComposerDraft,
+  draftProposalId,
   deleteComposerDraft,
   draftKeyForSession,
   draftOwnerSessionId,
@@ -38,16 +40,20 @@ test("draft keys isolate the home slot from a session id", () => {
   assert.equal(draftOwnerSessionId("sess-1"), "sess-1");
 });
 
-test("materializing one project home leaves another project's home draft intact", () => {
-  const a = draftKeyForSession(undefined, "/project-a");
-  const b = draftKeyForSession(undefined, "/project-b");
-  captureComposerDraft(a, "home a", [{ sessionId: "", path: "a.ts", name: "a.ts" }], "/project-a");
-  captureComposerDraft(b, "home b", [], "/project-b");
+test("returning to a cached revision keeps its original proposal until the draft is cleared", () => {
+  bindRevisionDraft("s1", "feedback", "p1");
+  captureComposerDraft("s1", "feedback", []);
+  bindRevisionDraft("s2", "other feedback", "p2");
+  bindRevisionDraft("s1", "edited feedback", "replacement");
+  assert.equal(draftProposalId("s1"), "p1");
+  assert.equal(draftProposalId("s2"), "p2");
+  bindRevisionDraft("s1", "");
+  bindRevisionDraft("s1", "new feedback", "replacement");
+  assert.equal(draftProposalId("s1"), "replacement");
+  deleteComposerDraft("s1");
   pruneComposerDrafts([]);
-  scheduleHomeDraftAdopt("sess-new", "/project-a");
-  assert.equal(readComposerDraft("sess-new")?.fileReferences[0]?.path, "a.ts");
-  assert.equal(readComposerDraft(b)?.text, "home b");
-  assert.equal(readComposerDraft(a), undefined);
+  assert.equal(draftProposalId("s1"), undefined);
+  assert.equal(draftProposalId("s2"), undefined);
 });
 
 test("draft revisions distinguish edit-and-restore and remain isolated by key", () => {
@@ -172,10 +178,9 @@ test("composer hydrates from the shared cache and persists across unmount and hi
   assert.match(composer, /window\.addEventListener\("focus", onVisibility\)/);
   assert.match(composer, /paintCurrentDraft\(element, expected\)/);
   assert.match(composer, /const previousKey = draftKeyRef\.current/);
-  assert.match(composer, /persistDraft\(previousKey\)/);
+  assert.match(composer, /persistDraft\(previousKey, previousWorkspacePathRef\.current\)/);
   assert.match(composer, /flushScheduledHomeDraftAdopt\(draftKey, previousKey\)/);
   assert.match(composer, /const nextDraft = readComposerDraft\(draftKey\)/);
-  assert.match(composer, /setValue\(nextDraftState\.text\)/);
   assert.match(composer, /setFileReferences\(nextDraftState\.references\)/);
   assert.doesNotMatch(composer, /new Map<string, ComposerDraftSnapshot>\(\)/);
   assert.doesNotMatch(composer, /draftCacheRef/);

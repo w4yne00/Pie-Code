@@ -279,28 +279,35 @@ type ToolBudgetHealth = {
   without changing the active workspace. A non-legacy root cannot belong to a
   second group.
 - `project.group.rename({ groupId, name })` — persists the group display name.
-- `project.group.update({ groupId, name, folders, primary? })` — edits the group
+- `project.group.update({ groupId, name, folders, primary?, protectedPaths? })` — edits the group
   name and ordered roots. The stored primary root must remain first; naming a
   `primary` promotes that selected root and reorders the roots around it, while
   omitting it keeps the stored primary and refuses dropping it. Duplicate roots
-  are removed, a `primary` outside `folders` is rejected, roots owned by
-  another non-legacy group are rejected, and a root with existing chats cannot
-  be detached. Removed roots are retained as suppressed historical paths rather
-  than reappearing as standalone legacy groups. When the old root no longer
-  exists on disk, replacing the only root of a legacy or stored single-root
-  group instead relocates its existing project row: the canonical path and
-  path-scoped memory move while the project id, chats, scheduled tasks, and
-  group id remain stable. An empty shadow row at the new path is absorbed; a
-  target with its own chats, tasks, or memory is rejected, and every database
-  change rolls back together on failure. If the old root still exists, the
-  replacement is an ordinary swap and nothing is relocated. The two-step repair
-  (first save the replacement next to the missing root, then save with only
-  the replacement) relocates the same way when exactly one removed root is
-  missing on disk and owns chats, tasks, or memory and the remaining root's
-  project owns none; otherwise removed roots detach as described above. When
-  the active workspace's project is relocated, the host moves the workspace to
-  the new path exactly as `workspace.set` does (hashline anchors are dropped
-  and `currentProjectId` follows).
+  are removed, a `primary` outside `folders` is rejected, and roots owned by
+  another non-legacy group are rejected. Removed roots without chats are
+  suppressed; removed roots with chats remain standalone projects.
+  An edit replacing the only local root with one other root relocates its
+  project only if the old path is missing. Successful updates return
+  `{ group, relocatedFrom?, sidebarRelocations? }`; `relocatedFrom` is the old
+  path and both optional fields are absent on ordinary edits. The host retains
+  the original project row, moves the
+  active workspace if it was that root, and rejects independent sessions,
+  tasks, memory, custom project settings, and another group's root or alias
+  on the destination with `CONFLICT`. Matching a canonical `protectedPaths`
+  entry likewise means the destination has preferences. A running source turn
+  or admitted scheduled run returns `AGENT_BUSY`. Isolated Git sessions or
+  source MCP/Skill overrides return `WORKTREE_MOVE_UNSUPPORTED` or
+  `PROJECT_RELOCATION_CAPABILITIES`, respectively. Inability to inspect the
+  original path is an error, not an ordinary replacement.
+  Rejection or a failed database write leaves the original group and its
+  data unchanged. Multi-root edits and remote bindings are unchanged.
+- `project.sidebarRelocations.list` — returns
+  `{ relocations: [{ sequence, sourcePath, projectPath, name }] }`, in commit
+  order. A successful relocation returns the same pending list so a later
+  editor response cannot skip an earlier move.
+- `project.sidebarRelocations.ack({ sequence })` — Main acknowledges all pending
+  moves up to that sequence only after it has durably saved the matching sidebar
+  layout. Repeating an acknowledgement is harmless.
 - `project.group.memory.get/set({ groupId, entries })` — reads or normalizes
   shared group memory using the existing 32 KiB entry limit.
 - `project.group.instructions.get/set({ groupId, content })` — reads or stores
@@ -504,8 +511,13 @@ to later refresh and inference; the vendor picker does not collect them.
   last archive is lost. When the family is present in the durable transcript,
   the prefix in front of the restored branch is taken from there rather than
   from the caller. Surviving messages keep their owning `turn_id`
-- `session.beginTurn({ sessionId, providerId?, modelId?, sessionMessageId? })` —
-  starts one durable turn. When `sessionMessageId` is present, host-core
+- `session.beginTurn({ sessionId, providerId?, modelId?, sessionMessageId?, expectedProjectPath?, revisionOfProposalId? })` —
+  starts one durable turn. An optional `expectedProjectPath` rejects a launch
+  prepared for an earlier project path with `CONFLICT` before opening the turn.
+  A local Plan revision supplies `revisionOfProposalId`: under the turn creation lock, the host checks
+  that the session is in Plan mode and that its most recent turn owns the
+  rejected proposal. A stale or already consumed revision opens no turn.
+  When `sessionMessageId` is present, host-core
   atomically verifies that the queued collaboration delivery targets this
   session, rechecks its permission ceiling, claims the delivery, and binds the
   new turn to its message id. A collaboration turn cannot be started from
@@ -756,12 +768,12 @@ active typed cancellation by session and call id.
   task starts, exits, or is stopped
 
 A `tools.execute` call with `runInBackground: true` starts a `Bash` command the
-host owns instead of the turn: the call resolves immediately with a
-`backgroundTaskId`, the task never joins the per-tool-call cancellation registry
-so `tools.abort` / `agent.abort` cannot reach it, and its output is kept in
-bounded per-stream rings. The registry lives in the host process, so every task
-stops during host shutdown and an application exit never leaves an orphan
-process.
+host owns instead of the turn. The launch request is cancellable by tool call
+while awaiting permission or admission. Once the host starts the task, the
+call resolves with a `backgroundTaskId`; `tools.abort` / `agent.abort` no longer
+reach the detached task. Output is kept in bounded per-stream rings. The task
+registry lives in the host process, so every task stops during host shutdown
+and an application exit never leaves an orphan process.
 
 Output chunks do not emit `backgroundTasks.changed`; the event remains a
 lifecycle invalidation, not a high-volume log transport. Clients fetch only the
@@ -863,11 +875,17 @@ against a live host, and replaying one after the final row would be wrong.
   `complete` (default false). Model rows expose optional `discoveryState`
   (`published` / `unlisted`); omission is unknown. Only complete, nonempty
   snapshots reconcile missing discovered rows, without changing configuration.
-  An optional `endpoint` (`baseUrl`, `apiStyle`) guards the read or write
-  against the current saved provider under the Host lock. A mismatch returns
-  no cached models and performs no write. The optional `reportedContextWindow`
-  records capacity from the endpoint response independently of display metadata.
+  Endpoint-attributed writes include `{ baseUrl, apiStyle, updatedAt }`, checked
+  against the saved provider under the Host lock. A stale revision is a no-op.
+  Legacy writes without `endpoint` are accepted only for model metadata; a
+  report or `discoveryFailed` without an endpoint is `INVALID_PARAMS`.
+  `discoveryFailed` ignores any model rows in the request and clears only
+  reported context windows, not model membership.
   See provider-config schema for the conservative refresh and consumer rules.
+- `providers.reportedContextWindow({ providerId, modelId, endpoint })` — a local
+  lookup for the exact saved endpoint and wire model ID. `endpoint` must
+  include `updatedAt`; stale revisions return `{ contextWindow: null }`.
+  Returns `{ contextWindow: number | null }`; no network request is made.
 - `providers.testConnection`
 
 ### Agent capabilities (skills, subagents, MCP servers)
@@ -1015,6 +1033,8 @@ type ToolsExecuteParams = {
   /** Isolated `Write`/`Edit` delegate chain id; re-roots the call to that
    * delegate's worktree (ADR 0329). Omitted for every other call. */
   delegationId?: string
+  /** Internal saved-selection Read; no scratch or external path grants. */
+  workspaceOnly?: boolean
 }
 ```
 
@@ -1047,6 +1067,19 @@ outside the workspace and scratch roots before the low-risk auto-allow rule.
 without executing the operation. Relative `..` and symlink escapes use the
 same classification. Bash's working directory and implicit recursive walks do
 not inherit this exception.
+
+For a saved Composer selection the runtime uses `toolName: "Read"` and
+`workspaceOnly: true`, with `args: { path, offset, limit, savedVersion }`.
+`offset` is the zero-based first line; `limit` is the count (1 to 4,000).
+`savedVersion` contains `size`, `mtimeMs`, and `selectionSha256` (the SHA-256 of
+the selected LF-normalized text). The Host requires a durable local session
+project and permits only its registered workspace roots, including project
+group folders; mutable workspace selection, scratch, visualizations, and
+external grants do not apply. The usual Read permission and ignore rules still
+apply. The Host checks the opened file's saved version and the selected lines.
+A successful Read with `truncated: true` is not a usable Composer selection;
+the runtime rejects it instead of forwarding partial text. Ordinary Read is
+unchanged.
 
 Before generic permission evaluation, host-core applies the mode policy:
 

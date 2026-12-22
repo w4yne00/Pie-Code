@@ -58,7 +58,7 @@ test("a catalog-derived list is reported as such, not as the service's answer", 
   // actually served are cached, which the next test pins.
   assert.match(
     handler,
-    /await cacheForCurrentProvider\([\s\S]*?outcome\.complete\);\s*return \{[^}]*source: "remote" as const/,
+    /await cacheForCurrentProvider\([\s\S]*?outcome\.complete\);[\s\S]*?source: "remote" as const/,
   );
 });
 
@@ -69,10 +69,10 @@ test("only a live answer is written back to the model cache", () => {
   const catalog = handler.indexOf("modelsDevCatalog.modelsForProvider(");
   assert.notEqual(cacheCall, -1, "live discovery cache write missing");
   assert.ok(cacheCall < catalog, "the cache write must belong to the live branch");
-  assert.match(handler, /if \(!host \|\| !provider \|\| req\.source === "cache"\) return;/);
+  assert.match(handler, /if \(!savedDiscovery\) return;/);
   // The cache key stays the saved endpoint, so a resolved candidate never
   // rewrites the cache of a row that has not been saved with it yet.
-  assert.match(handler, /const requestBaseUrl = baseUrl\.replace/);
+  assert.match(handler, /const matchesSavedRoute =\s*!outcome\.redirected/);
 });
 
 test("every returned model is enriched through the published models.dev catalog regardless of origin", () => {

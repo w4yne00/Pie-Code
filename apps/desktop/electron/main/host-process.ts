@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { desktopFeatures } from "../../product-features.ts";
 import {
   HostProcess as RuntimeHostProcess,
   type DiagnosedHostFailure,
@@ -12,7 +13,7 @@ import {
 } from "./linux-glibc";
 import { DbSchemaTooNewError, parseSchemaTooNew } from "./host-boot-diagnostics";
 import { redactValue } from "./logger";
-import { getModuleDirectory } from "./module-path";
+import { getModuleDirectory, resolveBuiltinPluginsDir } from "./module-path";
 
 export type {
   HostNotificationHandler,
@@ -44,25 +45,6 @@ export function resolveHostBinary(): string {
   throw new Error(
     "host-core binary not found. Run `cargo build -p host-core` first.",
   );
-}
-
-/**
- * Directory holding the plugins this build ships, or null when it ships none.
- *
- * Mirrors `resolveBuiltinSkillPath`: electron-builder copies
- * `resources/plugins` to `<resources>/plugins`, and a source checkout reaches
- * the same tree relatively.
- */
-function resolveBuiltinPluginsDir(): string | null {
-  const candidates = [
-    join(process.resourcesPath || "", "plugins"),
-    join(getModuleDirectory(import.meta.url), "../../resources/plugins"),
-    join(getModuleDirectory(import.meta.url), "../../../resources/plugins"),
-  ];
-  for (const candidate of candidates) {
-    if (candidate && existsSync(candidate)) return candidate;
-  }
-  return null;
 }
 
 /**
@@ -123,6 +105,8 @@ export class HostProcess extends RuntimeHostProcess {
       // host-core simply reconciles its registry against it (ADR 0105).
       env: {
         PI_DESKTOP_ELECTRON_PID: String(process.pid),
+        ...(!desktopFeatures.onlineServices ? { PI_DESKTOP_DISABLE_PLUGIN_MARKET: "1" } : {}),
+        ...(!desktopFeatures.scheduledTasks ? { PI_DESKTOP_DISABLE_SCHEDULED_TASKS: "1" } : {}),
         ...(builtinPlugins ? { PI_DESKTOP_BUILTIN_PLUGINS_DIR: builtinPlugins } : {}),
       },
       onStderr: onStderr ?? fallbackStderrLogger,

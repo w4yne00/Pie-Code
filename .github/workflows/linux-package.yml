@@ -8,8 +8,16 @@ permissions:
 
 jobs:
   build:
-    name: Linux x64 packages
-    runs-on: ubuntu-22.04
+    name: Linux ${{ matrix.arch }} packages
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:
       run:
@@ -24,38 +32,37 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Prepare package inputs
-        # Mirrors release.yml: build host-core with --locked so a drifted
-        # Cargo.lock fails here instead of being silently rewritten by the
-        # desktop `build:host-release` script, which does not pass --locked.
-        run: |
-          set -euo pipefail
-          cargo build --release --locked -p host-core &
-          host_build_pid=$!
-          trap 'kill "$host_build_pid" 2>/dev/null || true' EXIT
-
-          pnpm install --frozen-lockfile
-          pnpm --filter '@pi-desktop/desktop^...' --fail-if-no-match build
-
-          wait "$host_build_pid"
-          trap - EXIT
+      - name: Install package inputs
+        run: pnpm install --frozen-lockfile
 
       - name: Build Linux packages
-        run: pnpm --filter @pi-desktop/desktop run dist:linux -- --x64
+        run: |
+          test "$(node -p process.arch)" = "${{ matrix.arch }}"
+          pnpm --filter @pi-desktop/desktop run dist:linux -- --${{ matrix.arch }}
 
-      - name: Verify Linux host glibc floor
-        run: node scripts/check-linux-host-glibc.mjs target/release/pi-desktop-host-core
+      - name: Verify the Debian package
+        run: |
+          deb=(apps/desktop/release/*.deb)
+          test "${#deb[@]}" -eq 1
+          node scripts/check-linux-deb.mjs "${{ matrix.arch }}" "${deb[0]}"
+          mv -- "${deb[0]}" "${deb[0]%.deb}_generic.deb"
+
+      - name: Upload generic Debian package
+        uses: actions/upload-artifact@v7
+        with:
+          name: pie-code-linux-${{ matrix.arch }}-generic-deb
+          if-no-files-found: error
+          retention-days: 7
+          path: apps/desktop/release/*_generic.deb
 
       - name: Install RPM inspection tools
+        if: matrix.arch == 'x64'
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y cpio rpm
 
       - name: Verify RPM package
+        if: matrix.arch == 'x64'
         run: |
           set -euo pipefail
           mapfile -t packages < <(find apps/desktop/release -maxdepth 1 -type f -name '*.rpm' -print)
@@ -68,24 +75,25 @@ jobs:
             echo 'RPM must not ship global build-id links for bundled Electron binaries'
             exit 1
           fi
-          grep -Fx '/opt/PI-Desktop/resources/app.asar' "$rpm_file_list" >/dev/null
-          grep -Fx '/opt/PI-Desktop/resources/bin/pi-desktop-host-core' "$rpm_file_list" >/dev/null
-          grep -Fx '/usr/share/applications/pi-desktop.desktop' "$rpm_file_list" >/dev/null
-          grep -Fx '/usr/share/icons/hicolor/512x512/apps/pi-desktop.png' "$rpm_file_list" >/dev/null
+          grep -Fx '/opt/Pie Code/resources/app.asar' "$rpm_file_list" >/dev/null
+          grep -Fx '/opt/Pie Code/resources/bin/pi-desktop-host-core' "$rpm_file_list" >/dev/null
+          grep -Fx '/usr/share/applications/pie-code.desktop' "$rpm_file_list" >/dev/null
+          grep -Fx '/usr/share/icons/hicolor/512x512/apps/pie-code.png' "$rpm_file_list" >/dev/null
 
           desktop_root=$(mktemp -d)
           (
             cd "$desktop_root"
-            rpm2cpio "$rpm_package" | cpio --quiet -id './usr/share/applications/pi-desktop.desktop'
+            rpm2cpio "$rpm_package" | cpio --quiet -id './usr/share/applications/pie-code.desktop'
           )
-          desktop_entry="$desktop_root/usr/share/applications/pi-desktop.desktop"
-          grep -Fx 'Icon=pi-desktop' "$desktop_entry" >/dev/null
-          grep -Fx 'StartupWMClass=pi-desktop' "$desktop_entry" >/dev/null
+          desktop_entry="$desktop_root/usr/share/applications/pie-code.desktop"
+          grep -Fx 'Icon=pie-code' "$desktop_entry" >/dev/null
+          grep -Fx 'StartupWMClass=pie-code' "$desktop_entry" >/dev/null
 
       - name: Upload RPM package
+        if: matrix.arch == 'x64'
         uses: actions/upload-artifact@v7
         with:
-          name: pi-desktop-linux-x64-rpm
+          name: pie-code-linux-x64-rpm
           if-no-files-found: error
           retention-days: 7
           path: apps/desktop/release/*.rpm

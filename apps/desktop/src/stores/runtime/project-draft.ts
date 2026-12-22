@@ -7,7 +7,7 @@ import { sessionMatchesProject } from "../../lib/sidebar-session-groups";
 import type { AppState } from "../app-state";
 import type { SessionRuntime } from "./session-runtime";
 
-type DraftState = Pick<AppState, "sessions" | "sessionMeta" | "runningSessions" |
+type DraftState = Pick<AppState, "sessions" | "sessionMeta" | "runningSessions" | "deletingSessionIds" |
   "activeSessionId" | "messages" | "retainedTranscripts">;
 type DraftRuntime = Pick<SessionRuntime, "liveMessageCountForSession" | "submittedComposerDrafts" | "latestSessionInScope">;
 
@@ -18,6 +18,7 @@ export function canReuseNewTask(
   projectPath: string | null,
 ): session is SessionSummary {
   return Boolean(session &&
+    !state.deletingSessionIds.has(session.id) &&
     sessionMatchesProject(session, projectPath) &&
     !sessionIsArchived(session.id, state.sessionMeta) &&
     sessionIsReusableEmpty(session, {

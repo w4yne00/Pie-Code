@@ -3,7 +3,7 @@ import { isRemoteSession, sessionAllows } from "../../lib/remote-session-safety"
 import type {
   UiMessage,
 } from "@pi-desktop/shared";
-import { isRenderableAttachment } from "@pi-desktop/shared";
+import { ErrorCodes, isRenderableAttachment } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { resolveComposerSmartStop } from "../../lib/composer-smart-stop";
 import {
@@ -59,6 +59,7 @@ export function createTranscriptSlice({
   const pendingMessageDeletes = new Map<string, Promise<void>>();
   const canEdit = () => {
     const state = get();
+    if (state.activeSessionId && state.deletingSessionIds.has(state.activeSessionId)) return false;
     return sessionAllows(state.sessions.find((session) => session.id === state.activeSessionId)
       ?? { id: state.activeSessionId ?? "" }, "canEditMessages");
   };
@@ -66,7 +67,7 @@ export function createTranscriptSlice({
     compactContext: async () => {
       const state = get();
       const sessionId = state.activeSessionId;
-      if (!sessionId || state.isRunning) return;
+      if (!sessionId || state.isRunning || state.deletingSessionIds.has(sessionId)) return;
       set((current) => ({
         isRunning: true,
         runningSessions: {
@@ -136,7 +137,7 @@ export function createTranscriptSlice({
       const state = get();
       if (!prepared || state.activeSessionId !== prepared.activeSessionId || state.isRunning) return false;
       const sessionId = state.activeSessionId;
-      if (!sessionId) return false;
+      if (!sessionId || state.deletingSessionIds.has(sessionId)) return false;
       if (state.pendingPlans[sessionId]?.status === "pending") return false;
       const prompt = content.trim();
       const userIndex = state.messages.findIndex(
@@ -281,7 +282,10 @@ export function createTranscriptSlice({
           truncateFromMessageId,
         });
       } catch (error) {
+        const errorCode = (error as { code?: string })?.code;
         set((current) => ({
+          ...(errorCode === ErrorCodes.FILE_LINE_REFERENCE_INVALID && current.activeSessionId === sessionId &&
+            current.messages === kept ? { messages: state.messages } : {}),
           isRunning:
             current.activeSessionId === sessionId ? false : current.isRunning,
           runningSessions: { ...current.runningSessions, [sessionId]: false },
@@ -291,12 +295,12 @@ export function createTranscriptSlice({
               status: "failed",
               turnId: `${sessionId}:${Date.now()}`,
               finishedAt: Date.now(),
-              errorCode: (error as { code?: string })?.code,
+              errorCode,
             },
           },
           sessionOutcomes: { ...current.sessionOutcomes, [sessionId]: "failed" },
           error: error instanceof Error ? error.message : String(error),
-          errorCode: (error as { code?: string })?.code ?? null,
+          errorCode: errorCode ?? null,
           errorRetriable: false,
         }));
       }
@@ -487,7 +491,8 @@ export function createTranscriptSlice({
       const target = stateBeforeAbort.sessions.find((session) => session.id === sessionId);
       if (!sessionAllows(target, "canStop")) return;
       if (target?.source === "pi-native" || isRemoteSession(target)) {
-        await api.abort(sessionId);
+        const result = await api.abort(sessionId);
+        if (result?.settledByCrash) return;
         runtime.submittedComposerDrafts.delete(sessionId);
         set((current) => ({
           runningSessions: { ...current.runningSessions, [sessionId]: false },
@@ -571,6 +576,12 @@ export function createTranscriptSlice({
           }));
         }
         throw abortResult.reason;
+      }
+      if (abortResult.value?.settledByCrash) {
+        // The terminal event already settled the named turn. A follow-up
+        // can start while Stop is awaiting its response.
+        submittedDraft?.resolveAbort?.(false);
+        return;
       }
       set((current) => ({
         pendingPermissions: clearSessionPermissions(

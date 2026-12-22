@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import {
@@ -7,7 +8,7 @@ import {
 } from "@pi-desktop/shared";
 import { userMcpToolName } from "@pi-desktop/plugin-sdk";
 import type { McpServerClient, McpTool } from "./plugin-mcp";
-import { McpCallRegistry } from "./mcp-call-registry.ts";
+import { McpCallRegistry, waitForMcpConnection } from "./mcp-call-registry.ts";
 import { McpHttpSessionExpiredError } from "./mcp-http-transport.ts";
 
 /**
@@ -71,8 +72,10 @@ type Entry = {
   status: McpServerStatus;
   failedGeneration?: number;
   connecting?: Promise<McpTool[]>;
+  lastDiscovery: McpTool[];
   oauthToken?: string | null;
   activeCalls: number;
+  idle?: EventTarget;
   lastUsedAt: number;
 };
 
@@ -218,7 +221,7 @@ export class UserMcpRuntime {
               return;
             }
             // A settings probe must not abort a tool call already in flight.
-            // Test connection will close this client before retrying.
+            // The next explicit retry can close the client once it is idle.
             const message = error instanceof Error ? error.message : "mcp server did not respond";
             entry.failedGeneration = generation;
             entry.status = {
@@ -273,13 +276,16 @@ export class UserMcpRuntime {
         skipped: active.length - admitted.length,
       });
     }
-    const lists = await Promise.all(admitted.map(async (record) => {
-      const result = await this.connect(record, projectPath);
-      return result.tools;
-    }));
+    const lists = await Promise.all(admitted.map((record) => this.connect(record, projectPath)));
     const out: UserMcpToolDescriptor[] = [];
+    const listed = new Map(this.activeRecords(projectPath).slice(0, MAX_ACTIVE_SERVERS).map((current) => [recordKey(current), current]));
     admitted.forEach((record, index) => {
-      for (const tool of lists[index]) {
+      const { entry, tools } = lists[index];
+      const current = listed.get(recordKey(record));
+      if (!entry || this.entries.get(entry.key) !== entry || !current || !isActiveInProject(current, projectPath)) return;
+      // Offline declarations keep explicit retries reachable. Only the live
+      // catalog authorizes dispatch, and each connection owns its own schema.
+      for (const tool of entry.status.state === "failed" ? entry.lastDiscovery : tools) {
         out.push({
           fullName: userMcpToolName(record.id, tool.name),
           serverId: record.id,
@@ -341,7 +347,7 @@ export class UserMcpRuntime {
       return current;
     };
     assertAdmitted();
-    const { entry } = await this.connect(record, projectPath, true);
+    const { entry } = await this.connect(record, projectPath, true, signal);
     if (!entry) {
       throw Object.assign(new Error(`mcp server ${record.id} is unavailable`), {
         errorCode: "UNAVAILABLE",
@@ -384,11 +390,18 @@ export class UserMcpRuntime {
         const recoveryFailure = error instanceof McpHttpSessionExpiredError ? error.cause : undefined;
         const failure = recoveryFailure ?? error;
         const msg = failure instanceof Error ? failure.message : String(failure);
-        const authRequired = msg.includes("401") || (failure as { status?: number })?.status === 401;
+        const status = (failure as { status?: number }).status;
+        const authRequired = status === 401;
+        // A restarted HTTP server can reject the old session ID, or lose the
+        // response after executing the call. Only a new call may reconnect.
+        const disconnected = record.transport === "http" && !signal?.aborted &&
+          (status === 404 || status === 502 || status === 503 || status === 504 ||
+            (failure as { code?: string }).code === "TIMEOUT" ||
+            failure instanceof TypeError || !entry.client.isConnected());
         const sameConnection = generation === entry.client.connectionGeneration;
         const failedRecovery = recoveryFailure !== undefined &&
           !entry.client.isConnected() && !entry.client.isConnecting?.();
-        if (this.entries.get(entry.key) === entry && (failedRecovery || (sameConnection && authRequired))) {
+        if (this.entries.get(entry.key) === entry && (failedRecovery || (sameConnection && (authRequired || disconnected)))) {
           entry.failedGeneration = entry.client.connectionGeneration;
           entry.status = {
             ...entry.status,
@@ -405,7 +418,7 @@ export class UserMcpRuntime {
         throw error;
       }
     } finally {
-      entry.activeCalls -= 1;
+      releaseCall(entry);
     }
   }
 
@@ -500,12 +513,14 @@ export class UserMcpRuntime {
     record: McpServerRecord,
     projectPath: string | null | undefined = null,
     pin = false,
+    signal?: AbortSignal,
   ): Promise<{ tools: McpTool[]; entry?: Entry }> {
     let oauthToken: string | null = null;
     if (record.transport === "http" && this.options.oauth) {
       try {
-        oauthToken = await this.options.oauth.getValidAccessToken(record.id);
-      } catch {
+        oauthToken = await waitForMcpConnection(this.options.oauth.getValidAccessToken(record.id), signal);
+      } catch (error) {
+        if (signal?.aborted) throw error;
         oauthToken = null;
       }
     }
@@ -532,9 +547,36 @@ export class UserMcpRuntime {
     }
 
     if (existing?.connecting) {
-      if (pin) existing.activeCalls += 1;
       existing.lastUsedAt = Date.now();
-      return { tools: await existing.connecting, entry: existing };
+      return this.awaitConnection(existing, existing.connecting, pin, signal);
+    }
+    // Session assembly must not repeatedly pay a broken server's connect
+    // timeout. A later explicit tool call is a fresh request, however, and
+    // gets a fresh handshake instead of staying unavailable forever.
+    if (existing?.client.isConnected()) this.adoptConnectedTools(existing);
+    if (existing?.status.state === "failed") {
+      // A settings probe can mark a transport failed while an older call is
+      // still in flight. Let that call finish rather than closing its client.
+      if (!pin) {
+        existing.lastUsedAt = Date.now();
+        return { tools: [], entry: existing };
+      }
+      if (existing.activeCalls > 0) {
+        existing.idle ??= new EventTarget();
+        try {
+          await once(existing.idle, "idle", { signal });
+        } catch (error) {
+          if (signal?.aborted) throw Object.assign(new Error("mcp tool call aborted"), { code: "TOOL_ABORTED" });
+          throw error;
+        }
+        if (this.entries.get(key) !== existing) return { tools: [] };
+        const current = this.listedRecords(projectPath).find((r) => recordKey(r) === recordKey(record));
+        if (!current || !isActiveInProject(current, projectPath) || configurationChanged(record, current)) {
+          return { tools: [] };
+        }
+        return this.connect(current, projectPath, pin, signal);
+      }
+      existing.client.close();
     }
     // Session assembly must not repeatedly pay a broken server's connect
     // timeout. A later explicit tool call is a fresh request, however, and
@@ -557,12 +599,21 @@ export class UserMcpRuntime {
     }
 
     const entry = existing ?? this.createEntry(record, oauthToken, key, projectPath);
-    if (pin) entry.activeCalls += 1;
     entry.lastUsedAt = Date.now();
     entry.connecting = this.handshake(record, entry).finally(() => {
       entry.connecting = undefined;
     });
-    return { tools: await entry.connecting, entry };
+    return this.awaitConnection(entry, entry.connecting, pin, signal);
+  }
+
+  private async awaitConnection(entry: Entry, pending: Promise<McpTool[]>, pin: boolean, signal?: AbortSignal) {
+    if (pin) entry.activeCalls += 1;
+    try {
+      return { tools: await waitForMcpConnection(pending, signal), entry };
+    } catch (error) {
+      if (pin) releaseCall(entry);
+      throw error;
+    }
   }
 
   private async handshake(record: McpServerRecord, entry: Entry): Promise<McpTool[]> {
@@ -611,6 +662,7 @@ export class UserMcpRuntime {
 
   /** Refresh readiness from the current handshake, retaining names only as routing hints. */
   private adoptTools(entry: Entry, tools: McpTool[]): void {
+    entry.lastDiscovery = tools;
     const key = recordKey(entry.record);
     const catalog = this.discoveredTools.get(key) ?? {
       serverId: entry.record.id,
@@ -671,6 +723,7 @@ export class UserMcpRuntime {
       client,
       oauthToken,
       activeCalls: 0,
+      lastDiscovery: [],
       lastUsedAt: Date.now(),
       status: {
         serverId: record.id,
@@ -697,6 +750,11 @@ export class UserMcpRuntime {
     this.entries.delete(candidate.key);
     return true;
   }
+}
+
+function releaseCall(entry: Entry): void {
+  entry.activeCalls -= 1;
+  if (entry.activeCalls === 0) entry.idle?.dispatchEvent(new Event("idle"));
 }
 
 function workspacePath(projectPath: string | null | undefined): string {

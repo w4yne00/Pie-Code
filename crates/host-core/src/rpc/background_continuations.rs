@@ -168,12 +168,14 @@ mod tests {
         } else {
             "printf final-output; printf final-error >&2; exit 7"
         };
+        let shell = tools::shell::default_shell_id();
+        let config = background_tasks::tests::resolve_runner_config(shell, command, dir, None)?;
         background_tasks::spawn_background_task_with_continuation(
             state,
             session,
             command,
-            tools::shell::default_shell_id(),
-            dir,
+            shell,
+            &config,
             None,
             Some(turn),
         )

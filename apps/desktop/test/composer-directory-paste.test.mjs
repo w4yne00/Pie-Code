@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
-import { FILE_LINES_CLIPBOARD_TYPE } from "@pi-desktop/shared";
 import { draftKeyForSession, isHomeDraftKey } from "../src/lib/composer-draft-cache.ts";
 
 function extract(source, name) {
@@ -19,7 +18,9 @@ function extract(source, name) {
   return result;
 }
 
-function harness(native, { files = [], text = "", items = [], paused, sourceSessionId = "source" } = {}) {
+function harness(native, { files = [], text = "", items = [], paused, sourceSessionId = "source",
+  attachmentsAllowed = true, insertSucceeds = true, references = [], selection = { start: 7, end: 7 },
+} = {}) {
   const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
   const editor = read("../src/features/chat/composer/editor.ts");
   const hook = read("../src/features/chat/composer/hooks/useComposerAttachments.ts");
@@ -30,7 +31,7 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
   let workspacePath = "/synthetic/project";
   const element = { textContent: "before after" };
   const context = {
-    inputBlocked: false, attachmentsAllowed: true, activeSessionId,
+    inputBlocked: false, attachmentsAllowed, activeSessionId, fileReferencesRef: { current: references },
     draftKey: draftKeyForSession(sourceSessionId, workspacePath), largePasteThreshold: 1000,
     ref: { current: element }, valueRef: { current: element.textContent },
     previousWorkspacePathRef: { current: "/synthetic/project" },
@@ -42,10 +43,10 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
   let sequence = 0;
   const environment = {
     copied: { current: null },
-    module: { exports: {} }, Array, TextEncoder, crypto, FILE_LINES_CLIPBOARD_TYPE,
+    module: { exports: {} }, Array, TextEncoder, crypto,
     context: () => context, ...context, draft: context, isInputBlocked: false,
     setPasting() {}, readEditorValue: editor => editor.textContent,
-    editorSelectionRange: () => ({ start: 7, end: 7 }),
+    editorSelectionRange: () => selection,
     pasteSessionLinks: () => false, parseSessionLinks: () => [],
     showErrorToast: error => errors.push(error.message),
     api: {
@@ -69,12 +70,13 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
     readComposerDraftRevision: () => revision,
     readComposerDraft: () => undefined,
     document: { execCommand: (_command, _showUi, text) => { textInsertions.push(text); return true; } },
-    insertClipboardText: (_editor, text) => { textInsertions.push(text); return true; },
+    insertClipboardText: (_editor, text) => { textInsertions.push(text); return insertSucceeds; },
     deleteComposerDraft() {}, draftKeyForSession, isHomeDraftKey,
     useAppStore: { getState: () => ({ activeSessionId, workspace: { path: workspacePath }, sessions: [{ id: "source" }, { id: "created" }] }) },
     materializeDraftSession: async () => { created.push(workspacePath); activeSessionId = "created"; return "created"; },
   };
-  const code = extract(editor, "clipboardFiles") + "\n" + extract(editor, "preferClipboardText") + "\nmodule.exports = " + extract(hook, "pasteClipboardFiles");
+  const code = ["clipboardFiles", "preferClipboardText", "normalizeClipboardLineEndings"].map(name => extract(editor, name)).join("\n")
+    + "\nmodule.exports = " + extract(hook, "pasteClipboardFiles");
   vm.runInNewContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, environment);
   return {
     drafts, errors, writes, imported, transfers, created, nativeReads, textInsertions,
@@ -90,6 +92,21 @@ function harness(native, { files = [], text = "", items = [], paused, sourceSess
 }
 
 const folder = { kind: "directory", path: "/synthetic/copied folder", name: "copied folder" };
+test("plain-text paste fallback keeps existing references except a chip replaced by the selection", async () => {
+  const kept = { token: "\ue001", sessionId: "source" };
+  const replaced = { token: "\ue002", sessionId: "source" };
+  const directory = { ...folder, sessionId: "source" };
+  const run = harness(null, {
+    attachmentsAllowed: false, insertSucceeds: false, text: "two\r\nlines",
+    references: [kept, replaced, directory], selection: { start: 2, end: 3 },
+  });
+  run.edit("\ue001 \ue002");
+  await run.paste();
+  assert.equal(run.drafts[0].text, "\ue001 two\nlines");
+  assert.deepEqual(Array.from(run.drafts[0].references), [kept, directory]);
+  assert.deepEqual(run.nativeReads, []);
+});
+
 test("paste uses native directory paths even when Chromium exposes no File", async () => {
   const run = harness({ items: [folder], token: null });
   await run.paste();

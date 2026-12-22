@@ -38,11 +38,13 @@ import {
   readComposerDraft,
   resetComposerDraftCache,
   sameDraftFileReference,
+  writeComposerDraft,
 } from "../../apps/desktop/src/lib/composer-draft-cache";
 import type { ComposerDraftSnapshot } from "../../apps/desktop/src/lib/composer-smart-stop";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 import { loadComposerInputHistory } from "../../apps/desktop/src/lib/composer-input-history";
 import { promptAttachmentsFromDraft } from "../../apps/desktop/src/stores/helpers/store-helpers";
+import { queuedDraftFromHost } from "../../apps/desktop/src/lib/queued-prompts";
 
 declare global {
   var composerPreviewPointer: (input: { type: "mousePressed" | "mouseMoved" | "mouseReleased"; x: number; y: number }) => Promise<void>;
@@ -275,6 +277,66 @@ globalThis.composerPasteProbe = async (screenshotOnly = false, fileReferencesOnl
       permissionMode: "inherit", thinkingLevel: "off", messageCount: 0,
       createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
     }] });
+    if (!referenceHistoryOnly) {
+      const workspace = referenceProject || "/fixture/project";
+      const reference = { workspace, path: `${workspace}/notes.txt`, start: 2, end: 3, size: 24, mtimeMs: 10000, selectionSha256: "a".repeat(64) };
+      const savedListener = api.onComposerFileLines;
+      const savedSend = historySendPrompt;
+      const savedSessions = useAppStore.getState().sessions;
+      let emit: Parameters<typeof api.onComposerFileLines>[0] | undefined;
+      let attached: ReturnType<typeof promptAttachmentsFromDraft> = [];
+      try {
+        api.onComposerFileLines = listener => { emit = listener; return () => { emit = undefined; }; };
+        const editor = await reset("Review notes", 0, 6);
+        useAppStore.setState({ activeProjectPath: workspace, sessions: savedSessions.map(session => ({ ...session, projectPath: workspace })) });
+        const offer = (sessionId = "paste-a", selected = reference) => flushSync(() => emit!({ sessionId, reference: selected }));
+        historySendPrompt = async (content, draft) => {
+          assert(content.includes("Review notes") && content.includes("notes.txt (2:3)"), "submitted text lost the draft or line range");
+          attached = promptAttachmentsFromDraft(draft!.fileReferences);
+          return false; // Keep the fixture's input history untouched.
+        };
+        offer("paste-b");
+        offer("paste-a", { ...reference, workspace: workspace + "-other" });
+        assert(!editor.querySelector(".composer-chip"), "a different session or project received the file selection");
+        offer();
+        assert(editor.querySelector(".composer-chip-name")?.textContent === "notes.txt (2:3)", "saved range did not appear in draft");
+        assert(attached.length === 0, "adding the range submitted the draft");
+        flushSync(() => editor.querySelector<HTMLButtonElement>(".composer-chip-remove")!.click());
+        assert(readEditorValue(editor) === "Review notes" && controller.fileReferences.length === 0, "removing range changed the draft");
+        offer();
+        render("paste-b");
+        assert(!controller.ref.current!.querySelector(".composer-chip"), "switching session exposed the previous selection");
+        render("paste-a");
+        await new Promise(requestAnimationFrame);
+        await rejectSubmission();
+        assert(attached.length === 1 && attached[0].lineRange?.mtimeMs === reference.mtimeMs && attached[0].lineRange?.end === 3 &&
+          attached[0].lineRange?.selectionSha256 === reference.selectionSha256,
+          "manual submit lost the selected file revision or range");
+        await new Promise(requestAnimationFrame);
+        const outgoing = readEditorValue(controller.ref.current!);
+        assert(outgoing.includes("Review notes") && controller.fileReferences.length === 1, "rejected send did not restore the outgoing draft");
+        const storedToken = "\uE0FE";
+        writeComposerDraft("paste-b", { text: "Other conversation" + storedToken, fileReferences: [{
+          ...attached[0], token: storedToken,
+        }] }, workspace);
+        render("paste-b", workspace + "-moved");
+        assert(readEditorValue(controller.ref.current!) === "Other conversation" && controller.fileReferences.length === 0,
+          "restoring a draft moved to another project reused the old editor or retained its old attachment");
+        render("paste-a");
+        assert(readEditorValue(controller.ref.current!) === outgoing, "switching projects changed the outgoing draft");
+        const label = `${reference.path} (2:3)`;
+        const typed = `Keep ${label}. Review `;
+        const restored = queuedDraftFromHost(typed + label, [{ ...attached[0], lineLabelStart: typed.length }]);
+        flushSync(() => controller.applyEditorDraft(restored.text, restored.fileReferences.map(file =>
+          createFileReference(file.path, file.name, "paste-a", file)), 0));
+        flushSync(() => controller.ref.current!.querySelector<HTMLButtonElement>(".composer-chip-remove")!.click());
+        assert(readEditorValue(controller.ref.current!) === typed, "removing a restored queue reference changed the typed label");
+      } finally {
+        api.onComposerFileLines = savedListener;
+        historySendPrompt = savedSend;
+        useAppStore.setState({ activeProjectPath: undefined, sessions: savedSessions });
+      }
+    }
     if (fileReferencesOnly || referenceHistoryOnly) {
       const prefix = referenceHistoryOnly ? "" : "Inspect ";
       await reset(prefix, prefix.length, prefix.length);
@@ -282,12 +344,12 @@ globalThis.composerPasteProbe = async (screenshotOnly = false, fileReferencesOnl
       render("paste-a", referenceProject);
       if (referenceHistoryOnly) {
         const history = loadComposerInputHistory("paste-a")[0];
-        assert(history?.fileReferences.length === 2, "process restart lost reference history");
+        assert(history?.fileReferences.length === 3, "process restart lost reference history");
         flushSync(() => controller.restoreDraftForKey("paste-a", history));
         await new Promise(requestAnimationFrame);
       } else {
         const files = Array.from((document.getElementById("native-files") as HTMLInputElement).files!);
-        assert(files.length === 2 && files.every(file => api.getDroppedFilePath(file)), "native reference File paths missing");
+        assert(files.length === 3 && files.every(file => api.getDroppedFilePath(file)), "native reference File paths missing");
         for (const file of files) file.arrayBuffer = () => { throw new Error("disk file bytes were read by the renderer"); };
         await dispatchPaste(controller.ref.current!, "", files);
       }
@@ -295,10 +357,12 @@ globalThis.composerPasteProbe = async (screenshotOnly = false, fileReferencesOnl
       const matchesSnapshot = (candidate: ComposerDraftSnapshot | undefined) => candidate !== undefined &&
         candidate.text === snapshot.text && candidate.fileReferences.length === snapshot.fileReferences.length &&
         candidate.fileReferences.every((file, index) => sameDraftFileReference(file, snapshot.fileReferences[index]));
-      assert(snapshot.fileReferences.length === 2, "native file-only selection did not attach both references");
+      assert(snapshot.fileReferences.length === 3, "native file-only selection did not attach every file");
       const large = snapshot.fileReferences.find(file => file.name === "large reference.bin")!;
       assert(large?.size === 67108865 && large.localReference && !large.path.includes("/scratch/"), "large file lost its original path, size or selection id");
       assert(controller.ref.current!.textContent?.includes("64 MiB"), "file card did not display its size");
+      const image = snapshot.fileReferences.find(file => file.name === "native-image.png");
+      assert(image?.kind === "image" && !image.localReference && /[\\/]scratch[\\/]/.test(image.path), "native image file was not imported as an image attachment");
       flushSync(() => root.render(null));
       render("paste-a", referenceProject);
       await new Promise(requestAnimationFrame);
@@ -317,7 +381,7 @@ globalThis.composerPasteProbe = async (screenshotOnly = false, fileReferencesOnl
         await new Promise(requestAnimationFrame);
         assert(matchesSnapshot(controller.draftSnapshot(readEditorValue(controller.ref.current!))), "history recall lost removable references");
         flushSync(() => controller.ref.current!.querySelector<HTMLButtonElement>(".composer-chip-remove")!.click());
-        assert(controller.fileReferences.length === 1, "restored reference was not removable");
+        assert(controller.fileReferences.length === 2, "restored reference was not removable");
       } finally { historySendPrompt = previousSend; }
       return { ok: true, largeFileReference: true, noRendererByteRead: true, metadataHistory: true,
         refreshedSize: true, processRestartMetadata: referenceHistoryOnly };
@@ -1267,6 +1331,7 @@ globalThis.composerHistoryProbe = async (phase) => {
       const originalPrompt = api.prompt;
       let queueState = {
         activeSessionId: null,
+        deletingSessionIds: new Set(),
         pendingPlans: {},
         runningSessions: {},
         sessions: [{ id: "history-created-session" }],
@@ -1277,6 +1342,7 @@ globalThis.composerHistoryProbe = async (phase) => {
         rememberModel: noop,
       } as unknown as AppState;
       const queueRuntime = {
+        sessionModeSelections: new Map(),
         beginNavigationIntent: () => 1,
         sessionModeSelections: new Map(),
         submittedComposerDrafts: new Map(),
@@ -1313,11 +1379,10 @@ globalThis.composerHistoryProbe = async (phase) => {
       };
       try {
         await press("Enter");
-        await Promise.race([
-          started,
-          latestSubmission.then(() => { throw new Error("Home submission settled before reaching the prompt boundary"); }),
-        ]);
         const homeSubmission = latestSubmission;
+        await Promise.race([started, homeSubmission.then(() => {
+          throw new Error("Home submission ended before calling the prompt API");
+        })]);
         render("paste-b");
         releaseSend();
         await homeSubmission;

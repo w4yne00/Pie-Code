@@ -661,21 +661,22 @@ visually distinct from list content.
   repeat its label as placeholder text and uses the shared field well plus the
   accent-tinted focus ring, not an outline stroke. Edit project reuses the same
   surface, loads the host-owned group, allows the name and folders to be
-  adjusted, keeps the Primary folder first and non-removable, and rejects
-  removal of a folder that still owns chats. Every other folder row carries a
-  Set as Primary action that promotes it: the row moves to the top, the Primary
+  adjusted, and keeps the current Primary folder first and non-removable.
+  Removing another folder that owns chats leaves a standalone project. Each
+  non-primary folder row carries a Set as Primary action: the row moves to the top, the Primary
   tag moves with it, and the host stores the promoted folder as the group's
-  primary root on save. When a single-root project's folder was moved
-  externally and the old folder no longer exists, adding its replacement,
-  promoting it, and removing the stale row in one save relocates the existing
-  project instead of creating a replacement with orphaned chats. Saving the
-  replacement next to the stale row first and removing the stale row in a
-  later save relocates the same way. If the old folder still exists, the save
-  is an ordinary swap and the old project keeps its chats. A non-empty
-  independent project at the replacement path rejects the one-save repair
-  unchanged and leaves the two-step repair on the ordinary detach. A remote
-  project keeps its host-owned binding and shows no promotion action.
-  Background session or run-status updates
+  primary root on save. When the only local folder was moved outside the app,
+  add the replacement, make it Primary, remove the stale row, and save once.
+  The same project, chats, and sidebar settings follow the new path, even if
+  the app closes before the sidebar is saved. A replacement that already holds
+  project data or separate settings leaves the editor open with a conflict
+  and saves nothing. Wait for running chats and tasks in the source project to
+  finish before retrying. For isolated Git chats or project-specific MCP or
+  Skill settings, the editor explains why it cannot safely save the move.
+  If the old folder still
+  exists or either list has multiple roots, normal folder editing still
+  applies. A remote project keeps its host-owned
+  binding and shows no promotion action. Background session or run-status updates
   must preserve unsaved name, folder, and primary edits in the open editor.
   Git repository as equal filled tiles without strokes (D297); the active source
   uses a deeper tile, not a selected border. A repository URL reuses the clone
@@ -796,8 +797,7 @@ visually distinct from list content.
 
 ### 3.7 Brand and icon contract
 
-- The visible shell name is `PI-Desktop`; Codex is not used as the renderer
-  identity.
+- The visible shell name is `Pie Code`.
 - A control with no label states `.icon-btn-square`, which pins both axes to
   `--ds-control-size` (28px). `.icon-btn` on its own takes its width from its
   glyph plus 8px of side padding — right for a label-driven pill, wrong for a
@@ -805,12 +805,9 @@ visually distinct from list content.
   conversation topbar toggle, and the composer's add/enhance/undo controls all
   render the same 28px square target as the topbar and work-panel actions
   instead of a wider-than-tall pill.
-- `BrandLogo` imports the renderer-sized marks derived from the canonical
-  masters through Vite: `src/assets/brand/logo-light.png` for light mode and
-  `src/assets/brand/logo-dark.png` for dark mode (192x192, covering the 64 px
-  splash at 3x; ADR 0125). The component subscribes to
-  `document.documentElement[data-theme]` via a `MutationObserver` and swaps the
-  source at runtime for the sidebar and startup splash without a reload. The
+- `BrandLogo` imports the same renderer-sized Pie Code mark in both themes,
+  `src/assets/brand/logo.png` (192x192, covering the 64 px splash at 3x).
+  It is derived from `build/icon_1024.png` (ADR 0125). The
   empty-home hero uses `HomeMascotLogo` as a 100px eight-frame GIF. Light and
   dark themes each have a dedicated GIF plus still PNG. CSS follows
   `document.documentElement[data-theme]` without a reload; anything other than
@@ -858,6 +855,7 @@ controls.
 | Project reorder | press-and-move on the title (8px), or ArrowUp/ArrowDown on that title, writes contiguous normalized-path order to sidebar preferences; accent insertion line; no visible grip |
 | Project archive | omitted from default view; restorable from archived view |
 | Project delete | the row-menu danger action always opens a confirmation dialog naming the project and session count; X, Cancel, Escape, and backdrop dismiss without changes; explicit confirmation stops listed running sessions before removing the durable project row, owned sessions/transcripts, and project memory; the folder is never deleted; deleting a root of a stored multi-folder project group is refused until the root is detached through Edit project. Chats on a detached root remain available as a standalone project. A path the host no longer knows is still removed from the list. |
+| Session delete | after confirmation, each queued row shows a localized deleting label and cannot be opened or accept new prompts. Back and Forward skip queued rows; canceling a still-loading history destination does not move the history cursor. If deletion cancels a cold workspace switch, the conversation still on screen keeps its previous workspace. New Task cannot reuse a queued draft. Other rows remain usable. A failed request restores the row actions and shows the error. A confirmed deletion stays removed even if a list was already in flight or a remote refresh fails, without overriding newer navigation. |
 | Project memory | row-menu editor reads and saves a compact list of titled or untitled memory cards for the exact project path; cards can be added, edited, and removed, the context is available in later chats, and it is never a higher-priority instruction |
 | Session list | exact-path matches only; no basename grouping; the latest ten unpinned sessions appear initially without time-group headings, and Load more reveals the remaining history; when Session time is enabled, each project row shows the title and a localized last-reply age through seven calendar days or a month/day date afterward; hovering or focusing the row replaces that date with session actions in the same slot; collapsing the project clears the expanded-list state so the next expansion returns to the initial ten |
 | Active group | exactly one group reflects the selected host workspace |
@@ -1334,6 +1332,8 @@ entirely inside the plugin's isolated page:
 - BrowserPreview creates and loads its host-owned page before requesting its
   side-panel resource tab; it never rewrites the prior tab. Background navigation
   runs immediately in the calling session's connected page. A blank tab stays empty.
+- When the Browser toolbar becomes visible, it receives the selected tab's
+  current state, including a preview that finished loading before attachment.
 - The browser stays in the side panel. Collapsing it, switching conversations,
   navigating to Settings, unmounting chrome or reloading the shell does not stop
   a retained page or its AI operations. Main detaches presentation on shell reload
@@ -1361,7 +1361,7 @@ entirely inside the plugin's isolated page:
 | Open with no resource | `Cmd/Ctrl + J` reveals the panel without creating a tab, so the body renders the New launcher. Clicking `+` creates an explicit, closable New tab with the same launcher rows. Activating a row from that tab replaces it with or selects the singleton view. Closing the final tab leaves the panel open in the no-resource state. |
 | Constrained work area | The panel is capped by the shared three-column budget inside the existing client area; MainChat never drops below its 450px floor and the expanded sidebar yields at the threshold |
 | New launcher active | The body hosts concise Review and plugin-view buttons. Each row replaces the launcher tab with its destination or activates the existing singleton; the page is independently closeable. |
-| Plugin view active | The body hosts the plugin's own isolated page as a native `WebContentsView`, positioned from the measured surface rect. It remains visible at its full rect while the divider is being resized or a New launcher tab is created; creating a page never pushes the plugin body down or changes its bounds. Embedded plugin documents start with zero root/body margin and border and a transparent background, so the host panel and plugin theme own the visible surface edge. It is hidden whenever the tab is inactive, the panel is animating, or a panel-wide blocking overlay is open. While any plugin view is active, a tab context menu uses a native popup above the `WebContentsView`; this platform styling is required by native-view z-order, while labels, ordering, and enabled actions match the renderer menu. The menu anchor follows the pointer at the current app zoom. A full main-frame navigation of the host renderer, including reload, detaches the visible native view without closing its cached page; opening the tab again reattaches the same page. Same-document and child-frame navigations keep it attached. A view whose plugin is disabled, uninstalled, reloaded, or crashed is destroyed; the tab stays and re-opens the page on the next lifecycle event (ADR 0104) |
+| Plugin view active | The body hosts the plugin's own isolated page as a native `WebContentsView`, positioned from the measured surface rect. It remains visible at its full rect while the divider is being resized or a New launcher tab is created; creating a page never pushes the plugin body down or changes its bounds. Embedded plugin documents start with zero root/body margin and border and a transparent background, so the host panel and plugin theme own the visible surface edge. It is hidden whenever the tab is inactive, the panel is animating, or a panel-wide blocking overlay is open. While any plugin view is active, a tab context menu uses a native popup above the `WebContentsView`; this platform styling is required by native-view z-order, while labels, ordering, and enabled actions match the renderer menu. The menu anchor follows the pointer at the current app zoom. A full main-frame navigation of the host renderer, including reload, detaches cached plugin views and releases session-owned File Manager pages; opening an ordinary cached view again reattaches its page. Same-document and child-frame navigations keep it attached. A view whose plugin is disabled, uninstalled, reloaded, or crashed is destroyed; the tab stays and re-opens the page on the next lifecycle event (ADR 0104) |
 | Plugin out of scope | A view contributed by a plugin that is not active in the current project disappears from the New launcher when the project changes. Unlike contributed themes, which are one global setting and stay unfiltered, a view is scoped work |
 
 ### 5.4 Interactions
@@ -1651,7 +1651,7 @@ near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
 
 | State | Appearance |
 |---|---|
-| Active | neutral-accent outlined ring, active bg highlight, text-primary |
+| Active | coral outline and tinted row, text-primary |
 | Inactive | bg-secondary, text-secondary |
 | Hover (inactive) | bg-tertiary |
 | In progress | warning-orange breathing dot; no motion under reduced-motion |
@@ -3342,7 +3342,8 @@ reasoning-level control.
 | Context checkpoint | Same as Running until durable checkpoint completion; intermediate `turn_end` does not reactivate controls. A retained-tail fallback remains Running and shows a warning toast | Same single-slot Stop/Send behavior as Running |
 | Permission pending | textarea disabled (per [03-permission-ux.md](03-permission-ux.md) §7) | Send disabled; Stop remains active whenever the running empty-draft condition is met |
 | Plan / Goal / planning | textarea active while idle; contract badge and permission chip visible; mode chip pulses while the live turn projects `planning` | inspect, send, or submit a contract |
-| Plan / Goal / awaiting approval | approval surface shows only the title and artifact opener for the exact `.pi/<kind>/*.md` approval; draft is preserved read-only and composer controls remain blocked for that session | approve or reject |
+| Local Plan awaiting approval | Chat input accepts revision instructions when the displayed proposal matches the session's pending Plan. The card shows the title and artifact opener. Configuration controls stay locked. | Send revision request, approve, or reject. An empty composer keeps Stop available while the original turn finishes. |
+| Legacy Goal or remote approval | Draft remains read-only while the approval is pending. | Approve or reject |
 | Plan / queued or running | Agent badge remains selected; queue/running state is visible; draft and next-turn controls remain editable | Stop; Send queues the next prompt; no replay control |
 | Plan / Goal / planning after rejected, expired, or interrupted proposal | contract chip remains visible and editable | send a later prompt; submit a new contract; no execution action |
 | No workspace | textarea active, warning banner "No project — tools limited" | Send enabled |
@@ -3720,6 +3721,21 @@ permission, and call-scoped work contracts.
 
 ### 11.8 Slash commands, @ file references, and clipboard files (D123–D125, D197, D209, D262, D362, D397, ADR 0024, ADR 0059, ADR 0070, ADR 0131, ADR 0221, ADR 0222, ADR 0346)
 
+The bundled File Manager can add a saved local text selection to the current
+session draft. Its chip shows the file and inclusive line range; removing it
+preserves the rest of the draft. Adding a reference never sends a message.
+Only an explicit submission may resolve the referenced lines, using the host's
+session-scoped read permissions. A changed or inaccessible file must not
+silently turn into a whole-file attachment. Unsaved and remote selections do
+not offer this action. Switching sessions or workspaces must not copy or
+replace another session's draft. Reopening a queued prompt preserves both
+the chip and any matching text the user typed separately. If the file is
+missing or its saved metadata has changed before the regenerate history
+write, the request is rejected and the current transcript stays visible.
+Once the runtime receives Stop, a Read still in preparation does not start.
+If the selection exceeds the Read output limit, the user is asked to choose
+fewer or shorter lines and no partial text is sent to the model.
+
 The composer owns an inline autocomplete menu — one component serving two
 modes. Focus never leaves the textarea (D125).
 
@@ -3752,8 +3768,10 @@ Anatomy:
 - Catalog discovery refreshes MCP records and initializes enabled in-scope
   servers through the existing runtime connection path, including on cold start.
   Failed handshakes retain the runtime's explicit retry policy.
-- The MCP group exposes enabled user-configured servers that are ready, have
-  tools, and are active in the current project. Rows contain a stable
+- The MCP group exposes enabled user-configured servers with discovered tools
+  active in the current project. If a connection fails, its last discovered
+  tools remain selectable without redialling; an explicit tool call reconnects
+  and checks the fresh catalog before execution. Rows contain a stable
   `/mcp:<URI-encoded-server-id>` and the display label. Individual tools also
   appear as `/mcp:<URI-encoded-server-id>:<URI-encoded-tool-name>`, searchable
   and selectable with the same keyboard and pointer interactions. Tool selections
@@ -3772,8 +3790,12 @@ Anatomy:
   not support Desktop-managed MCP selections. Existing command aliases win
   collisions. See `docs/adr/composer-mcp-invocations.md`.
 - Active Skill commands use `/skill:<id>` for builtin, plugin, and user Skills.
-  Completion inserts this explicit prefix; sending resolves it to the unchanged
-  Skill ID. Unprefixed names are not Skill aliases; existing app commands and
+  Completion inserts an atomic chip and a space for arguments. Sending resolves the chip to the unchanged
+  Skill ID. Copying or cutting a selection containing a Skill writes its
+  `/skill:<id>` command as plain text. If the selected text touches either side
+  of the chip, insert the same separating space used at send time. Preserve
+  existing whitespace and include only the selected text.
+  Undoing a cut restores the chip. Unprefixed names are not Skill aliases; existing app commands and
   prompt templates keep their names. Saved Skill mentions remain unchanged.
 - A whitespace-delimited `/` later in the draft offers active Skills only.
   Completion replaces only the token under the cursor, so several Skills and
@@ -3818,7 +3840,7 @@ Anatomy:
   each mention. Skill and agent mentions combine; a leading template or app
   command is not rewritten. Stop restores the typed `command`, never the
   rewritten `content`.
-- Accepting other commands and browsing directories inserts text (`/name ` / `@dir/`);
+- Accepting other commands and directories inserts text (`/name ` / `@dir/`);
   accepting a completed file inserts the inline chip rather than deleting the
   trigger. Inline file cards separate adjoining prose from the emitted `@path`
   without duplicating whitespace that is already present. Immediately before
@@ -3933,8 +3955,13 @@ Anatomy:
   in the bundled `pi.file-manager` view (the host `file:` tab when that view is
   unavailable), a session-scratch or attachment file in the host `file:` tab,
   and a `.html`/`.htm` page of the primary folder in the side browser. A
-  positioned `path:line` reference uses the host read-only `file:` tab and
-  scrolls the requested line into view. A
+  positioned project reference opens at the requested line and optional column
+  in a view advertising `positionedFileManager`. Older views use the host
+  read-only tab for positioned requests. Invalid coordinates display a warning.
+  Changing files still prompts for unsaved edits. A repeated location never
+  discards an edited buffer. GFM previews render read-only tasks, tables and
+  autolinks. Relative images use the scoped file bridge, never a remote URL.
+  A
   primary-folder file is addressed to the view as a project-relative path and a
   sibling-folder file as an absolute one, which is also how scratch and
   attachment files are addressed. A reference that matches no file opens nothing
@@ -4814,13 +4841,14 @@ as well as its DOM, so submission and draft caching retain the path. Deleted
 reference history is local to the current draft/workspace and is cleared on send;
 pasting a private-use character alone must not restore an attachment. The input owns and disposes the native event listeners.
 
-An empty last line keeps its own caret. Chromium has no box for a line that holds
-nothing, so a caret left after the final line break types the next keystroke onto
-the line above. The editor paints a placeholder break on that line, places an
-end-of-draft caret before it when the draft ends in a newline, and restores it
-after every commit; the draft string, its indices and the caret's position in it
-are unchanged, and the placeholder disappears as soon as the line holds text. A
-middle empty line needs none: the break that ends it already gives it a box.
+A final newline leaves a visible, editable empty line. The terminal placeholder
+has zero length in the draft and clipboard. Inserting a break or deleting it
+must remain one native undo step: undo restores the previous text and caret,
+and redo repeats the edit without introducing an extra newline. Plain Enter in
+multiline mode and Shift+Enter preserve the same line and caret positions.
+If the browser refuses the edit, keep the draft, selection and undo history
+intact and tell the user they can retry.
+IME preedit and candidate confirmation must not send or rewrite the draft.
 
 ### Dialog long-text containment
 

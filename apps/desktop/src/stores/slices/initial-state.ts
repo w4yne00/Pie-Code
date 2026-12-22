@@ -23,6 +23,8 @@ export function createInitialState(): AppStateData {
     recentModels: loadRecentModels(),
     healthOk: false,
     sessions: [],
+    revisingSessions: new Set(),
+    deletingSessionIds: new Set(),
     sessionMeta: initialSidebarPreferences.sessionMeta,
     sessionView: {
       ...initialSidebarPreferences.sessionView,
@@ -40,6 +42,7 @@ export function createInitialState(): AppStateData {
     createProjectDialogRemoteHostKey: undefined,
     activeProjectPath: undefined,
     projectMeta: initialSidebarPreferences.projectMeta,
+    projectRelocationRevision: 0,
     projectCollapsed: Object.fromEntries(
       Object.entries(initialSidebarPreferences.projectMeta)
         .filter(([, meta]) => meta.collapsed === true)
@@ -49,6 +52,8 @@ export function createInitialState(): AppStateData {
     workPanelTabs: [],
     activeWorkPanelTabId: null,
     workPanelContexts: {},
+    fileManagerProjects: new Set(),
+    fileManagerTabReceipts: {},
     workPanelWidth: initialWorkPanelWidth,
     workPanelYieldedWidth: null,
     workPanelFileRequest: null,

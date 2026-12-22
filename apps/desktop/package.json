@@ -1,10 +1,10 @@
 {
   "name": "@pi-desktop/desktop",
-  "version": "0.24.0-beta.1",
-  "desktopName": "pi-desktop.desktop",
+  "version": "0.24.0",
+  "desktopName": "pie-code.desktop",
   "private": true,
-  "description": "PI-Desktop Electron application",
-  "homepage": "https://github.com/vastsa/PI-Desktop",
+  "description": "Pie Code — Ars longa, vita brevis.",
+  "homepage": "https://github.com/w4yne00/Pie-Code",
   "author": {
     "name": "vastsa",
     "email": "hhxk666@gmail.com"
@@ -23,12 +23,15 @@
     "lint": "node ../../scripts/check-style-tokens.mjs",
     "clean": "node -e \"fs.rmSync('out',{recursive:true,force:true});fs.rmSync('dist',{recursive:true,force:true})\"",
     "build:host-release": "cargo build --release --manifest-path ../../Cargo.toml -p host-core",
+    "build:linux-host-release": "node ../../scripts/build-linux-host-core.mjs",
     "bundle:runtime": "pnpm -C ../../packages/agent-runtime bundle",
     "pack": "pnpm run build:deps && pnpm run build:host-release && pnpm run bundle:runtime && electron-vite build && electron-builder --dir",
-    "dist": "pnpm run build:deps && pnpm run build:host-release && pnpm run bundle:runtime && electron-vite build && node ../../scripts/build-desktop-release.mjs",
+    "dist": "node ../../scripts/build-desktop-release.mjs --native",
     "dist:mac": "pnpm run build:deps && pnpm run build:host-release && pnpm run bundle:runtime && electron-vite build && electron-builder --mac --publish never",
     "dist:win": "pnpm run build:deps && pnpm run build:host-release && pnpm run bundle:runtime && electron-vite build && node ../../scripts/build-desktop-release.mjs win",
-    "dist:linux": "pnpm run build:deps && pnpm run build:host-release && pnpm run bundle:runtime && electron-vite build && electron-builder --linux --publish never"
+    "dist:linux": "pnpm run build:linux-host-release && pnpm run package:linux",
+    "dist:kylin": "test -n \"${PI_CODE_OFFICE_RUNTIME_DIR:?Set PI_CODE_OFFICE_RUNTIME_DIR to the staged ARM64 Office Runtime}\" && pnpm run dist:linux --linux deb --arm64 -c.directories.output=release/kylin-offline-office",
+    "package:linux": "node ../../scripts/check-linux-host-glibc.mjs && pnpm run build:deps && pnpm run bundle:runtime && electron-vite build && electron-builder --linux --publish never"
   },
   "dependencies": {
     "@picovoice/pvrecorder-node": "1.2.9",
@@ -82,19 +85,22 @@
     "zustand": "^5.0.15"
   },
   "build": {
-    "appId": "net.aiuo.pi-desktop",
-    "productName": "PI-Desktop",
+    "appId": "io.github.w4yne00.piecode",
+    "productName": "Pie Code",
+    "afterPack": "../../scripts/bundle-desktop-resources.mjs",
     "directories": {
       "output": "release"
     },
     "publish": [
       {
         "provider": "github",
-        "owner": "vastsa",
-        "repo": "PI-Desktop"
+        "owner": "w4yne00",
+        "repo": "Pie-Code"
       }
     ],
     "extraMetadata": {
+      "name": "pie-code",
+      "productName": "Pie Code",
       "piDistribution": "installed"
     },
     "files": [
@@ -127,7 +133,7 @@
     ],
     "extraResources": [
       {
-        "from": "build/icon.png",
+        "from": "build/linux-icons/512x512.png",
         "to": "tray-icon.png"
       },
       {
@@ -210,7 +216,7 @@
       ]
     },
     "win": {
-      "executableName": "PI-Desktop",
+      "executableName": "Pie Code",
       "artifactName": "PI-Desktop-Portable-${version}.${ext}",
       "target": [
         {
@@ -251,28 +257,45 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "shortcutName": "PI-Desktop",
+      "shortcutName": "Pie Code",
       "artifactName": "PI-Desktop-Setup-${version}.${ext}"
     },
     "portable": {
       "artifactName": "PI-Desktop-Portable-${version}.${ext}"
     },
     "deb": {
-      "packageName": "pi-desktop",
-      "artifactName": "pi-desktop_${version}_${arch}.${ext}"
+      "packageName": "pie-code",
+      "artifactName": "pie-code_${version}_${arch}.${ext}",
+      "fpm": [
+        "build/linux-icons/512x512.png=/usr/share/pixmaps/pie-code.png"
+      ],
+      "depends": [
+        "libc6 (>= 2.31)",
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libasound2t64 | libasound2",
+        "libgbm1"
+      ]
     },
     "rpm": {
-      "packageName": "pi-desktop",
-      "artifactName": "pi-desktop-${version}-${arch}.${ext}",
+      "packageName": "pie-code",
+      "artifactName": "pie-code-${version}-${arch}.${ext}",
       "fpm": [
         "--rpm-rpmbuild-define",
         "_build_id_links none"
       ]
     },
     "linux": {
-      "executableName": "pi-desktop",
+      "executableName": "pie-code",
       "syncDesktopName": true,
-      "artifactName": "PI-Desktop-${version}-linux-${arch}.${ext}",
+      "artifactName": "Pie-Code-${version}-linux-${arch}.${ext}",
       "target": [
         {
           "target": "AppImage"
@@ -285,7 +308,7 @@
         }
       ],
       "category": "Development",
-      "icon": "build/icon.png",
+      "icon": "build/linux-icons",
       "extraResources": [
         {
           "from": "../../target/release/pi-desktop-host-core",

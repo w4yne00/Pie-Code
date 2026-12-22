@@ -391,13 +391,17 @@ test("refreshing HTTP MCP status detects a server that went offline", async (t) 
   assert.equal(statuses[0].state, "failed");
   assert.equal(rt.statusFor("stub").state, "failed");
   assert.equal(connected, true, "a settings probe must not close an in-flight call");
+  online = true;
+  client.callTool = async () => "recovered";
+  const cancelled = rt.callTool("mcp_stub_lookup", {}, "/repo", "cancelled-session");
+  rt.cancelSessionCalls("cancelled-session");
+  await assert.rejects(cancelled, { code: "TOOL_ABORTED" });
+  const nextCall = rt.callTool("mcp_stub_lookup", {}, "/repo");
   finishCall({ content: [{ type: "text", text: "completed" }] });
   assert.deepEqual(await pendingCall, { content: [{ type: "text", text: "completed" }] });
   assert.equal(pings, 2);
 
-  online = true;
-  client.callTool = async () => "recovered";
-  assert.equal(await rt.callTool("mcp_stub_lookup", {}, "/repo"), "recovered");
+  assert.equal(await nextCall, "recovered");
   assert.equal(handshakes, 2, "a failed live transport should be re-handshaken");
   assert.equal(rt.statusFor("stub").state, "ready");
 });
@@ -716,7 +720,7 @@ test("a failed reconnect is retried and can recover on a later tool call", async
   await assert.rejects(rt.callTool("mcp_stub_lookup", {}, "/repo"), { errorCode: "UNAVAILABLE" });
   assert.equal(state.handshakes, 2);
 
-  assert.deepEqual(await rt.toolsForProject("/repo"), []);
+  assert.deepEqual((await rt.toolsForProject("/repo")).map((tool) => tool.fullName), ["mcp_stub_lookup"]);
   assert.equal(state.handshakes, 2, "session assembly should not repeatedly dial a failed server");
   await assert.rejects(rt.callTool("mcp_stub_lookup", {}, "/repo"), { errorCode: "UNAVAILABLE" });
   assert.equal(state.handshakes, 3, "an explicit tool call should retry the failed handshake");
@@ -756,6 +760,76 @@ test("concurrent calls share one recovery handshake", async (t) => {
   assert.equal(state.handshakes, 2);
   release();
   assert.deepEqual(await Promise.all([first, second]), ["lookup", "lookup"]);
+});
+
+test("a cancelled recovery caller exits before the shared handshake completes", async (t) => {
+  const { rt, client, state } = reconnectingRuntime(t);
+  const [tool] = await rt.toolsForProject("/repo");
+  client.close();
+  const gate = Promise.withResolvers();
+  state.gate = gate.promise;
+  const first = rt.callTool(tool.fullName, {}, "/repo", "session-a");
+  const other = rt.callTool(tool.fullName, {}, "/repo", "session-b");
+  const joined = rt.callTool(tool.fullName, {}, "/repo", "session-c");
+  rt.cancelSessionCalls("session-a");
+  rt.cancelSessionCalls("session-c");
+  try {
+    await Promise.all([first, joined].map((pending) => assert.rejects(pending, { code: "TOOL_ABORTED" })));
+    assert.deepEqual(state.calls, []);
+  } finally {
+    gate.resolve();
+  }
+  assert.equal(await other, "lookup");
+  assert.deepEqual(state.calls, ["lookup"]);
+  assert.equal(state.handshakes, 2);
+});
+
+test("cancelling during OAuth refresh does not start a recovery handshake", async (t) => {
+  const gate = Promise.withResolvers();
+  let refresh = false;
+  let handshakes = 0;
+  let connected = false;
+  const tools = [{ name: "lookup" }];
+  const rt = runtime(t, {
+    oauth: { getValidAccessToken: async () => refresh ? gate.promise : "token" },
+    createClient: () => ({
+      connect: async () => { handshakes++; connected = true; return tools; },
+      getTools: () => tools, isConnected: () => connected, close: () => { connected = false; },
+      callTool: async () => { throw Object.assign(new Error("offline"), { status: 503 }); },
+    }),
+  });
+  rt.setRecords([stubRecord("/unused", { transport: "http", url: "http://localhost/mcp" })]);
+  const [tool] = await rt.toolsForProject("/repo");
+  await assert.rejects(rt.callTool(tool.fullName, {}, "/repo"), /offline/);
+  refresh = true;
+  const call = rt.callTool(tool.fullName, {}, "/repo", "stopped");
+  rt.cancelSessionCalls("stopped");
+  try {
+    await assert.rejects(call, { code: "TOOL_ABORTED" });
+  } finally {
+    gate.resolve("token");
+  }
+  assert.equal(handshakes, 1);
+});
+
+test("an offline server removed during turn assembly contributes no cached schema", async (t) => {
+  const gate = Promise.withResolvers();
+  const rt = runtime(t, { createClient: ({ server }) => ({
+    connect: async () => { if (server.id === "slow") await gate.promise; return [{ name: "lookup" }]; },
+    getTools: () => [{ name: "lookup" }], isConnected: () => true, close() {},
+    ping: async () => { throw new Error("offline"); },
+  }) });
+  const offline = stubRecord("/unused", { transport: "http", url: "http://localhost/mcp" });
+  const slow = stubRecord("/unused", { id: "slow" });
+  rt.setRecords([offline]);
+  await rt.toolsForProject("/repo");
+  await rt.refreshStatuses("/repo");
+  rt.setRecords([offline, slow]);
+  const turn = rt.toolsForProject("/repo");
+  await new Promise((resolve) => setImmediate(resolve));
+  rt.setRecords([slow]);
+  gate.resolve();
+  assert.deepEqual((await turn).map((tool) => tool.fullName), ["mcp_slow_lookup"]);
 });
 
 test("scope changes during recovery prevent dispatch", async (t) => {
@@ -1145,6 +1219,42 @@ test("custom timeoutSeconds overrides default connect and call timeouts on clien
   assert.equal(createdConfig.discoveryTimeoutMs, 45_000);
 });
 
+for (const failure of ["404", "timeout", "502", "503", "504"]) test(`HTTP ${failure} reports the lost call and handshakes before the next explicit call`, async (t) => {
+  let generation = 1;
+  const calls = [];
+  const fetchImpl = async (_url, { body, headers, signal }) => {
+    const { id, method, params } = JSON.parse(body);
+    if (method === "initialize") {
+      return Response.json({ jsonrpc: "2.0", id, result: {} }, { headers: { "mcp-session-id": String(generation) } });
+    }
+    if (method === "tools/call") calls.push(params.arguments.label);
+    if (params?.arguments?.label === "invoice") {
+      return Response.json({ jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text: "invoice 401 not found" }] } });
+    }
+    if (headers["mcp-session-id"] !== String(generation)) {
+      if (failure === "timeout" && method === "tools/call") {
+        return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      }
+      return new Response(null, { status: params?.arguments?.label === "first" ? Number(failure) : 404 });
+    }
+    if (id === undefined) return new Response(null, { status: 202 });
+    const result = method === "tools/list" ? { tools: [{ name: "lookup" }] } : { content: [{ type: "text", text: "ok" }] };
+    return Response.json({ jsonrpc: "2.0", id, result });
+  };
+  const rt = runtime(t, { createClient: (config) => new McpServerClient({ ...config, fetchImpl, callTimeoutMs: 100 }) });
+  rt.setRecords([stubRecord("/unused", { transport: "http", url: "http://localhost/mcp" })]);
+  await rt.toolsForProject("/repo");
+  await assert.rejects(rt.callTool("mcp_stub_lookup", { label: "invoice" }, "/repo"), /invoice 401/);
+  assert.equal(rt.statusFor("stub").state, "ready");
+  generation++;
+  await assert.rejects(rt.callTool("mcp_stub_lookup", { label: "first" }, "/repo"), failure === "timeout" ? /timed out/ : new RegExp(failure));
+  assert.equal(rt.statusFor("stub").state, failure === "404" ? "ready" : "failed");
+  const [nextTurnTool] = await rt.toolsForProject("/repo");
+  assert.equal(nextTurnTool?.fullName, "mcp_stub_lookup");
+  assert.match(JSON.stringify(await rt.callTool(nextTurnTool.fullName, { label: "second" }, "/repo")), /ok/);
+  assert.deepEqual(calls, ["invoice", "first", "second"]);
+});
+
 function sessionHttpRuntime(t, fixture, options = {}) {
   const clients = [];
   const rt = new UserMcpRuntime({
@@ -1217,7 +1327,10 @@ test("failed HTTP session recovery stays failed for assembly but a later tool ca
   assert.equal(rt.statusFor("expired").toolCount, 0);
   assert.equal(rt.statusFor("expired").authRequired, false);
   assert.match(rt.statusFor("expired").message, /503/);
-  assert.deepEqual(await rt.toolsForProject("/repo"), []);
+  // The release branch retains offline declarations for explicit retries.
+  const before = fixture.requests.length;
+  assert.deepEqual((await rt.toolsForProject("/repo")).map((tool) => tool.fullName), ["mcp_expired_echo"]);
+  assert.equal(fixture.requests.length, before);
   fixture.initializeStatus = 200;
   await rt.callTool("mcp_expired_echo", {}, "/repo");
   assert.equal(rt.statusFor("expired").state, "ready");
