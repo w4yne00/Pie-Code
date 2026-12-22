@@ -115,9 +115,6 @@ Each scenario is documented in this format:
 
 ## E2E Main Integration Validation
 
-For Pie Code maintenance, use the current `origin/pie-code` as the
-integration base, following the repository's `AGENTS.md`.
-
 Every code-bearing change must pass the E2E suites relevant to its regression
 surface on a candidate that already contains the latest `origin/main`, before
 the request branch is pushed and the pull request is opened. Code-bearing

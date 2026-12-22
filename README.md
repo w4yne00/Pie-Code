@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/w4yne00/Pie-Code/pie-code/apps/desktop/build/linux-icons/512x512.png" alt="Pie Code logo" width="104" />
+<img src="https://raw.githubusercontent.com/w4yne00/Pie-Code/main/apps/desktop/build/linux-icons/512x512.png" alt="Pie Code logo" width="104" />
 
 # Pie Code
 
@@ -43,6 +43,8 @@ A clean machine may need additional dependency packages. See the [offline instal
 
 ## Source and license
 
-Use the [`pie-code` maintenance branch](https://github.com/w4yne00/Pie-Code/tree/pie-code) as the base and pull request target for Pie Code development. Integrate updates from `main` into `pie-code`. The release notes identify the source commit for each published package.
+Use the [`main` branch](https://github.com/w4yne00/Pie-Code/tree/main) as the base and pull request target for Pie Code development. The release notes identify the source commit for each published package.
+
+The current release line is `0.24.x`.
 
 Pie Code is distributed under the [GNU Lesser General Public License v3.0](LICENSE). Report Pie Code issues in the [issue tracker](https://github.com/w4yne00/Pie-Code/issues).
