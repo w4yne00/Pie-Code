@@ -120,10 +120,10 @@ test("release artifacts bypass redundant Actions compression", () => {
 
 test("manual Linux package validation covers the RPM desktop identity", () => {
   assert.match(linuxPackageWorkflowSource, /^on:\s*\n\s+workflow_dispatch:/m);
-  assert.match(linuxPackageWorkflowSource, /runs-on: ubuntu-22\.04/);
+  assert.match(linuxPackageWorkflowSource, /arch: x64\s+runner: ubuntu-22\.04\s/m);
   assert.match(
     linuxPackageWorkflowSource,
-    /run: pnpm --filter @pi-desktop\/desktop run dist:linux -- --x64/,
+    /pnpm --filter @pi-desktop\/desktop run dist:linux -- --\$\{\{ matrix\.arch \}\}/,
   );
   assert.match(
     linuxPackageWorkflowSource,
@@ -137,14 +137,20 @@ test("manual Linux package validation covers the RPM desktop identity", () => {
   assert.match(linuxPackageWorkflowSource, /build-id/);
   assert.match(
     linuxPackageWorkflowSource,
-    /usr\/share\/applications\/pi-desktop\.desktop/,
+    /usr\/share\/applications\/pie-code\.desktop/,
   );
-  assert.match(linuxPackageWorkflowSource, /Icon=pi-desktop/);
-  assert.match(linuxPackageWorkflowSource, /StartupWMClass=pi-desktop/);
+  assert.match(linuxPackageWorkflowSource, /Icon=pie-code/);
+  assert.match(linuxPackageWorkflowSource, /StartupWMClass=pie-code/);
   assert.match(
     linuxPackageWorkflowSource,
     /uses: actions\/upload-artifact@v7[\s\S]*path: apps\/desktop\/release\/\*\.rpm/,
   );
+});
+
+test("manual Linux package validation checks and labels the generic ARM64 Debian artifact", () => {
+  assert.match(linuxPackageWorkflowSource, /arch: arm64\s+runner: ubuntu-22\.04-arm/);
+  assert.match(linuxPackageWorkflowSource, /name: Verify the Debian package[\s\S]*?check-linux-deb\.mjs/);
+  assert.match(linuxPackageWorkflowSource, /name: Upload generic Debian package[\s\S]*?path: apps\/desktop\/release\/\*_generic\.deb/);
 });
 
 test("release workflow publishes the Linux ASAR beside installers", () => {
@@ -211,8 +217,8 @@ test("the Linux package config lets the workflow choose the architecture", () =>
     /-linux-\$\{arch\}\.\$\{ext\}$/,
     "the AppImage name carries its architecture",
   );
-  assert.equal(build.deb.artifactName, "pi-desktop_${version}_${arch}.${ext}");
-  assert.equal(build.rpm.artifactName, "pi-desktop-${version}-${arch}.${ext}");
+  assert.equal(build.deb.artifactName, "pie-code_${version}_${arch}.${ext}");
+  assert.equal(build.rpm.artifactName, "pie-code-${version}-${arch}.${ext}");
 });
 
 test("release matrix packages both native macOS architectures", () => {

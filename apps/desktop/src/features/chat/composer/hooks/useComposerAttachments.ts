@@ -1,20 +1,24 @@
 import { readComposerDraft, readComposerDraftRevision } from "../../../../lib/composer-draft-cache";
 import {
   useEffect,
+  useLayoutEffect,
   useState,
   useRef,
   type ClipboardEvent,
   type DragEvent as ReactDragEvent,
 } from "react";
 import type { TFunction } from "i18next";
-import { FILE_LINES_CLIPBOARD_TYPE, MAX_FILE_LINE_REFERENCES, parseFileLineReference, parseSessionLinks, sessionLinkSpans, type FileLineReference } from "@pi-desktop/shared";
+import { MAX_FILE_LINE_REFERENCES, parseSessionLinks, sessionLinkSpans, type FileLineReference } from "@pi-desktop/shared";
 import { materializeDraftSession, useAppStore } from "../../../../stores/app-store";
+import { normalizeProjectPath, sessionMatchesProject } from "../../../../lib/sidebar-session-groups";
+import { sessionAllows } from "../../../../lib/remote-session-safety";
 import { api } from "../../../../lib/api";
 import {
   draftKeyForSession,
   isHomeDraftKey,
   deleteComposerDraft,
   draftFileReference,
+  sameFileLineRange,
   writeComposerDraft,
 } from "../../../../lib/composer-draft-cache";
 import {
@@ -41,7 +45,6 @@ import {
   copyChipSelection,
   pasteChipSelection,
 } from "../chip-clipboard";
-import { normalizeProjectPath } from "../../../../lib/sidebar-session-groups";
 
 type UseComposerAttachmentsOptions = {
   inputBlocked: boolean;
@@ -102,38 +105,31 @@ export function useComposerAttachments({
   const snapshotReferences = (sourceSessionId: string) =>
     draft.snapshotReferences(sourceSessionId);
 
-  const addFileLineReference = (reference: FileLineReference, editor: HTMLDivElement) => {
+  const receiveFileLines = ({ sessionId, reference }: { sessionId: string; reference: FileLineReference }) => {
     const state = useAppStore.getState();
-    if (isInputBlocked || state.activeSessionId !== activeSessionId || !state.activeProjectPath ||
-        normalizeProjectPath(reference.workspace) !== normalizeProjectPath(state.activeProjectPath)) return false;
-    const owner = activeSessionId ?? "";
-    const previous = snapshotReferences(owner);
-    if (previous.some(item => item.path === reference.path && item.lineRange?.start === reference.start && item.lineRange.end === reference.end)) return true;
-    if (previous.filter(item => item.lineRange).length >= MAX_FILE_LINE_REFERENCES) {
+    const session = state.sessions.find(item => item.id === sessionId);
+    const editor = draft.ref.current;
+    if (!editor || isInputBlocked || state.activeSessionId !== sessionId || activeSessionId !== sessionId ||
+        !session || !sessionAllows(session, "canAttach") || !sessionMatchesProject(session, reference.workspace) ||
+        normalizeProjectPath(state.activeProjectPath) !== normalizeProjectPath(reference.workspace)) return;
+    const references = draft.fileReferencesRef.current.filter(item => item.sessionId === sessionId);
+    const { path, start, end, mtimeMs, size, selectionSha256 } = reference;
+    const lineRange = { start, end, mtimeMs, size, selectionSha256 };
+    if (references.some(item => item.path === path && sameFileLineRange(item.lineRange, lineRange))) return;
+    if (references.filter(item => item.lineRange).length >= MAX_FILE_LINE_REFERENCES) {
       state.showToast(t("chat.fileLineReferenceLimit", { count: MAX_FILE_LINE_REFERENCES }), { variant: "error" });
-      return false;
+      return;
     }
-    const { start, end } = editorSelectionRange(editor);
-    const source = readEditorValue(editor);
+    // The user acted in the Files panel. Preserve even a selection left in the draft.
     const token = nextChipToken();
-    const chip = createFileReference(reference.path, undefined, owner, {
-      kind: "file",
-      lineRange: { start: reference.start, end: reference.end },
-      token,
-    });
-    const text = source.slice(0, start) + token + source.slice(end);
-    const references = [...previous.map(item => createFileReference(item.path, item.name, owner, item)), chip];
-    writeComposerDraft(draftKey, { text, fileReferences: references.map(draftFileReference) }, state.activeProjectPath);
-    draft.applyEditorDraft(text, references, start + token.length);
-    return true;
+    const text = readEditorValue(editor) + token;
+    const chip = createFileReference(path, undefined, sessionId, { token, kind: "file", lineRange });
+    draft.applyEditorDraft(text, [...references, chip], text.length);
   };
-  const fileLineInput = useRef({ activeSessionId, draft, addFileLineReference });
-  fileLineInput.current = { activeSessionId, draft, addFileLineReference };
-  useEffect(() => api.onComposerFileLines(({ sessionId, reference }) => {
-    const current = fileLineInput.current;
-    const editor = current.draft.ref.current;
-    if (editor && sessionId === current.activeSessionId && current.addFileLineReference(reference, editor)) editor.focus();
-  }), []);
+  // IPC outlives the home-to-session transition. Always target the committed editor.
+  const currentFileLineReceiver = useRef(receiveFileLines);
+  useLayoutEffect(() => { currentFileLineReceiver.current = receiveFileLines; });
+  useEffect(() => api.onComposerFileLines(payload => currentFileLineReceiver.current(payload)), []);
 
   const pickAndAttach = async () => {
     // The ref closes the gap before React re-renders the disabled button.
@@ -292,7 +288,12 @@ export function useComposerAttachments({
       if (!insertClipboardText(event.currentTarget, text)) {
         const current = draft.ref.current ? readEditorValue(draft.ref.current) : draft.valueRef.current;
         const { start, end } = editorSelectionRange(event.currentTarget);
-        draft.applyEditorDraft(current.slice(0, start) + text + current.slice(end), [], start + text.length);
+        const inserted = normalizeClipboardLineEndings(text);
+        const next = current.slice(0, start) + inserted + current.slice(end);
+        const references = draft.fileReferencesRef.current.filter((reference) =>
+          reference.sessionId !== (activeSessionId ?? "") || !reference.token || next.includes(reference.token),
+        );
+        draft.applyEditorDraft(next, references, start + inserted.length);
       }
       return;
     }
@@ -322,15 +323,6 @@ export function useComposerAttachments({
       if (pasted) {
         event.preventDefault();
         draft.applyEditorDraft(pasted.text, pasted.references, pasted.caret);
-        return;
-      }
-    }
-    const fileLines = event.clipboardData.getData(FILE_LINES_CLIPBOARD_TYPE);
-    if (fileLines && fileLines.length <= 9000) {
-      let reference: FileLineReference | undefined;
-      try { reference = parseFileLineReference(JSON.parse(fileLines)); } catch { /* Plain text remains available. */ }
-      if (reference && addFileLineReference(reference, event.currentTarget)) {
-        event.preventDefault();
         return;
       }
     }

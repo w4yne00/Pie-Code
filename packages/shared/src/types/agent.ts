@@ -11,6 +11,8 @@ import type { RacpPermissionMode } from "../racp.js";
 export type AgentPromptRequest = {
   sessionId: string;
   content: string;
+  /** The rejected local Plan whose submitting turn this revision must immediately follow. */
+  revisionOfProposalId?: string;
   /** Explicit user request to start a fresh builtin Goal, never inferred from text. */
   startGoal?: boolean;
   /** Host-owned collaboration delivery; its durable record supplies the input. */
@@ -69,6 +71,8 @@ export type AgentPromptAttachment = {
   name: string;
   kind: "image" | "file";
   lineRange?: import("../file-line-reference.js").FileLineRange;
+  /** UTF-16 offset of the serialized line label in queued content; editor only. */
+  lineLabelStart?: number;
   mimeType?: string;
   size?: number;
   /**

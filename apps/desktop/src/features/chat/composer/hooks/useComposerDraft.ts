@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { TFunction } from "i18next";
 import {
+  fileLineLabel,
   rewriteIdeographicCommaTrigger,
 } from "@pi-desktop/shared";
 import { useAppStore } from "../../../../stores/app-store";
@@ -17,6 +18,7 @@ import { sessionAllows } from "../../../../lib/remote-session-safety";
 import { api } from "../../../../lib/api";
 import type { ComposerDraftSnapshot } from "../../../../lib/composer-smart-stop";
 import {
+  bindRevisionDraft,
   captureComposerDraft,
   deleteComposerDraft,
   draftFileReference,
@@ -43,8 +45,10 @@ import {
   readEditorValue,
   setEditorCaret,
   syncTailPlaceholder,
+  tailBreakFragment,
   type ComposerFileReference,
 } from "../editor";
+import { deleteComposerSelection } from "../native-deletion";
 import type { ComposerPrefill } from "../model";
 import { useComposerImagePreview, type ComposerImagePreviewController } from "./useComposerImagePreview";
 
@@ -54,6 +58,33 @@ import { detachDirectoryTokens } from "../directory-attachments";
 function restoreDraftAttachments(text: string, references: ComposerFileReference[]) {
   const draft = detachDirectoryTokens(text, references);
   return attachImageTokens(draft.text, draft.references, nextChipToken);
+}
+
+function draftAfterWorkspaceChange(text: string, references: ComposerFileReference[], caret = text.length) {
+  const kept: ComposerFileReference[] = [];
+  const droppedTokens = new Set<string>();
+  for (const reference of references) {
+    if (reference.plugin || reference.kind === "session" || reference.kind === "agent" || reference.kind === "skill" ||
+        (!reference.lineRange && isPersistedScratchReference(reference.path))) {
+      kept.push(reference);
+    } else if (reference.token) {
+      droppedTokens.add(reference.token);
+    }
+  }
+  if (kept.length === references.length) return { text, references, caret };
+
+  let nextText = "";
+  let index = 0;
+  let nextCaret = caret;
+  for (const char of text) {
+    if (droppedTokens.has(char)) {
+      if (index < caret) nextCaret -= char.length;
+    } else {
+      nextText += char;
+    }
+    index += char.length;
+  }
+  return { text: nextText, references: kept, caret: Math.max(0, Math.min(nextCaret, nextText.length)) };
 }
 
 type ComposerSession = { id: string };
@@ -87,7 +118,7 @@ export type ComposerDraftController = {
   persistDraft: (key?: string) => void;
   paintCurrentDraft: (element: HTMLElement, nextValue: string) => void;
   commitEditorDom: () => void;
-  insertNewlineInEditor: () => void;
+  insertNewlineInEditor: (atEnd: boolean) => void;
   removeDirectoryReference: (id: string) => void;
   /** Set the draft; `focus` false leaves focus where it is (plugin writes). */
   applyEditorDraft: (
@@ -122,6 +153,7 @@ type UseComposerDraftOptions = {
   t: TFunction;
   invalidateComposerTransforms: () => void;
   inputBlocked: boolean;
+  revisionProposalId?: string;
 };
 
 /**
@@ -140,6 +172,7 @@ export function useComposerDraft({
   t,
   invalidateComposerTransforms,
   inputBlocked,
+  revisionProposalId,
 }: UseComposerDraftOptions): ComposerDraftController {
   const draftKey = draftKeyForSession(activeSessionId, workspacePath);
   const referenceSessionId = activeSessionId ?? "";
@@ -152,7 +185,7 @@ export function useComposerDraft({
     );
     return restoreDraftAttachments(initialDraft?.text ?? "", references);
   });
-  const [value, setValue] = useState(initialDraftState.text);
+  const [value, renderValue] = useState(initialDraftState.text);
   const [fileReferences, setFileReferences] = useState<ComposerFileReference[]>(
     initialDraftState.references,
   );
@@ -167,6 +200,16 @@ export function useComposerDraft({
   const ref = useRef<HTMLDivElement>(null);
   const placeholderContextRef = useRef(`${variant}:${draftKey}`);
   const draftKeyRef = useRef(draftKey);
+  const displayedProposal = useRef({ draftKey, revisionProposalId });
+  displayedProposal.current = { draftKey, revisionProposalId };
+  const setValue = (text: string) => {
+    const key = draftKeyRef.current;
+    const displayed = displayedProposal.current;
+    bindRevisionDraft(key, text, displayed.draftKey === key ? displayed.revisionProposalId : undefined);
+    renderValue(text);
+  };
+  const workspacePathRef = useRef(workspacePath);
+  workspacePathRef.current = workspacePath;
   const previousWorkspacePathRef = useRef(initialDraft?.workspacePath ?? workspacePath);
 
   // Keep one guidance copy stable until the user changes page or session.
@@ -279,12 +322,12 @@ export function useComposerDraft({
 
   const readLiveDraft = () =>
     ref.current ? readEditorValue(ref.current) : valueRef.current;
-  const persistDraft = (key = draftKeyRef.current) =>
+  const persistDraft = (key = draftKeyRef.current, workspace = workspacePathRef.current) =>
     captureComposerDraft(
       key,
       readLiveDraft(),
       fileReferencesRef.current,
-      previousWorkspacePathRef.current,
+      workspace,
     );
 
   const paintCurrentDraft = (element: HTMLElement, nextValue: string) => {
@@ -293,8 +336,8 @@ export function useComposerDraft({
       nextValue,
       referenceByTokenRef.current,
       (reference) =>
-        t(isPluginMark(reference) ? "chat.removePluginMark" : "chat.removeFileReference", {
-          name: reference.name,
+        t(isPluginMark(reference) || reference.kind === "skill" ? "chat.removePluginMark" : "chat.removeFileReference", {
+          name: reference.lineRange ? fileLineLabel(reference.name, reference.lineRange) : reference.name,
         }),
       (token) => removeChipByTokenRef.current(token),
       (token) => expandTextReferenceRef.current(token),
@@ -304,8 +347,9 @@ export function useComposerDraft({
     editorValueRef.current = nextValue;
   };
 
-  // An empty last line has no box of its own, so Chromium types the next
-  // keystroke one line up; give it a placeholder break after every commit.
+  // An empty last line needs a break of its own: Chromium drops the draft's last
+  // break, so the line would collapse onto the line above. The placeholder holds
+  // no text, and every read and caret path counts it as zero characters.
   useLayoutEffect(() => {
     const element = ref.current;
     if (element) syncTailPlaceholder(element);
@@ -343,6 +387,19 @@ export function useComposerDraft({
   const removeChipByToken = (token: string) => {
     const element = ref.current;
     if (!element) return;
+    if (referenceByTokenRef.current.get(token)?.kind === "skill") {
+      const chip = element.querySelector<HTMLElement>(`.composer-chip[data-token="${CSS.escape(token)}"]`);
+      const selection = element.ownerDocument.getSelection();
+      if (!chip || !selection) return;
+      // Use the same native transaction as deleting a selected Skill by key.
+      element.focus();
+      const range = element.ownerDocument.createRange();
+      range.selectNode(chip);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      deleteComposerSelection(element);
+      return;
+    }
     const source = readEditorValue(element);
     const index = source.indexOf(token);
     if (index === -1) return;
@@ -404,40 +461,48 @@ export function useComposerDraft({
     updateCursor(start);
   };
 
-  /** Enter inserts a bare newline text node so the draft round-trips. */
-  const insertNewlineInEditor = () => {
+  /** Use one native edit so a failed break cannot damage the draft or its history. */
+  const insertNewlineInEditor = (atEnd: boolean) => {
     const element = ref.current;
     if (!element) return;
-    const selection = window.getSelection();
-    if (!selection || selection.rangeCount === 0) return;
-    const range = selection.getRangeAt(0);
-    if (!element.contains(range.startContainer) || !element.contains(range.endContainer)) return;
-    const { start } = editorSelectionRange(element);
-    range.deleteContents();
-    const node = document.createTextNode("\n");
-    range.insertNode(node);
-    setEditorCaret(element, start + 1);
-    commitEditorDom();
+    const doc = element.ownerDocument;
+    const inserted = atEnd
+      ? doc.execCommand("insertHTML", false, tailBreakFragment())
+      : doc.execCommand("insertLineBreak");
+    if (!inserted) {
+      useAppStore.getState().showToast(t("chat.lineBreakFailed"), { variant: "error" });
+      return;
+    }
+    if (atEnd) {
+      commitEditorDom();
+      // The native edit leaves the caret beyond the layout-only final break.
+      setEditorCaret(element, readEditorValue(element).length);
+    }
   };
 
-  useEffect(() => {
+  // Replace the previous session’s draft before the new conversation is painted.
+  useLayoutEffect(() => {
     const previousKey = draftKeyRef.current;
     if (previousKey !== draftKey) {
       compositionRef.current = null;
       invalidateComposerTransforms();
-      persistDraft(previousKey);
+      persistDraft(previousKey, previousWorkspacePathRef.current);
       if (isHomeDraftKey(previousKey)) flushScheduledHomeDraftAdopt(draftKey, previousKey);
       draftKeyRef.current = draftKey;
       const nextDraft = readComposerDraft(draftKey);
+      previousWorkspacePathRef.current = workspacePath;
       const nextReferences = (nextDraft?.fileReferences ?? []).map((fileReference) =>
         createFileReferenceFromSnapshot(fileReference, referenceSessionId),
       );
-      const nextDraftState = restoreDraftAttachments(nextDraft?.text ?? "", nextReferences);
-      previousWorkspacePathRef.current = nextDraft?.workspacePath ?? workspacePath;
-      editorValueRef.current = null;
+      const restored = restoreDraftAttachments(nextDraft?.text ?? "", nextReferences);
+      // Validate the incoming snapshot before the editor stops displaying the old draft.
+      const nextDraftState = nextDraft?.workspacePath !== undefined && nextDraft.workspacePath !== workspacePath
+        ? draftAfterWorkspaceChange(restored.text, restored.references)
+        : restored;
+      if (nextDraftState.references !== restored.references) markComposerDraftEdited(draftKey);
       valueRef.current = nextDraftState.text;
       fileReferencesRef.current = nextDraftState.references;
-      setValue(nextDraftState.text);
+      renderValue(nextDraftState.text);
       setFileReferences(nextDraftState.references);
       setCursor(nextDraftState.text.length);
       return;
@@ -504,48 +569,18 @@ export function useComposerDraft({
     if (previousWorkspacePathRef.current === workspacePath) return;
     compositionRef.current = null;
     previousWorkspacePathRef.current = workspacePath;
+    const element = ref.current;
+    const source = readLiveDraft();
     const current = fileReferencesRef.current;
-    // Plugin marks carry their text, not a workspace path, a session
-    // reference names a conversation and an agent chip names a subagent
-    // rather than a file in this project.
-    const survives = (fileReference: ComposerFileReference) =>
-      Boolean(fileReference.plugin) ||
-      fileReference.kind === "session" ||
-      fileReference.kind === "agent" ||
-      isPersistedScratchReference(fileReference.path);
-    const kept = current.filter(survives);
-    if (kept.length === current.length) return;
+    const next = draftAfterWorkspaceChange(source, current, element ? editorSelectionRange(element).start : source.length);
+    if (next.references === current) return;
     markComposerDraftEdited(draftKeyRef.current);
-    const droppedTokens = new Set(
-      current
-        .filter((fileReference) => !survives(fileReference))
-        .flatMap((fileReference) =>
-          fileReference.token ? [fileReference.token] : [],
-        ),
-    );
-    if (droppedTokens.size > 0) {
-      const element = ref.current;
-      const source = element && editorValueRef.current !== null
-        ? readEditorValue(element)
-        : valueRef.current;
-      const caret = element ? editorSelectionRange(element).start : source.length;
-      let nextValue = "";
-      let nextCaret = caret;
-      let index = 0;
-      for (const char of Array.from(source)) {
-        if (droppedTokens.has(char)) {
-          if (index < caret) nextCaret -= char.length;
-        } else {
-          nextValue += char;
-        }
-        index += char.length;
-      }
-      const nextIndex = Math.max(0, Math.min(nextCaret, nextValue.length));
-      pendingEditorCaretRef.current = nextIndex;
-      setValue(nextValue);
-      setCursor(nextIndex);
+    if (next.text !== source) {
+      pendingEditorCaretRef.current = next.caret;
+      setValue(next.text);
+      setCursor(next.caret);
     }
-    setFileReferences(kept);
+    setFileReferences(next.references);
   }, [workspacePath]);
 
   useEffect(() => {

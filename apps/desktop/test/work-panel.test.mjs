@@ -570,7 +570,7 @@ test("file preview request ids stay unique across session contexts", () => {
 test("background panel updates do not replace or resize the visible session", () => {
   const openForSessionBlock =
     storeSource.match(
-      /openWorkPanelTabForSession: \(sessionId, tab\) => \{[\s\S]*?\n  \},\n  activateWorkPanelTab:/,
+      /openWorkPanelTabForSession: \([^)]*\) => \{[\s\S]*?\n  \},\n  openWorkPanelTab:/,
     )?.[0] ?? "";
   assert.ok(openForSessionBlock, "session-scoped tab action exists");
   assert.match(
@@ -602,8 +602,8 @@ test("deleting a session also removes its retained work panel context", () => {
     /delete workPanelContexts\[id\]|withoutRecordKey\([^)]*workPanelContexts,\s*id\)/,
   );
   const deleteBlock =
-    storeSource.match(/deleteSession: async[\s\S]*?\n\s+setSessionSort:/)?.[0] ?? "";
-  assert.ok(deleteBlock, "deleteSession action exists");
+    storeSource.match(/deleteSessions: async[\s\S]*?\n\s+setSessionSort:/)?.[0] ?? "";
+  assert.ok(deleteBlock, "deleteSessions action exists");
   assert.match(deleteBlock, /clearLocalSessionState\(/);
 });
 

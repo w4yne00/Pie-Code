@@ -3,18 +3,24 @@ import type { ChangelogEntry } from "./changelog.js";
 export const ptBREntries: ChangelogEntry[] = [
   {
     version: "0.24.0",
-    date: "2026-11-20",
     highlights: [
-      "Em uma instalação nova, o plugin incluído Melhorias oficiais gera automaticamente os títulos das sessões; sugestões, aprimoramento de rascunho e memória de IA continuam desligados até você ativá-los.",
-      "Nova tarefa agora inicia um chat temporário fora de qualquer projeto, e as conversas podem ser movidas entre projetos ou de volta para Chat temporário.",
-      "Na tela inicial vazia, clique no nome do projeto ou em \"temporariamente\" no título para trocar de projeto; o destino sem projeto agora se chama Chat temporário em todo lugar.",
-      "Opcionalmente, comandos em segundo plano concluídos relatam seus resultados e retomam uma conversa ociosa depois que o turno termina; desativado por padrão.",
-      "Plugins podem adicionar itens ao menu de contexto da conversa para enviar o texto selecionado a uma visualização acoplada, além de oferecer sugestões e contexto limitado.",
-      "As notas de progresso dos modelos OpenAI Responses ficam no processo do turno, na ordem original, em vez de se misturar à resposta, também ao reabrir uma sessão; Copiar última resposta copia apenas a resposta.",
-      "Endpoints personalizados compatíveis com OpenAI mantêm o cache de prompt entre turnos, evitando longas esperas pelo primeiro token em conversas longas.",
-      "Parágrafos em persa, árabe e outros idiomas da direita para a esquerda que começam com uma palavra em inglês agora aparecem na direção correta.",
-      "O plugin Gerenciador de arquivos 0.9.1 exibe com segurança imagens Markdown embutidas e mostra prévias de planilhas somente leitura.",
-      "Corrigido: bifurcar respostas antigas carregadas do histórico, sincronização de configuração falhando repetidamente após excluir um registro de um lado, nomes de modelos cortados em Configurações, o botão do painel de trabalho cobrindo a Pesquisa e definições de ferramentas rejeitadas por alguns endpoints Responses.",
+      "As sessões se recuperam com mais confiabilidade após interrupções.",
+      "Modelos salvos respeitam os limites de contexto configurados.",
+      "Servidores MCP da intranet configurados manualmente podem se reconectar após uma falha.",
+      "Desfaça edições na última linha do campo de mensagem.",
+      "Cole capturas de tela como imagens anexadas.",
+      "Solicite alterações em um plano que aguarda aprovação.",
+      "Cite linhas selecionadas de arquivos salvos.",
+    ],
+  },
+  {
+    version: "0.23.1",
+    date: "2026-11-25",
+    highlights: [
+      "No Kylin ARM64, instale sua própria habilidade do Word em Agente → Skills e ative o ambiente Office em Extensões para ler, criar e editar cópias de documentos offline.",
+      "No Kylin ARM64, com o ambiente Office, sua própria habilidade do PowerPoint pode extrair texto, gerar miniaturas, criar apresentações editáveis e salvar alterações em uma cópia offline.",
+      "No Kylin ARM64, use seu próprio Skill do Excel com o ambiente do Office para analisar, criar, salvar cópias e recalcular planilhas offline.",
+      "No Kylin ARM64, sua própria habilidade de PDF pode extrair texto e mesclar arquivos offline. O ambiente Office também exporta arquivos do Word, PowerPoint e Excel para PDF.",
     ],
   },
   {

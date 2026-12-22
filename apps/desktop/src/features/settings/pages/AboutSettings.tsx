@@ -3,12 +3,13 @@
  * a problem (logs, bug report). The Developer card stays here because the
  * things it unlocks are diagnostics, not preferences.
  */
-import type { AppSettings } from "@pi-desktop/shared";
+import { desktopFeatures } from "../../../../product-features.ts";
+import { APP_NAME, type AppSettings } from "@pi-desktop/shared";
 import { useTranslation } from "react-i18next";
 import { api } from "../../../lib/api";
 import { useAppStore } from "../../../stores/app-store";
 import { Button } from "../../../components/ui";
-import { UpdatesRow } from "../agent-sections";
+import { ReleaseNotesButton, UpdatesRow } from "../agent-sections";
 import { DeveloperSection } from "../developer-sections";
 import { SettingsCard, SettingsRow } from "../primitives";
 import { useStartupGuideRequest } from "../../startup/startup-guide-request";
@@ -25,7 +26,8 @@ export function AboutSettings({
   return (
     <div className="settings-stack">
       <div className="settings-about-hero">
-        <div className="settings-about-hero-name">{version?.name || "PI-Desktop"}</div>
+        <div className="settings-about-hero-name">{version?.name || APP_NAME}</div>
+        <div className="settings-about-hero-subtitle">{t("settings.aboutTagline")}</div>
         <div className="settings-about-hero-version">
           {t("settings.aboutVersion", { version: version?.version ?? "" })}
         </div>
@@ -33,11 +35,19 @@ export function AboutSettings({
           protocol {version?.protocolVersion} · host {version?.hostVersion}
         </div>
       </div>
-      <UpdatesRow
-        currentVersion={version?.version}
-        settings={settings}
-        saveSettings={saveSettings}
-      />
+      {desktopFeatures.onlineServices ? (
+        <UpdatesRow
+          currentVersion={version?.version}
+          settings={settings}
+          saveSettings={saveSettings}
+        />
+      ) : (
+        <SettingsCard title={t("updates.title")}>
+          <SettingsRow title={t("settings.offlineUpdateInstructions")}>
+            <ReleaseNotesButton currentVersion={version?.version} />
+          </SettingsRow>
+        </SettingsCard>
+      )}
       <SettingsCard>
         <SettingsRow
           title={t("settings.startupGuide")}

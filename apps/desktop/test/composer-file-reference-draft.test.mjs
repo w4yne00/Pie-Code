@@ -3,12 +3,8 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import test from "node:test";
 import ts from "typescript";
-import { fileLineLabel, isRenderableAttachment } from "@pi-desktop/shared";
+import { composerMentionText, isRenderableAttachment } from "@pi-desktop/shared";
 import { localFileLabel } from "../src/lib/local-file-label.ts";
-import {
-  chatNodeKind,
-  chatNodeMonogram,
-} from "../src/lib/chat-node-kind.ts";
 import { snapshotComposerDraft } from "../src/lib/composer-draft-cache.ts";
 
 function loadFunction(path, name, globals = {}) {
@@ -63,15 +59,7 @@ test("file card shows size, remains removable, and does not expand or preview co
       append(...items) { this.children.push(...items); },
     };
   }
-  const globals = {
-    document: { createElement: element },
-    chipKind: (value) => chatNodeKind(value),
-    chatNodeMonogram,
-    chipSvg: () => "",
-    isPluginMark: () => false,
-    fileLineLabel,
-    localFileLabel,
-  };
+  const globals = { document: { createElement: element }, chipKind: () => "file", chatNodeMonogram: () => "", chipSvg: () => "", isPluginMark: () => false, composerMentionText, localFileLabel };
   globals.isEditableTextReference = loadFunction("../src/features/chat/composer/editor.ts", "isEditableTextReference", globals);
   const build = loadFunction("../src/features/chat/composer/editor.ts", "buildChipElement", globals);
   let removed;

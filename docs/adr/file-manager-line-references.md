@@ -1,42 +1,24 @@
-# ADR: File Manager line references
+# ADR: Saved file selections in session drafts
 
-- Status: Implemented candidate
-- Date: 2026-11-06
+- Status: Accepted
 
 ## Context
 
-The File Manager knows the source file and CodeMirror selection range.
-The Composer owns draft mutation and the Host owns file access. A text-only
-clipboard cannot carry the source identity independently from the selection.
+A file selection originates in a plugin view. The renderer owns the draft, and
+only the host can authorize a file read for a session. Copying the selection
+into the draft would retain text after access is revoked; treating it as an
+ordinary file attachment could send unselected lines.
 
 ## Decision
 
-The source view places plain text and path/range metadata in the clipboard.
-The explicit context-menu action uses a panel invocation gated to the visible,
-enabled File Manager view, its existing view and read grants, the active
-project, and the selected session. The registered File Manager can be bundled
-or installed. Both paths create the same draft reference. Composer events
-confer no file permission.
-
-The view capability advertises bridge support from the loaded instance and
-its grants. Registration is authorized on invocation, with a bounded Host
-query, so a Host restart cannot delay opening the view or freeze a transient
-registry failure into its preload capability.
-
-The selected text is never used as the model payload for a reference. Main
-validates the reference path against the Session project folders. At prompt
-execution, the Agent runtime invokes the existing Read tool with the inclusive
-range converted to its zero-based offset and line count. The Host continues
-to authorize the tool call and enforce its output limits. A successful result
-is included as file context. A blocked or failed read is reported separately
-in the provider prompt. Prefetches do not create assistant tool history.
-
-## Consequences
-
-References are initially available for local project source views with one
-selection. Rendered and remote previews retain their clipboard behavior.
-
-Line ranges coexist with native disk-file references in one prompt and input
-history. Each attachment has one reference kind: line selections retain their
-scoped Read path, while registered disk files retain metadata-only dispatch.
-Combining `lineRange` and `localReference` on one attachment is invalid.
+Only the visible app-bundled File Manager gets a private bridge for adding
+range metadata to the active draft. Reusing its ID is not enough. The clipboard
+stays plain text. The bridge neither submits a turn nor grants access to the
+file. At submission the runtime uses the existing Read
+permission path with the session's local project as its only allowed workspace.
+The host compares the saved file size and modification time, then checks the
+selected lines against the digest supplied by the editor. A same-size rewrite
+on a filesystem with coarse timestamps can otherwise return different text for
+the same line numbers; a Git revision cannot identify uncommitted file contents.
+The digest covers UTF-8 text from complete selected lines joined by LF. A
+stopped, failed, or clipped read sends no file contents to the model.

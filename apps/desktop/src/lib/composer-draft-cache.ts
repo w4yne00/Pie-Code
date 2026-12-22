@@ -28,7 +28,7 @@ export type ComposerDraftFileInput = {
   sessionId?: string;
   path: string;
   name: string;
-  kind?: "image" | "file" | "session" | "directory" | "agent";
+  kind?: ComposerDraftFileReference["kind"];
   mimeType?: string;
   token?: string;
   plugin?: ComposerPluginPart;
@@ -72,6 +72,11 @@ function samePluginPart(a?: ComposerPluginPart, b?: ComposerPluginPart): boolean
   }
 }
 
+export function sameFileLineRange(a: ComposerDraftFileInput["lineRange"], b: ComposerDraftFileInput["lineRange"]): boolean {
+  return a === b || Boolean(a && b && a.start === b.start && a.end === b.end &&
+    a.mtimeMs === b.mtimeMs && a.size === b.size && a.selectionSha256 === b.selectionSha256);
+}
+
 /** Whether two references are the same draft content, whatever their session or id. */
 export function sameDraftFileReference(
   a: ComposerDraftFileInput,
@@ -85,13 +90,24 @@ export function sameDraftFileReference(
     a.size === b.size &&
     a.localReference === b.localReference &&
     a.token === b.token &&
-    a.lineRange?.start === b.lineRange?.start &&
-    a.lineRange?.end === b.lineRange?.end &&
+    sameFileLineRange(a.lineRange, b.lineRange) &&
     samePluginPart(a.plugin, b.plugin)
   );
 }
 
 const cache = new Map<string, CachedComposerDraft>();
+// Draft text is serialized lazily, but its proposal owner is captured on edit.
+const proposalOwners = new Map<string, string>();
+
+export function draftProposalId(key: string): string | undefined {
+  return proposalOwners.get(key);
+}
+
+export function bindRevisionDraft(key: string, text: string, proposalId?: string): void {
+  if (!text.length) proposalOwners.delete(key);
+  else if (proposalId && !proposalOwners.has(key)) proposalOwners.set(key, proposalId);
+}
+
 const revisions = new Map<string, number>();
 let revisionCounter = 0;
 
@@ -182,6 +198,7 @@ export function captureComposerDraft(
 
 export function deleteComposerDraft(key: string): void {
   cache.delete(key);
+  proposalOwners.delete(key);
 }
 
 /**
@@ -229,6 +246,9 @@ export function pruneComposerDrafts(keep: Iterable<string>): void {
   for (const key of cache.keys()) {
     if (!retain.has(key) && !isHomeDraftKey(key)) cache.delete(key);
   }
+  for (const key of proposalOwners.keys()) {
+    if (!retain.has(key)) proposalOwners.delete(key);
+  }
   for (const key of revisions.keys()) {
     if (!retain.has(key) && !isHomeDraftKey(key)) revisions.delete(key);
   }
@@ -238,5 +258,6 @@ export function pruneComposerDrafts(keep: Iterable<string>): void {
 export function resetComposerDraftCache(): void {
   cache.clear();
   revisions.clear();
+  proposalOwners.clear();
   scheduledHomeAdopt = null;
 }

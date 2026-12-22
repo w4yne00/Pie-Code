@@ -11,6 +11,13 @@ Therefore:
 3. OpenAI-compatible gateways are first-class
 4. Search is global across enabled providers
 
+On the Pie Code maintenance branch, **Add service** offers custom endpoints
+and locally installed plugin providers. Built-in public endpoint presets,
+subscription sign-in, the Jev classifier, and provider-hosted web search are
+unavailable. The bundled models.dev snapshot is read-only at runtime and is
+renewed with the installation package. A configured service still owns its
+live model list, and a manually entered model ID remains usable.
+
 ## 2. Selection UX
 
 Model configuration is **discovery-first**: the AI service is the authority on
@@ -130,12 +137,16 @@ contract changes are required.
    equivalent). A non-empty answer wins, is enriched per model through
    `modelsDevCatalog.findModel`, replaces what the model cache held for that
    provider, and is reported as `source: "remote"`.
-3. Only if the endpoint published nothing usable —no route, an auth error, or an
-   empty list— does `modelsForProvider` supply the vendor's published models,
-   reported as `source: "catalog"` together with any discovery error so the UI
-   can say the service did not answer. This result is **not** cached, so a
-   catalog guess never becomes indistinguishable from a real probe.
-4. Last resort: the provider's configured model, `source: "fallback"`.
+3. For a named preset, if the endpoint published nothing usable (no route, an
+   auth error, or an empty list), `modelsForProvider` supplies the preset's
+   published models. The settings form identifies the selected preset, and the
+   endpoint and API format must match before fallback is allowed. The result is
+   reported as `source: "catalog"` with any discovery error and is not cached.
+4. For custom endpoints, the catalog supplies metadata only. On discovery
+   failure, use the saved endpoint's discoveries (`source: "cache"`) and
+   configured IDs. With no discovery cache, offer the configured IDs
+   (`source: "fallback"`) and keep manual entry available. A failed live probe
+   is reported even when cached models stay visible.
 
 An OAuth vendor account skips step 2 — it has no key to probe with, and pi-ai
 already knows which models the subscription allows.
@@ -286,6 +297,17 @@ If user selects model tagged without tools while in Agent mode:
 
 ## 6. Refresh behavior
 
+Remote catalog refresh in this section applies to upstream PI-Desktop.
+Pie Code keeps its bundled metadata. Its model picker reads cached and
+configured models without probing saved endpoints. Model settings can still
+discover from the configured service. Editing a saved provider keeps its
+address rather than adopting a named preset; a changed origin must be saved
+before discovery can use the provider's credentials. Results from a redirect
+or an alternate candidate can appear in Settings, but they cannot update the
+saved route's model membership or capacity. A Settings refresh reloads the
+saved cache for open conversations without making another network request;
+draft results are not used for this update.
+
 The bundled models.dev snapshot is the startup baseline. Startup reads no
 remote catalog and uses no ambient credentials. `providers.refreshModelCatalog`
 refreshes models.dev explicitly; settings metadata lookups themselves are local.
@@ -412,12 +434,17 @@ configured that value; the Advanced inputs retain the conservative runtime
 limits until the user edits them. Both markers are optional, so old configs
 remain readable and downgrade clients ignore them.
 
-For a saved non-OAuth endpoint, a catalog-owned context window follows the
-cached capacity reported for the exact provider and wire model ID when the
-endpoint still lists the model. Session launch passes this window to the
-runtime for compaction and provider requests. Missing capacity, unlisted
-models, and an unavailable cache fall back to the catalog/binding resolution
-above. Discovery does not change the saved binding or its output cap.
+A main session with a catalog-owned binding on a saved, non-OAuth endpoint
+prefers a positive context window explicitly reported in a direct response
+from the saved route for the complete wire model ID. The report sets the
+runtime and compaction budget, not the saved binding or output cap. Reports
+expire after 24 hours. An unsuccessful refresh (including one that finds only
+an alternate or redirected answer), a matching row with no valid report, a
+model no longer listed, or a saved address, wire format, header, or credential
+change returns launch to the existing catalog/binding rules. The offline
+picker retains model rows without using stale reports for a catalog-owned
+window. Launch does not probe models; profiles upgraded from v33 need a
+successful discovery refresh before an endpoint report can take precedence.
 
 The configured user value remains persisted and visible in Advanced settings, but
 provider safety does not trust an enlarged override beyond a known published

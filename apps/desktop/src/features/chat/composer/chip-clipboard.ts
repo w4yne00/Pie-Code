@@ -1,4 +1,4 @@
-import { fileLineLabel, MAX_FILE_LINE_REFERENCES } from "@pi-desktop/shared";
+import { composerMentionText, composerTokenSeparator, fileLineLabel, MAX_FILE_LINE_REFERENCES } from "@pi-desktop/shared";
 import {
   createFileReference,
   nextChipToken,
@@ -21,13 +21,21 @@ export function copyChipSelection(
     }
   }
   if (!selected.size) return null;
-  const plain = Array.from(text, (character) => {
+  const input = Array.from(text);
+  let plain = "";
+  for (const [index, character] of input.entries()) {
     const reference = selected.get(character);
-    if (!reference) return character;
-    return reference.lineRange
-      ? fileLineLabel(reference.name, reference.lineRange)
-      : reference.name;
-  }).join("");
+    const skill = reference?.kind === "skill" ? composerMentionText(reference) : undefined;
+    if (skill) {
+      plain += composerTokenSeparator(plain.at(-1)) +
+        skill +
+        composerTokenSeparator(input[index + 1]);
+    } else {
+      plain += reference?.lineRange
+        ? fileLineLabel(reference.name, reference.lineRange)
+        : reference?.name ?? character;
+    }
+  }
   const key = crypto.randomUUID();
   clipboard.setData("text/plain", plain);
   clipboard.setData(CHIP_CLIPBOARD_TYPE, key);

@@ -3,18 +3,24 @@ import type { ChangelogEntry } from "./changelog.js";
 export const trEntries: ChangelogEntry[] = [
   {
     version: "0.24.0",
-    date: "2026-11-20",
     highlights: [
-      "Yeni kurulumda, birlikte gelen Resmi geliştirmeler eklentisi oturum başlıklarını otomatik oluşturur; öneriler, taslak iyileştirme ve yapay zekâ belleği siz açana kadar kapalı kalır.",
-      "Yeni görev artık herhangi bir projenin dışında geçici bir sohbet başlatır ve sohbetler projeler arasında ya da Geçici sohbete geri taşınabilir.",
-      "Boş ana sayfada projeyi değiştirmek için başlıktaki proje adına veya \"geçici\" sözcüğüne tıklayın; projesiz hedefin adı artık her yerde Geçici sohbet.",
-      "İsteğe bağlı olarak, tamamlanan arka plan komutları sonuçlarını bildirir ve tur bittikten sonra boştaki sohbeti sürdürür; varsayılan olarak kapalıdır.",
-      "Eklentiler, seçili metni yerleşik bir görünüme göndermek için sohbet geçmişinin sağ tık menüsüne öğe ekleyebilir; sohbet için öneriler ve sınırlı bağlam sunabilir.",
-      "OpenAI Responses modellerinin ilerleme notları yanıta karışmak yerine özgün sırasıyla turun sürecinde kalır, oturum yeniden açıldığında da; Son yanıtı kopyala yalnızca yanıtı kopyalar.",
-      "Özel OpenAI uyumlu uç noktalar istem önbelleğini turlar arasında korur; uzun sohbetlerde ilk token için uzun beklemeler ortadan kalkar.",
-      "İngilizce bir sözcükle başlayan Farsça, Arapça ve diğer sağdan sola paragraflar artık doğru yönde görüntülenir.",
-      "Dosya Yöneticisi eklentisi 0.9.1, satır içi Markdown görsellerini güvenle gösterir ve tabloları salt okunur önizler.",
-      "Düzeltildi: geçmişten yüklenen eski yanıtlardan dallanma, bir tarafta kayıt silindikten sonra sürekli başarısız olan yapılandırma eşitleme, Ayarlar'da kırpılan model adları, sohbet Aramasını örten çalışma paneli düğmesi ve bazı Responses uç noktalarının reddettiği araç tanımları.",
+      "Oturumlar kesintilerden sonra daha güvenilir biçimde kurtarılır.",
+      "Kaydedilen modeller ayarlanan bağlam sınırlarına uyar.",
+      "Elle yapılandırılan intranet MCP sunucuları kesintiden sonra yeniden bağlanabilir.",
+      "Mesaj alanının son satırındaki değişiklikleri geri alın.",
+      "Ekran görüntülerini resim eki olarak yapıştırın.",
+      "Onay bekleyen bir plan için değişiklik isteyin.",
+      "Kaydedilmiş dosyalardaki seçili satırlardan alıntı yapın.",
+    ],
+  },
+  {
+    version: "0.23.1",
+    date: "2026-11-25",
+    highlights: [
+      "Kylin ARM64 üzerinde kendi Word becerinizi Ajan → Skills bölümüne yükleyin ve Uzantılar bölümünde Office çalışma ortamını açın. Word belgelerini çevrimdışı okuyabilir, oluşturabilir ve kopyalarını düzenleyebilirsiniz.",
+      "Kylin ARM64 üzerinde Office çalışma ortamıyla kendi PowerPoint beceriniz çevrimdışı metin çıkarabilir, küçük resim oluşturabilir, düzenlenebilir sunumlar hazırlayabilir ve değişiklikleri bir kopyaya kaydedebilir.",
+      "Kylin ARM64’te Office Çalışma Zamanı ile kendi Excel Skill’inizi kullanarak çalışma kitaplarını çevrimdışı analiz edin, oluşturun, kopya olarak kaydedin ve yeniden hesaplayın.",
+      "Kylin ARM64 üzerinde kendi PDF becerinizle çevrimdışı metin çıkarabilir ve PDF dosyalarını birleştirebilirsiniz. Office çalışma ortamı Word, PowerPoint ve Excel dosyalarını da PDF olarak dışa aktarabilir.",
     ],
   },
   {

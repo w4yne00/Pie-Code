@@ -114,6 +114,8 @@ and transient 5xx envelopes retain their existing classifications.
 | `PROVIDER_UNAUTHORIZED` | no | bad/missing provider credentials |
 | `PROVIDER_RATE_LIMITED` | yes | temporary provider throughput limit; runtime retries up to ten times across setup/stream. Explicit billing/account exhaustion remains terminal `PROVIDER_ERROR`, including when returned with HTTP 429 |
 | `CONTEXT_TOO_LARGE` | no | prompt/context still exceeds the safe model budget after recovery, the second provider overflow occurred, or automatic recovery is disabled |
+| `FILE_LINE_REFERENCE_INVALID` | no | the saved selection is invalid for the session's project, or the saved file is missing or its metadata changed; choose the lines again |
+| `FILE_LINE_REFERENCE_TOO_LARGE` | no | the saved selection exceeds the bounded Read output; no partial selection is sent to the model |
 | `CONTEXT_COMPACTION_FAILED` | no | automatic retained-tail recovery could not prepare, persist, or fit a checkpoint, or manual checkpoint summary generation / durable append failed; the guarded next provider request does not start |
 | `STREAM_FAILED` | yes | provider stream was terminated, closed prematurely, or otherwise ended before a complete response; up to ten same-turn retries may precede the terminal event |
 | `EMPTY_MODEL_RESPONSE` | yes | the model ended its turn with no tool call and no visible text twice: once as streamed, once after the automatic re-run; the first reply to a Host-ledger completion notice is exempt (spec 02-agent-runtime §5e, D446) |
@@ -132,6 +134,8 @@ and transient 5xx envelopes retain their existing classifications.
 | code | retriable | meaning |
 |---|---|---|
 | `WORKSPACE_REQUIRED` | no | no workspace bound |
+| `WORKTREE_MOVE_UNSUPPORTED` | no | an isolated Git conversation cannot move to another project and prevents relocating its current project root |
+| `PROJECT_RELOCATION_CAPABILITIES` | no | the project cannot be relocated while it has project-specific MCP or Skill overrides that cannot be moved safely |
 | `PATH_OUTSIDE_WORKSPACE` | no | path escapes sandbox before an explicit outside-path permission decision, or a prompt attachment is outside its session scratch/project/attachment roots |
 | `VISUALIZATION_HTML_ONLY` | no | a Write/Edit into the session visualization directory is not a direct-child `.html` fragment |
 | `WORKSPACE_PATH_DENIED` | no | an explicit `Read`/`Write`/`Edit` path hit the always-on security denylist (private keys, `.env` files, credential bundles, `.git/objects`); an outside-path grant does not lift it (spec 15 §3) |

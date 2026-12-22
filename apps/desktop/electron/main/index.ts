@@ -7,6 +7,7 @@ import {
   session,
 } from "electron";
 import { join } from "node:path";
+import { desktopFeatures } from "../../product-features.ts";
 import {
   createDefaultLocalAppDeps,
   createLocalAppCatalog,
@@ -252,6 +253,7 @@ const updater = new AppUpdaterController({
   send: sendToRenderer,
   currentVersion: APP_VERSION,
   isPackaged: !isDevelopmentBuild,
+  enabled: desktopFeatures.onlineServices,
   getLocale: () => mainState.updaterLocale,
   readUpdateSettings: async () => {
     const host = getHost();
@@ -279,6 +281,7 @@ const updater = new AppUpdaterController({
  * resolved request auth.
  */
 const modelsDevCatalog = new ModelsDevCatalog({
+  allowRemoteRefresh: desktopFeatures.onlineServices,
   catalogPath: app.isPackaged
     ? join(process.resourcesPath, "models.dev", "api.json")
     : join(app.getAppPath(), "resources", "models.dev", "api.json"),
@@ -317,6 +320,7 @@ const pluginServices = createPluginServices({
   pluginActiveInProject,
   getMainWindow,
   getHost,
+  getSidecar,
   sendToRenderer,
   safeOpenExternal,
   stripWinLongPrefix,
@@ -749,6 +753,8 @@ const planRuntime = createPlanRuntime({
   pendingExecutionFinishes,
   announceTurnEnded,
   emitAgentEvent: (envelope) => emitAgentEvent(envelope),
+  inflightCheckpointer,
+  settleInterruptedTranscript: (...args) => eventPersistence.settleInterruptedTranscript(...args),
   acquireSessionOperation,
   resolveAgentRuntimeLaunch,
   isQuitting: () => mainState.quitting,
@@ -804,6 +810,10 @@ function publishComputerGrant(grant: ComputerGrantView | null): void {
   if (!grant || grant.state !== "active") computerCursorOverlay.close();
 }
 
+const cancelSessionTools = (sessionId: string, reason?: string): void => {
+  plugins.cancelSessionTools(sessionId, reason);
+  userMcp.cancelSessionCalls(sessionId);
+};
 const sidecarRuntime = createSidecarRuntime({
   observeBackgroundResult: backgroundContinuations.observe,
   runtimeState,
@@ -815,7 +825,6 @@ const sidecarRuntime = createSidecarRuntime({
   activeTurns,
   approvedExecutionIdsBySession,
   claimedExecutionSessions,
-  inflightCheckpointer,
   finishTurn,
   isStaleTerminalEvent,
   finishApprovedExecution,
@@ -823,6 +832,7 @@ const sidecarRuntime = createSidecarRuntime({
   isQuitting: () => mainState.quitting,
   dataDir,
   agentExtensions,
+  cancelSessionTools,
   vendorOAuth,
   listRuntimeProviders,
   modelsDevCatalog,
@@ -969,6 +979,8 @@ function registerIpc() {
     getHost,
     publishComputerGrant,
     getSidecar,
+    sidecarRecovery: sidecarRuntime.recovery,
+    cancelSessionTools,
     getAgentHostBridge: () => mainState.agentHostBridge,
     getBackendRouter: () => startupState.backendRouter,
     getNotificationViewingSessionId: () => mainState.notificationViewingSessionId,
@@ -1132,7 +1144,10 @@ registerApplicationStartup({
   updater,
   modelsDevCatalog,
   plugins,
-  isSessionBusy,
+  isSessionBusy: (sessionId) =>
+    (runtimeState.hostRestartFatal && !runtimeState.host) ||
+    isSessionBusy(sessionId) ||
+    sidecarRuntime.deferQueueUntilSidecarReady(sessionId),
   getHost,
   getMainWindow,
   sendToRenderer,

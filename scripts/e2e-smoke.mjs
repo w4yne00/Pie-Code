@@ -11,17 +11,20 @@
  */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PROTOCOL_VERSION } from "../packages/shared/dist/protocol.js";
 import { readNdjsonLines } from "../packages/shared/dist/ndjson.js";
+import { assert } from "./e2e/assert.mjs";
+import { withScenario } from "./e2e/fixture.mjs";
 import {
   loadDevelopmentPlugin,
   resolvePluginExecution,
   waitForPluginExecution,
 } from "./e2e/plugin.mjs";
+import { waitFor } from "./e2e/wait.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, "..");
@@ -209,6 +212,76 @@ async function main() {
       got.session?.messages?.length === 1,
       `messages=${got.session?.messages?.length}`,
     );
+
+    await withScenario("E2E-021-scratch", async ({ host: scratchHost, dataDir, workspace }) => {
+      const create = async (title) => (await scratchHost.call("session.create", { title, mode: "agent" })).session.id;
+      const survivor = await create("Kept session");
+      await scratchHost.call("session.appendMessage", {
+        sessionId: survivor,
+        message: {
+          id: randomUUID(), role: "user", content: "Keep reading",
+          createdAt: new Date().toISOString(), status: "complete",
+        },
+      });
+      const scratchBase = join(dataDir, "scratch");
+      const keptScratch = join(scratchBase, survivor);
+      mkdirSync(keptScratch);
+      writeFileSync(join(keptScratch, "keep"), "other session");
+      writeFileSync(join(workspace, "keep"), "project");
+      const otherScratch = () => readdirSync(scratchBase).filter((name) => name !== survivor);
+
+      const large = await create("Large scratch");
+      const largeScratch = join(scratchBase, large);
+      mkdirSync(largeScratch);
+      for (let file = 0; file < 20_000; file += 1) writeFileSync(join(largeScratch, String(file)), "");
+      if (process.platform !== "win32") symlinkSync(workspace, join(largeScratch, "project-link"), "dir");
+      const started = performance.now();
+      const deleted = await scratchHost.call("session.delete", { id: large });
+      const acknowledged = performance.now();
+      const read = await scratchHost.call("session.get", { id: survivor });
+      const readAt = performance.now();
+      // The RPC regression holds the worker open to enforce overlap without
+      // relying on how fast this filesystem happens to finish the workload.
+      const cleanupStillPending = otherScratch().length > 0;
+      assert(deleted.ok && !existsSync(largeScratch), "the deleted session still owns its scratch path");
+      assert(read.session?.messages?.[0]?.content === "Keep reading", "the other transcript could not be read");
+      await waitFor(() => otherScratch().length === 0, 30_000, "large scratch cleanup");
+      const list = await scratchHost.call("session.list");
+      assert(list.sessions.some(({ id }) => id === survivor) && !list.sessions.some(({ id }) => id === large),
+        "the session list did not reflect the deletion");
+      assert(readFileSync(join(keptScratch, "keep"), "utf8") === "other session" &&
+        readFileSync(join(workspace, "keep"), "utf8") === "project", "cleanup reached another session or the project");
+      console.log(`Timing E2E-021: 20,000 files, ack=${(acknowledged - started).toFixed(1)}ms, other read=${(readAt - acknowledged).toFixed(1)}ms, cleanup still pending=${cleanupStillPending}`);
+      record("E2E-021-large-scratch-lifecycle", true, "deleted session removed; other transcript and files preserved");
+
+      if (process.platform === "win32" || process.getuid?.() === 0) {
+        skip("E2E-021-scratch-restart", "requires a non-root POSIX permission failure");
+        return;
+      }
+      const interrupted = await create("Scratch to retry after restart");
+      const blocked = join(scratchBase, interrupted, "blocked");
+      mkdirSync(blocked, { recursive: true });
+      writeFileSync(join(blocked, "leftover"), "retry");
+      chmodSync(blocked, 0o500);
+      try {
+        const result = await scratchHost.call("session.delete", { id: interrupted });
+        await waitFor(() => scratchHost.stderr.includes("scratch cleanup failed"), 10_000, "scratch failure log");
+        const [pending] = otherScratch();
+        assert(result.ok && pending && pending !== interrupted, "failed scratch cleanup was not retained for retry");
+        const pendingDir = join(scratchBase, pending);
+        chmodSync(join(pendingDir, "blocked"), 0o700);
+        await scratchHost.restart(PROTOCOL_VERSION);
+        assert((await scratchHost.call("session.get", { id: survivor })).session?.id === survivor, "restart lost the other session");
+        await waitFor(() => !existsSync(pendingDir), 10_000, "restart scratch retry");
+        assert(readFileSync(join(keptScratch, "keep"), "utf8") === "other session", "restart removed live scratch");
+        record("E2E-021-scratch-restart", true, "cleanup failure logged and retried after restart");
+      } finally {
+        for (const name of otherScratch()) {
+          const leftover = join(scratchBase, name, "blocked");
+          if (existsSync(leftover)) chmodSync(leftover, 0o700);
+        }
+      }
+    }, hostBin, dataDir, PROTOCOL_VERSION);
 
     // Durable notification lifecycle: terminal turns create one inbox item,
     // read state mutates in place, and clear removes the retained history.
@@ -720,15 +793,20 @@ async function main() {
           : [];
       const append = (message) =>
         host.call("session.appendMessage", { sessionId, message });
-      const user = (id, text, rootId, count, active) => ({
+      const truncate = (fromMessageId) =>
+        host.call("session.truncateFrom", { sessionId, fromMessageId });
+      const rootUserId = randomUUID();
+      const activate = (revisionIndex) =>
+        host.call("session.activateRevision", { sessionId, rootUserId, revisionIndex, prefix: [] });
+      const user = (id, text, revision) => ({
         id,
         role: "user",
         content: text,
         createdAt: new Date().toISOString(),
         status: "complete",
-        revisionRootId: rootId,
-        revisionCount: count,
-        activeRevision: active,
+        revisionRootId: revision?.rootUserId,
+        revisionCount: revision?.revisionCount,
+        activeRevision: revision?.activeRevision,
       });
       const assistant = (id, text) => ({
         id,
@@ -739,60 +817,44 @@ async function main() {
       });
       const ids = (messages) => messages.map((message) => message.id);
 
-      // One live branch, archived twice: the second archive must refresh the
-      // reference, not mint a variant.
+      // Use the real regenerate path to create history before saving a live
+      // variant. The second save must refresh its reference, not mint a variant.
+      await append(user(rootUserId, "original prompt"));
+      await append(assistant(randomUUID(), "original answer"));
+      const firstRegenerate = await truncate(rootUserId);
       const first = randomUUID();
       const firstAnswer = randomUUID();
       const laterAnswer = randomUUID();
-      await append(user(first, "first prompt", first, 1, 1));
+      await append(user(first, "regenerated prompt", firstRegenerate.revision));
       await append(assistant(firstAnswer, "first answer"));
       const archived = await host.call("session.saveActiveRevision", { sessionId });
       await append(assistant(laterAnswer, "a later answer on the same branch"));
       const refreshed = await host.call("session.saveActiveRevision", { sessionId });
 
       const references = readRevisions().filter((line) => line.type === "revision_live");
-      const listed = await host.call("session.listRevisions", {
-        sessionId,
-        rootUserId: first,
-      });
-      const restored = await host.call("session.activateRevision", {
-        sessionId,
-        rootUserId: first,
-        revisionIndex: 1,
-        prefix: [],
-      });
+      const listed = await host.call("session.listRevisions", { sessionId, rootUserId });
+      const restored = await activate(2);
 
-      // A regenerate of that prompt discards the second turn, which takes the
-      // branch out of the transcript: it has to be stored in full first.
+      // Regenerate again, then discard the new variant so it has to be stored
+      // in full before leaving the transcript.
+      const secondRegenerate = await truncate(first);
       const second = randomUUID();
       const secondAnswer = randomUUID();
-      await append(user(second, "second prompt", first, 2, 2));
+      await append(user(second, "second regeneration", secondRegenerate.revision));
       await append(assistant(secondAnswer, "second answer"));
       await host.call("session.saveActiveRevision", { sessionId });
-      const truncated = await host.call("session.truncateFrom", {
-        sessionId,
-        fromMessageId: second,
-      });
+      const truncated = await truncate(second);
       const storedForSecond = readRevisions().filter(
-        (line) => line.type === "revision" && line.revisionIndex === 2,
+        (line) => line.type === "revision" && line.revisionIndex === 3,
       );
-      const backToFirst = await host.call("session.activateRevision", {
-        sessionId,
-        rootUserId: first,
-        revisionIndex: 1,
-        prefix: [],
-      });
-      const backToSecond = await host.call("session.activateRevision", {
-        sessionId,
-        rootUserId: first,
-        revisionIndex: 2,
-        prefix: [],
-      });
+      const backToFirst = await activate(2);
+      const backToSecond = await activate(3);
 
       const checks = {
-        "archives the live branch as revision 1": archived.saved?.activeRevision === 1,
+        "archives the live branch as revision 2":
+          archived.saved?.archived === true && archived.saved?.activeRevision === 2,
         "a second archive refreshes instead of minting": refreshed.saved?.archived === false,
-        "still one variant after the refresh": refreshed.saved?.revisionCount === 1,
+        "still two variants after the refresh": refreshed.saved?.revisionCount === 2,
         "the live branch was written as a reference": references.length >= 2,
         "the reference carries no payload": references.every(
           (line) => !("messages" in line) && !("turns" in line),
@@ -800,17 +862,18 @@ async function main() {
         "the reference does not grow with the branch": references.every(
           (line) => JSON.stringify(line).length < 200,
         ),
-        "one variant is listed": listed.revisions.length === 1,
-        "it counts the whole live branch": listed.revisions[0]?.messageCount === 3,
+        "original and regenerated variants are listed": listed.revisions.length === 2,
+        "it counts the whole live branch":
+          listed.revisions.find((revision) => revision.revisionIndex === 2)?.messageCount === 3,
         "the reference resolves to the branch as it stands": ids(restored.messages).join() ===
           [first, firstAnswer, laterAnswer].join(),
         "the regenerate discarded the second turn": truncated.discardedCount === 2,
         "the branch that left is stored in full": storedForSecond.some(
-          (line) => (line.messages ?? []).length === 2,
+          (line) => ids(line.messages ?? []).join() === [second, secondAnswer].join(),
         ),
-        "variant 2 restores its own messages":
+        "variant 3 restores its own messages":
           ids(backToSecond.messages).join() === [second, secondAnswer].join(),
-        "variant 1 restores the grown branch":
+        "variant 2 restores the grown branch":
           ids(backToFirst.messages).join() === [first, firstAnswer, laterAnswer].join(),
       };
       const failed = Object.entries(checks)
@@ -820,7 +883,7 @@ async function main() {
         "E2E-SESSION-revision-round-trip",
         failed.length === 0,
         failed.length === 0
-          ? `refs=${references.length} stored=${storedForSecond.length} v1=3 v2=2`
+          ? `refs=${references.length} stored=${storedForSecond.length} v2=3 v3=2`
           : `failed: ${failed.join("; ")}`,
       );
     }

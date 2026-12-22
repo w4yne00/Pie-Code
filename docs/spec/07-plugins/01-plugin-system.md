@@ -534,11 +534,15 @@ Rules the control encodes:
 - Enablement and project scope are checked before and after recovery. Removing
   a server or disposing the runtime discards its remembered names; an obsolete
   in-flight handshake cannot restore them. Concurrent calls share a handshake.
-- A failed reconnect before dispatch reports `UNAVAILABLE`. Session assembly does
-  not repeatedly dial the failed server, but a later explicit tool call retries
-  the handshake and can recover without an edit or Test connection. Removed
-  tools return `TOOL_NOT_FOUND`. Recovery never replays a failed `tools/call`,
-  which may already have performed a mutation, including when HTTP returns `404`.
+- A failed recovery reports `UNAVAILABLE`. Session assembly does not repeatedly
+  dial the failed server. Each turn retains the last tool declarations for that
+  connection; a later explicit tool call retries the handshake
+  and can recover without an edit or Test connection. Removed tools return
+  `TOOL_NOT_FOUND`. Recovery never replays a failed `tools/call`, which may
+  already have performed a mutation. An HTTP timeout, failed session repair, or
+  proxy response of 502, 503, or 504 marks the connection failed. Cancelling
+  a call releases its wait for recovery without stopping a shared handshake. If a settings probe fails during a business call,
+  explicit recovery waits for that call to finish before replacing its client.
 - Session assembly connects at most 16 active servers per workspace. Servers
   beyond that cap are excluded from that workspace's catalog, Composer commands,
   and tool dispatch. They report `skippedOverCap` so the Settings page explains
@@ -585,18 +589,21 @@ Rules the control encodes:
   `tools/list` page completes on its reply instead of on the end of the stream.
   The request budget still bounds the exchange: a server that never replies
   still times out, and a stream left open past its request is aborted.
-- An `http` server that still speaks the 2024-11-05 HTTP+SSE transport rejects
+- A user-configured `http` server that still speaks the 2024-11-05 HTTP+SSE transport rejects
   the streamable initialize POST. When that POST fails with `400`, `404`, or
   `405`, the client follows the MCP backwards-compatibility path: it opens
   `GET <url>` as an event stream, waits for the `endpoint` event, and then
   POSTs every message to that endpoint while replies arrive on the stream. The
   endpoint must share the configured URL's origin because it receives the
   configured headers. Other statuses, including `401`, never fall back. A
-  server that opens no event stream keeps the original streamable HTTP error.
+  server that rejects both transports keeps the original streamable HTTP error,
+  except that authentication and permission errors from the GET take precedence.
   The transport chosen by initialize is fixed for the session; closing the
   client aborts the stream even while the endpoint event is still pending, so a
   late endpoint cannot resurrect the connection, and a stream that ends closes
-  the session.
+  the session. Invalid
+  JSON or a non-object message on the legacy stream closes the session and
+  fails pending calls immediately, without logging the response body.
 - The MCP row shows “Authorization required” only when runtime status explicitly
   reports `authRequired`. Missing credentials, an untested connection, and
   non-authentication failures do not imply OAuth is required. A stored OAuth

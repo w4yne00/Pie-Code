@@ -28,6 +28,7 @@ import type {
   SessionSummary,
   SessionThinkingLevel,
   SessionTodoSnapshot,
+  SidebarProjectRelocation,
   UiMessage,
 } from "@pi-desktop/shared";
 import type { SettingsTabId } from "../lib/settings-search";
@@ -127,12 +128,14 @@ export type AppState = {
   healthOk: boolean;
   settings?: AppSettings;
   sessions: SessionSummary[];
+  deletingSessionIds: ReadonlySet<string>;
   /** Renderer-owned conversation presentation metadata. */
   sessionMeta: Record<string, SessionMeta>;
   sessionView: SessionView;
   /** Open project tabs and the host's currently active workspace. */
   openProjects: ProjectWorkspace[];
   openProjectPaths: string[];
+  projectRelocationRevision: number;
   createProjectDialogOpen: boolean;
   createProjectDialogRemoteHostKey?: string;
   activeProjectPath?: string;
@@ -227,7 +230,7 @@ export type AppState = {
   prepareReturnToLatestTranscript: (sessionId: string) => () => void;
   selectSession: (
     id: string,
-    opts?: { record?: boolean } & NavigationOptions,
+    opts?: { record?: boolean; historyEntry?: AppState["navStack"][number] } & NavigationOptions,
   ) => Promise<void>;
   newSession: (options?: {
     projectPath?: string | null;
@@ -251,7 +254,10 @@ export type AppState = {
     draft?: ComposerDraftSnapshot,
     targetSessionId?: string,
     onAccepted?: (sessionId: string) => void,
+    revisionOfProposalId?: string,
   ) => Promise<boolean>;
+  revisingSessions: ReadonlySet<string>;
+  sendPlanRevision: (proposal: PlanProposal, content: string, draft?: ComposerDraftSnapshot) => Promise<boolean>;
   steerPrompt: (content: string, draft?: ComposerDraftSnapshot) => Promise<boolean>;
   enqueuePrompt: (
     content: string,
@@ -332,14 +338,17 @@ export type AppState = {
   restoreSession: (id: string) => void;
   renameSession: (id: string, title: string) => Promise<void>;
   /** Move an idle session into an already-known project, preserving history. */
-  /** `projectPath: null` moves the session into the temporary group. */
   moveSessionProject: (id: string, projectPath: string | null) => Promise<boolean>;
-  deleteSession: (id: string) => Promise<void>;
+  /** Returns whether the sidebar should replace the deleted active conversation. */
+  deleteSessions: (ids: readonly string[]) => Promise<boolean>;
   setSessionSort: (sort: SessionSort) => void;
   setSessionArchiveVisibility: (show: boolean) => void;
   setSessionView: (view: Partial<SessionView> | boolean) => void;
   setShowArchived: (show: boolean) => void;
   renameProject: (path: string, name: string) => void;
+  applyProjectRelocation: (
+    from: string, to: string, name: string, pending?: readonly SidebarProjectRelocation[],
+  ) => void;
   toggleProjectPinned: (path: string, pinned?: boolean) => void;
   toggleProjectArchived: (path: string) => void;
   restoreProject: (path: string) => void;
@@ -356,6 +365,7 @@ export type AppState = {
   }) => SessionSummary[];
   getSortedProjects: () => ProjectWorkspace[];
   refreshProviders: () => Promise<void>;
+  refreshProviderModelsFromCache: (providerId: string) => Promise<void>;
   /** Load a provider's model list into the cache (no-op when cached). */
   loadProviderModels: (providerId: string) => Promise<void>;
   refreshPlugins: () => Promise<void>;
@@ -412,6 +422,9 @@ export type AppState = {
   activeWorkPanelTabId: string | null;
   /** Runtime-only work panel state owned by each conversation. */
   workPanelContexts: Record<string, WorkPanelContext>;
+  /** Runtime-only opt-in, and the last project whose entry each session received. */
+  fileManagerProjects: ReadonlySet<string>;
+  fileManagerTabReceipts: Record<string, string>;
   /** The user's preferred panel width; persisted, never below the regular minimum. */
   workPanelWidth: number;
   /**
@@ -438,7 +451,7 @@ export type AppState = {
   openNewWorkPanelTab: () => void;
   /** Open a tool from a blank launcher page, reusing an existing tool tab. */
   replaceWorkPanelTab: (sourceTabId: string, tab: WorkPanelTab) => void;
-  openWorkPanelTabForSession: (sessionId: string, tab: WorkPanelTab) => void;
+  openWorkPanelTabForSession: (sessionId: string, tab: WorkPanelTab, options?: { userOpened: true }) => void;
   activateWorkPanelTab: (tabId: string) => void;
   reorderWorkPanelTabs: (
     sourceTabId: string,

@@ -38,6 +38,7 @@ test("session launch resolves the saved endpoint's context window", async (t) =>
     authKind: "none",
     baseUrl: "http://127.0.0.1:9/v1",
     apiStyle: "responses",
+    updatedAt: "2026-11-20T00:00:00Z",
     models: [binding],
   };
   const discoveredModel = {
@@ -62,11 +63,14 @@ test("session launch resolves the saved endpoint's context window", async (t) =>
           return { configuredId: "bash", effective: shell, fallback: false, choices: [shell] };
         case "providers.list": return { providers: [provider] };
         case "providers.getSecret": return {};
-        case "providers.listModels":
+        case "providers.reportedContextWindow":
           assert.equal(params.providerId, provider.id);
-          assert.deepEqual(params.endpoint, { baseUrl: provider.baseUrl, apiStyle: provider.apiStyle });
+          assert.equal(params.modelId, modelId);
+          assert.deepEqual(params.endpoint, { baseUrl: provider.baseUrl, apiStyle: provider.apiStyle, updatedAt: provider.updatedAt });
           if (cacheError) throw cacheError;
-          return { models: cachedModels };
+          return { contextWindow: cachedModels.find((model) =>
+            model.modelId === params.modelId && model.discoveryState === "published",
+          )?.reportedContextWindow ?? null };
         case "skills.disabledBuiltins": return { disabled: [] };
         case "skills.active": return { skills: [] };
         case "mcp.active": return { servers: [] };
@@ -137,6 +141,6 @@ test("session launch resolves the saved endpoint's context window", async (t) =>
   await t.test("a cache read failure leaves the catalog window in place", async () => {
     cacheError = new Error("fixture cache read failure");
     assert.equal((await launchModel()).contextWindow, 1_050_000);
-    assert.ok(warnings.some(([, level, message]) => level === "warn" && message.includes("cache")));
+    assert.ok(warnings.some(([, level, message]) => level === "warn" && message.includes("reported context")));
   });
 });

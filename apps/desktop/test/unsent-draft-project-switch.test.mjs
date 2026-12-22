@@ -55,6 +55,7 @@ function fixture(t) {
     planCheckpoints: {},
     planningStates: {},
     runningSessions: {},
+    deletingSessionIds: new Set(),
     agentStatuses: {},
     latestTurnResults: {},
     sessionOutcomes: {},
@@ -233,10 +234,13 @@ test("a first send while the project picker is waiting keeps the source session 
   const f = fixture(t);
   f.set({ sessions: f.get().sessions.map((session) => ({ ...session, title: "Existing draft title" })) });
   let finishProject;
+  let projectStarted;
+  const projectPending = new Promise((resolve) => { projectStarted = resolve; });
   let acceptPrompt;
   let ownerAtAdmission;
   t.mock.method(api, "setProject", (path) => new Promise((resolve) => {
     finishProject = () => resolve({ workspace: { path, name: "other" } });
+    projectStarted();
   }));
   t.mock.method(api, "prompt", ({ sessionId }) => new Promise((resolve) => {
     acceptPrompt = () => {
@@ -245,6 +249,7 @@ test("a first send while the project picker is waiting keeps the source session 
     };
   }));
   const switching = f.project.activateProject("/synthetic/other");
+  await projectPending;
   assert.equal(f.get().activeSessionId, "draft");
   assert.equal(f.get().workspace.path, "/synthetic/project");
   const send = f.get().sendPrompt("First prompt from A");
@@ -277,15 +282,22 @@ test("Temporary restores its own draft when leaving a project", async (t) => {
 test("a stale project response cannot select an older destination", async (t) => {
   const f = fixture(t);
   let finishFirst;
+  let firstStarted;
+  const firstPending = new Promise((resolve) => { firstStarted = resolve; });
   t.mock.method(api, "setProject", (path) => {
     const result = { workspace: { path, name: path } };
     if (path !== "/synthetic/first") return Promise.resolve(result);
-    return new Promise((resolve) => { finishFirst = () => resolve(result); });
+    return new Promise((resolve) => {
+      finishFirst = () => resolve(result);
+      firstStarted();
+    });
   });
   const firstSwitch = f.project.activateProject("/synthetic/first");
-  await f.project.activateProject("/synthetic/newer");
+  await firstPending;
+  const newerSwitch = f.project.activateProject("/synthetic/newer");
   finishFirst();
   assert.equal(await firstSwitch, null);
+  await newerSwitch;
   assert.equal(f.get().workspace?.path, "/synthetic/newer");
   assert.deepEqual(f.moveRequests, []);
 });

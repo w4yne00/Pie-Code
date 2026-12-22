@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-/** Installed File Manager + production Desktop/Host/sidecar; only the provider is synthetic. */
+/** Bundled File Manager + production Desktop/Host/sidecar; only the provider is synthetic. */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -12,12 +13,11 @@ import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { createSession } from "./e2e/session.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const packagePath = process.argv[2];
-assert(packagePath, "Pass the merged File Manager .piplug package path");
+const builtinPlugins = join(root, "apps/desktop/resources/plugins");
 const qa = createRequire(join(process.env.PI_FILE_MANAGER_QA_DIR || root, "package.json"));
 const { _electron } = qa("playwright");
 assertDesktopBuild(root);
-const scratch = await realpath(await mkdtemp(join(tmpdir(), "pi-installed-file-lines-")));
+const scratch = await realpath(await mkdtemp(join(tmpdir(), "pie-file-lines-")));
 const dataDir = join(scratch, "data");
 const project = join(scratch, "project");
 const source = join(project, "sample.txt");
@@ -33,7 +33,9 @@ const stopApplication = async () => {
   const running = application;
   application = undefined;
   if (!running) return;
-  // Close dialogs are outside this fixture; bound cleanup of its own process.
+  // Enter automated shutdown only after the real desktop session is done.
+  // A quit confirmation would otherwise block the restart on Windows.
+  await running.evaluate(() => { process.env.PI_DESKTOP_BOOT_PROBE = "1"; });
   const fallback = setTimeout(() => running.process().kill("SIGKILL"), 5_000);
   try { await running.close(); } finally { clearTimeout(fallback); }
 };
@@ -49,7 +51,7 @@ const provider = createServer(async (request, response) => {
   const base = { id: `fixture-${requests.length}`, object: "chat.completion.chunk", created: 1, model: payload.model };
   response.writeHead(200, { "content-type": "text/event-stream" });
   for (const chunk of [
-    { ...base, choices: [{ index: 0, delta: { role: "assistant", content: "Installed file reference received." }, finish_reason: null }] },
+    { ...base, choices: [{ index: 0, delta: { role: "assistant", content: "File reference received." }, finish_reason: null }] },
     { ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } },
   ]) response.write(`data: ${JSON.stringify(chunk)}\n\n`);
   response.end("data: [DONE]\n\n");
@@ -57,10 +59,10 @@ const provider = createServer(async (request, response) => {
 
 try {
   await mkdir(project);
-  await writeFile(source, "saved first line\nsaved second line\n");
+  await writeFile(source, "saved first line\nsaved second line\nEXCLUDED THIRD LINE\n");
   await new Promise((done, reject) => { provider.once("error", reject); provider.listen(0, "127.0.0.1", done); });
   const hostBin = resolveHostBinary();
-  const host = new Host(hostBin, dataDir, { quiet: true, env: { PI_DESKTOP_AGENTS_DIR: join(scratch, "agents") } });
+  const host = new Host(hostBin, dataDir, { quiet: true, env: { PI_DESKTOP_BUILTIN_PLUGINS_DIR: builtinPlugins, PI_DESKTOP_AGENTS_DIR: join(scratch, "agents") } });
   let sessionId;
   await host.start();
   try {
@@ -73,22 +75,20 @@ try {
     await host.call("settings.set", {
       defaultProviderId: created.provider.id, defaultModelId: "file-lines-fixture", defaultMode: "agent", locale: "en",
     });
-    await host.call("plugins.installFromPackage", {
-      path: resolve(packagePath), enable: true, grantedPermissions: ["ui.view", "fs.read"],
-    });
     const installed = (await host.call("plugins.list")).plugins.find((entry) => entry.id === "pi.file-manager");
-    assert.equal(installed.source, "installed");
-    assert(installed.path.startsWith(join(dataDir, "plugins", "installed")));
-    sessionId = (await createSession(host, project, "Installed line references")).id;
+    assert.equal(installed.source, "builtin");
+    assert.equal(installed.enabled, true);
+    sessionId = (await createSession(host, project, "File line references")).id;
     await host.call("session.configure", { id: sessionId, mode: "agent", permissionMode: "auto" });
-    checks.push("package installed through Host with declared grants, not a development load");
+    checks.push("bundled File Manager registered by Host");
   } finally { await host.stop(); }
   stage("installed");
 
   const env = { ...process.env, PI_DESKTOP_DATA_DIR: dataDir, PI_DESKTOP_HOST_BIN: hostBin,
-    PI_DESKTOP_AGENTS_DIR: join(scratch, "agents"),
+    PI_DESKTOP_BUILTIN_PLUGINS_DIR: builtinPlugins, PI_DESKTOP_AGENTS_DIR: join(scratch, "agents"),
     PI_CODING_AGENT_DIR: join(scratch, "agent"), ELECTRON_RENDERER_URL: "", PI_DESKTOP_START_MAXIMIZED: "0" };
   delete env.ELECTRON_RUN_AS_NODE;
+  let firstLaunch = true;
   const launch = async () => {
     application = await _electron.launch({ executablePath: resolveElectronBinary(root).electronBinary,
       args: [`--user-data-dir=${join(scratch, "profile")}`, "."], cwd: join(root, "apps/desktop"), env });
@@ -107,9 +107,13 @@ try {
     shell.on("pageerror", (error) => errors.push(String(error)));
     await shell.waitForFunction(() => typeof window.__PI_DESKTOP__?.selectSession === "function");
     await shell.locator(".app-shell:not(.app-shell-boot):not(.is-booting)").waitFor();
+    if (firstLaunch) {
+      await shell.locator('[data-surface="startup-guide"] header button').click();
+      firstLaunch = false;
+    }
     const sessionRow = shell.locator(`[data-sidebar-session-row="${sessionId}"]`);
-    await sessionRow.getByText("Installed line references", { exact: true }).click();
-    await sessionRow.locator('[aria-current="page"]').waitFor();
+    await sessionRow.getByRole("button", { name: "File line references", exact: true }).click();
+    await sessionRow.locator('[aria-current="page"]').first().waitFor();
     await shell.locator('.composer-input[contenteditable="true"]').waitFor();
   };
   await launch();
@@ -127,36 +131,38 @@ try {
   }, { sessionId, source });
   const deadline = Date.now() + 20_000;
   while (!(plugin = application.windows().find((page) => page.url().includes("pi.file-manager")))) {
-    assert(Date.now() < deadline, "installed plugin view did not open");
+    assert(Date.now() < deadline, "bundled plugin view did not open");
     await new Promise((done) => setTimeout(done, 50));
   }
   plugin.setDefaultTimeout(20_000);
   plugin.on("pageerror", (error) => errors.push(String(error)));
-  assert(plugin.url().includes("plugins/installed/"), "view must come from the installed package");
+  assert(plugin.url().includes("pi.file-manager"));
   const editor = plugin.locator(".cm-content");
   await editor.getByText("saved first line", { exact: true }).waitFor();
   assert.equal(await plugin.evaluate(() => window.pluginBridge.capabilities.composerFileLines), true);
-  await editor.click();
-  await plugin.keyboard.press("ControlOrMeta+a");
+  await editor.getByText("saved first line", { exact: true }).click();
+  await plugin.keyboard.press("Home");
+  await plugin.keyboard.press("Shift+ArrowDown");
+  await plugin.keyboard.press("Shift+End");
+  assert.equal(await plugin.evaluate(() => window.getSelection()?.toString()), "saved first line\nsaved second line");
   await editor.click({ button: "right" });
-  await plugin.getByRole("menuitem", { name: "Add to chat", exact: true }).click();
+  await plugin.getByRole("menuitem", { name: /^(Add to chat|加入对话)$/ }).click();
   await shell.locator(".composer-chip").filter({ hasText: "sample.txt (1:2)" }).waitFor();
   assert.equal(requests.length, 0, "Add to chat must not send a prompt");
-  checks.push("saved selection reaches the real Composer through installed plugin authorization");
+  checks.push("saved selection reaches the real Composer through the authorized plugin view");
   stage("reference-added");
 
   await editor.click();
   await plugin.keyboard.press("ControlOrMeta+a");
   await plugin.keyboard.type("unsaved replacement");
-  await plugin.getByRole("status").filter({ hasText: "Save or reload the file to reference its lines." }).waitFor();
+  await plugin.getByRole("status").filter({ hasText: /Save or reload|保存或重新加载/ }).waitFor();
   await plugin.keyboard.press("ControlOrMeta+a");
   await editor.click({ button: "right" });
-  assert.equal(await plugin.getByRole("menuitem", { name: "Add to chat", exact: true }).count(), 0);
+  assert.equal(await plugin.getByRole("menuitem", { name: /^(Add to chat|加入对话)$/ }).count(), 0);
   await plugin.keyboard.press("Escape");
-  assert.equal(await readFile(source, "utf8"), "saved first line\nsaved second line\n");
+  assert.equal(await readFile(source, "utf8"), "saved first line\nsaved second line\nEXCLUDED THIRD LINE\n");
   checks.push("unsaved edits remove Add to chat without changing disk content");
 
-  await writeFile(source, "fresh first line\nfresh second line\nEXCLUDED THIRD LINE\n");
   await shell.evaluate(async (sessionId) => {
     const { invoke, channels } = window.piDesktop;
     const result = await invoke(channels.invoke.pluginViewSetVisible, { pluginId: "pi.file-manager", viewId: "manager", visible: false, sessionId });
@@ -169,11 +175,11 @@ try {
   });
   await shell.keyboard.type("Read the selected lines.");
   await shell.locator('.composer-input[contenteditable="true"]').press("Enter");
-  await shell.getByText("Installed file reference received.", { exact: true }).waitFor();
+  await shell.getByText("File reference received.", { exact: true }).waitFor();
   assert.equal(requests.length, 1);
   const messages = JSON.stringify(requests[0].messages);
-  assert(messages.includes("fresh first line") && messages.includes("fresh second line"));
-  assert(!messages.includes("saved first line") && !messages.includes("unsaved replacement"));
+  assert(messages.includes("saved first line") && messages.includes("saved second line"));
+  assert(!messages.includes("unsaved replacement"));
   assert(!messages.includes("EXCLUDED THIRD LINE"));
   checks.push("real Host scoped Read supplies current disk lines only to the provider boundary");
   stage("prompt-complete");
@@ -185,8 +191,8 @@ try {
   };
   const assertReference = (detail) => {
     const user = detail.session.messages.find((message) => message.role === "user");
-    assert.deepEqual(user.attachments.map(({ ref, lineRange }) => ({ ref, lineRange })), [
-      { ref: source, lineRange: { start: 1, end: 2 } },
+    assert.deepEqual(user.attachments.map(({ ref, lineRange }) => ({ ref, lineRange: {start: lineRange.start, end: lineRange.end} })), [
+      { ref: source.replaceAll("\\", "/"), lineRange: { start: 1, end: 2 } },
     ]);
     assert.equal(detail.session.messages.some((message) => message.role === "tool" || message.toolCall), false);
   };
@@ -197,10 +203,35 @@ try {
   const restored = await detail();
   assertReference(restored);
   assert.equal(requests.length, 1, "restart must not resend the prompt");
-  assert.deepEqual(errors, []);
   checks.push("line range survives a full Desktop/Host restart without resending");
+
+  await rename(source, join(project, "renamed.txt"));
+  const reply = shell.getByText("File reference received.", { exact: true });
+  await reply.hover();
+  await shell.getByRole("button", { name: /^(Regenerate|重新生成)$/ }).click();
+  await shell.getByText(/^(The saved file selection is no longer valid\.|文件选区已失效|檔案選取範圍已失效)/).first().waitFor();
+  await reply.waitFor();
+  assert.deepEqual((await detail()).session.messages.map(({ id }) => id), restored.session.messages.map(({ id }) => id));
+  assert.equal(requests.length, 1);
+  checks.push("regenerate after a file is moved keeps the current transcript and never calls the provider");
+
+  const widePath = join(project, "oversized.txt");
+  const wideLine = "x".repeat(17_000);
+  await writeFile(widePath, wideLine + "\n");
+  const { mtimeMs, size } = await stat(widePath);
+  const lineRange = { start: 1, end: 1, mtimeMs, size, selectionSha256: createHash("sha256").update(wideLine).digest("hex") };
+  const submitted = await shell.evaluate(({ sessionId, widePath, lineRange }) => {
+    const { invoke, channels } = window.piDesktop;
+    return invoke(channels.invoke.agentPrompt, { sessionId, content: "Read this saved line.",
+      attachments: [{ path: widePath, name: "oversized.txt", kind: "file", lineRange }] });
+  }, { sessionId, widePath, lineRange });
+  assert.equal(submitted.ok, true, submitted.error?.message);
+  await shell.getByText(/^(The selected lines are too large\.|文件选区过大|檔案選取範圍過大)/).first().waitFor();
+  assert.equal(requests.length, 1, "the provider must not receive any clipped text");
+  checks.push("oversized saved lines show an error without sending partial text to the provider");
+  assert.deepEqual(errors, []);
   passed = true;
-  console.log("INSTALLED_FILE_LINES_E2E " + JSON.stringify({ ok: true, checks }));
+  console.log("FILE_LINES_E2E " + JSON.stringify({ ok: true, checks }));
 } catch (error) {
   if (plugin && !plugin.isClosed()) console.error("PLUGIN_STATE " + (await plugin.locator("body").innerText()).slice(-1500));
   if (shell && !shell.isClosed()) {

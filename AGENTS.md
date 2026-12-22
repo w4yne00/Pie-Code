@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Policy-Sync: 2026-11-17.1
+Policy-Sync: 2026-12-22.1
 
 Mandatory rules for AI coding agents working in PI-Desktop.
 

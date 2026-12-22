@@ -47,9 +47,8 @@ type RuntimeMessage =
 export const COMPACTION_SUMMARY_PREFIX =
   "The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
 const ACTIVE_TURN_SUMMARY_PREFIX =
-  "This harness-generated checkpoint is newer than the original request above. " +
-  "That request defines the goal, not the current state. Continue from the first unchecked step below; " +
-  "do not restart completed work. Follow any newer user message that comes after this checkpoint.\n\n<summary>\n";
+  "This checkpoint is newer than the original request above. That request defines the goal, not the current state. " +
+  "Continue from the next unfinished step below without repeating completed work. Follow any newer user input after this checkpoint.\n\n<summary>\n";
 export const COMPACTION_SUMMARY_SUFFIX = "\n</summary>";
 export const BRANCH_SUMMARY_PREFIX =
   "The following is a summary of a branch that this conversation came back from:\n\n<summary>\n";

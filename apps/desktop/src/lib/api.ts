@@ -92,6 +92,7 @@ import type {
   PluginReviewTicker,
   ProjectRecord,
   ProjectGroupRecord,
+  ProjectGroupUpdateResult,
   ProjectMemory,
   ProjectMemoryEntry,
   ProjectWorkspace,
@@ -173,6 +174,8 @@ import type {
 import {
   defaultCommandShellForPlatform,
   IPC,
+  parseFileLineReference,
+  type FileLineReference,
   isCommandShellId,
   normalizeBuiltinMode,
   normalizeLargePasteThreshold,
@@ -1018,6 +1021,7 @@ export const api = {
    */
   listProviderModels: (input: {
     providerId?: string;
+    presetId?: string;
     baseUrl?: string;
     apiKey?: string;
     apiStyle?: string;
@@ -1090,7 +1094,7 @@ export const api = {
     invoke<{ ok: boolean }>(IPC.invoke.providersOauthDelete, providerId),
   getProject: () =>
     invoke<{ workspace: ProjectWorkspace | null }>(IPC.invoke.projectGet),
-  getSidebarPreferences: () => invoke<unknown>(IPC.invoke.sidebarPreferencesGet),
+  getSidebarPreferences: () => invoke<unknown>(IPC.invoke.sidebarPreferencesGet, true),
   setSidebarPreferences: (value: unknown) => invoke<void>(IPC.invoke.sidebarPreferencesSet, value),
   listProjects: () =>
     invoke<{ projects: ProjectRecord[] }>(IPC.invoke.projectList),
@@ -1109,12 +1113,14 @@ export const api = {
     name: string,
     folders: string[],
     primary?: string,
+    protectedPaths?: string[],
   ) =>
-    invoke<{ group: ProjectGroupRecord }>(IPC.invoke.projectGroupUpdate, {
+    invoke<ProjectGroupUpdateResult>(IPC.invoke.projectGroupUpdate, {
       groupId,
       name,
       folders,
       ...(primary ? { primary } : {}),
+      ...(protectedPaths?.length ? { protectedPaths } : {}),
     }),
   getProjectGroupMemory: (groupId: string) =>
     invoke<{ memory: ProjectMemory }>(IPC.invoke.projectGroupMemoryGet, { groupId }),
@@ -1255,7 +1261,7 @@ export const api = {
   compact: (req: AgentCompactRequest) =>
     invoke<AgentCompactResponse>(IPC.invoke.agentCompact, req),
   abort: (sessionId: string) =>
-    invoke(IPC.invoke.agentAbort, { sessionId }),
+    invoke<{ settledByCrash?: boolean }>(IPC.invoke.agentAbort, { sessionId }),
   stopSubagents: (req: AgentStopSubagentsRequest) =>
     invoke<AgentStopSubagentsResponse>(IPC.invoke.agentStopSubagents, req),
   stop: (sessionId: string, turnId?: string) =>
@@ -1971,6 +1977,15 @@ export const api = {
       });
     });
   },
+  /** Accept only a well-formed, session-owned selection from the shell. */
+  onComposerFileLines: (listener: (payload: { sessionId: string; reference: FileLineReference }) => void) =>
+    window.piDesktop?.on?.(IPC.event.composerFileLines, (payload) => {
+      if (!payload || typeof payload !== "object" || !("reference" in payload) || !("sessionId" in payload)) return;
+      const reference = parseFileLineReference(payload.reference);
+      if (reference && typeof payload.sessionId === "string" && payload.sessionId) {
+        listener({ sessionId: payload.sessionId, reference });
+      }
+    }) ?? (() => {}),
   /**
    * A plugin offered one line for the composer, or the main process ordered
    * whatever is on screen dropped (`pi.composer.suggest`, ADR 0333).
@@ -1979,8 +1994,6 @@ export const api = {
    * only the renderer knows whether the draft can take it. A malformed message
    * is ignored — nothing here decides whether a plugin's suggestion is valid.
    */
-  onComposerFileLines: (listener: (payload: { sessionId: string; reference: import("@pi-desktop/shared").FileLineReference }) => void) =>
-    window.piDesktop?.on?.(IPC.event.composerFileLines, (payload) => listener(payload as Parameters<typeof listener>[0])) ?? (() => {}),
   /** Shell-only composer target, offer and clear messages. */
   onPluginComposerSuggestion: (listener: (event: ComposerSuggestionMessage) => void) => {
     if (!window.piDesktop?.on) return () => undefined;

@@ -122,13 +122,24 @@ returned as `legacy` single-root groups. Group memory and instructions are
 shared by all sessions whose primary path belongs to the group. The first
 selected root is primary at creation; `project-group/update` may promote any
 other selected root by naming it as `primary`, and the host then stores that
-root first. The primary path is the default builtin-tool workspace. The runtime
+root first. The update returns `{ group, relocatedFrom?, sidebarRelocations? }`.
+A committed single-root relocation includes the old path and the ordered
+pending sidebar moves. The editor passes `protectedPaths` for folders with
+separate sidebar settings. Those settings and other independent destination
+data return `CONFLICT` instead of being merged. A running source conversation
+or task returns `AGENT_BUSY`, an isolated Git session returns
+`WORKTREE_MOVE_UNSUPPORTED`, and source project-specific MCP or Skill state
+returns `PROJECT_RELOCATION_CAPABILITIES`.
+
+`sidebar/preferences/get(true)` returns `{ preferences, relocations }`. The
+renderer applies pending moves in order; `sidebar/preferences/set` writes its
+`projectRelocationSequence` with the layout before Main acknowledges any moves.
+The no-argument get continues to return the backup alone.
+
+The primary path is the default builtin-tool workspace. The runtime
 advertises all registered roots; an absolute path under an additional root is
 canonicalized and executed against that root, while arbitrary external paths
 still require the ordinary permission flow.
-roots; an absolute path under an additional root is canonicalized and executed
-against that root, while arbitrary external paths still require the ordinary
-permission flow.
 
 ## 4. Common Response Envelope
 
@@ -626,6 +637,11 @@ type QueuedTurnSummary = {
 
 `push` returns `AGENT_BUSY` with `queueFull` once a session holds eight
 entries and `IDEMPOTENCY_CONFLICT` when a key is reused with other input.
+A saved-line attachment may carry `lineLabelStart`, the UTF-16 offset of its
+display label in `content`. The Host retains it for the queue editor only; it
+does not affect file authorization, model input, or transcript attachments.
+Older entries omit the field; if their label placement is ambiguous, editing
+preserves the existing text and adds the attachment as a separate chip.
 `entries` arrive in delivery order: promoted entries first in ascending
 `priority` (the order they were promoted), then every remaining entry by
 `position`. `prioritize` appends an entry to the end of that priority block
@@ -809,6 +825,19 @@ Compaction is always inline: `compaction_start` keeps the run busy, a manual
 operation settles on its matching `compaction_end`, and threshold/overflow
 compaction stays inside the active agent run. There is no pre-computed phase to
 distinguish (D203).
+
+If a Desktop-managed turn loses the sidecar, Main uses the existing
+`message_end` and `error` events with the affected turn id. It sends any
+recovered reply before the terminal event. If the process exits while a prompt
+is still being prepared, Main dispatches it once to the configured replacement,
+not the retired process. A prompt already dispatched with a durable user
+message acknowledges that same turn even if the transport dies before its
+response; the recovery event supplies the single terminal result. Stop binds to
+the pending prompt even if its durable turn ID is not known yet. An in-flight
+`agent/abort` that loses its transport after recording Stop returns
+`{ ok: true, aborted: true, settledByCrash: true }`; the terminal `TURN_ABORTED`
+event has already handled renderer settlement, so the response must not
+settle a potentially newer turn again.
 
 `compaction_end.mark` is present whenever a checkpoint was installed. It is the
 renderer's whole view of that compaction: `id`, the `throughMessageId` anchor the
@@ -1218,7 +1247,11 @@ at a guessed position. The kept prefix never crosses the JSON-RPC pipe
 is only correct when the caller holds the entire history: a renderer showing a
 bounded window addresses different messages than the transcript does.
 `agent/prompt` itself loads only a bounded `session.get` for launch
-configuration.
+configuration. A local Plan revision supplies `revisionOfProposalId`.
+Both this launch snapshot and the stored session at `session.beginTurn` must
+still be in Plan mode, and the rejected proposal must belong to the latest turn in this session. A mismatch returns `CONFLICT` without dispatching the
+revision. Revision text is not expanded as MCP commands, templates, or mentions.
+Native and remote sessions do not accept this option.
 
 
 `session/fork` is a protocol-v5 channel that creates an independent
@@ -1955,6 +1988,14 @@ Renderer IPC kept for the Plan-safe preview facade and URL fallback:
 
 - `browser/openExternal({url?})` — allowlisted http(s)/mailto, or the current
   guest URL when omitted
+- The bundled `pi.file-manager/manager` view at `0.9.1-pi.5` advertises
+  `positionedFileManager: true` in addition to `sessionFileManager: true`.
+  Its opaque location may contain `pi-file-open:v1:` followed by URI-encoded
+  JSON with `version: 1`, a unique `requestId` (1–128 characters), a nonempty
+  `path` and optional positive, one-based integer `line` and `column`. A column
+  requires a line. The encoded location is limited to 8192 characters.
+  Unversioned paths remain literal outside the reserved namespace. The
+  `-pi.4` view retains session isolation without positioned requests.
 - Renderer plugin-view open/close requests may carry `sessionId` and `tabId`.
   Open binds the resource tab after checking the plugin contribution and scope;
   close releases only that tab's retained page (or the session's pages when no
@@ -2390,20 +2431,30 @@ cannot be replayed. The returned `ComposerPastedFile` records are the only
 paths the renderer stores or dispatches, so a picker selection cannot leave an
 external source path in the prompt or bypass the attachment-root boundary.
 
-For native clipboard files, `reference: true` consumes the same one-shot token
-but registers metadata instead of copying bytes. Main requires a local project,
-stores a durable UUID selection record, and returns the canonical original path,
-name, MIME, exact byte size and additive `localReference` id. Only the main window
-may invoke this flow. Ordinary file-only and mixed file/folder clipboard lists
-both use it; no `File.arrayBuffer()` is needed and transfer byte limits do not
-apply. The 20-item clipboard limit remains. Screenshots/generated payloads use
-`pasteFiles`; picker imports without `reference` retain the copy behavior above.
+For native clipboard files, `reference: true` consumes the same one-shot token.
+Raster image files (not SVG) that fit the import bounds above (64 MiB per file,
+128 MiB and 20 files per batch, counted in paste order) are copied into session
+scratch exactly like picker imports and returned as `kind: "image"` without
+`localReference`; they do not require a local project. Main checks the opened file
+against the native selection before reading its bounded bytes. The attachment keeps the
+original display name even if the scratch filename must be shortened. Metadata-only
+references follow the canonical path across atomic saves. A failed mixed paste
+discards the new copies and reference records from that batch. Every other file,
+including images beyond those bounds, registers metadata instead of copying
+bytes: main requires a local project, stores a durable UUID selection record,
+and returns the canonical original path, name, MIME, exact byte size and
+additive `localReference` id. Results keep the clipboard order. Only the main
+window may invoke this flow. Ordinary file-only and mixed file/folder clipboard
+lists both use it; no `File.arrayBuffer()` is needed and transfer byte limits do
+not apply to references. The 20-item clipboard limit remains.
+Screenshots/generated payloads use `pasteFiles`; picker imports without
+`reference` retain the copy behavior above.
 
 Drafts, queue entries and message attachments retain `localReference` and `size`.
 On dispatch, main matches the id/path to the selection record and current local
 project, rejects missing files or canonical-target changes, and refreshes size.
 The Agent receives path and byte size as reference context. No referenced file
-or image contents are read, hashed, snapshotted or uploaded by dispatch; normal
+contents are read, hashed, snapshotted or uploaded by dispatch; normal
 tool access policy governs subsequent reads, including outside-project approval.
 Input history can restore the live reference into another session in the same
 project. Original contents can change and the reference can become unavailable.
@@ -2658,6 +2709,13 @@ may carry `source: "desktop" | "pi-native"`, capability flags, and a stable
 compatibility. `session/get`, `session/open`, `session/fork`, `agent/prompt`,
 `agent/stop`, and `agent/abort` route opaque `native-pi:` ids to the Node
 sidecar. Native file paths never enter renderer payloads.
+
+The sidecar publishes one `agent_start` for the native turn ID as it accepts the
+prompt, before SDK preparation can block. Sidecar loss settles that turn in the
+renderer without writing to the Desktop ledger or the native JSONL. A new prompt
+waits for an in-progress sidecar restart. An idle native session reopens from
+entries already committed by the Pi runtime, not the provisional stream or
+crash notice retained by the renderer.
 
 Native rename/delete/move/revision/configuration/scratch/Plan/Goal/queue/
 collaboration operations return an explicit unsupported/invalid-argument error.

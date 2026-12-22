@@ -12,6 +12,12 @@ It combines:
 - user-extensible plugins
 - standalone MCP servers, Skills, and Subagents
 
+The Pie Code edition is an offline coding workbench. It keeps local projects,
+sessions, Agent, Plan, Goal, and manually configured model and MCP services.
+Voice, scheduled tasks, and desktop control are not offered in the first
+edition. Agent cannot manage scheduled tasks; imported jobs do not run and
+their records and settings remain intact.
+
 ## 2. Target users
 
 ### Primary
@@ -142,4 +148,4 @@ the internal `page = "chat"` route value; that value is not an operating mode.
 | macOS Apple Silicon | Published | Primary development and acceptance platform; signing/notarization remains credential-gated |
 | macOS Intel | Published | Native x64 DMG/ZIP release lane; signing/notarization remains credential-gated |
 | Windows x64 | Published | NSIS installer, portable ZIP, and in-app update lane for NSIS; native qualification continues |
-| Linux x64 and arm64 | Published | AppImage, deb, and rpm packages; AppImage update lane; glibc 2.35+ (Ubuntu 22.04, Debian 12, Fedora 36+); native qualification continues |
+| Linux x64 and arm64 | Published | AppImage, deb, and rpm packages; AppImage update lane; host-core requires glibc 2.31+; native qualification continues |

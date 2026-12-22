@@ -3,6 +3,158 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Packaging, boot, hardening, storage, configuration sync, power, and platform integration.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PIE-CODE-offline-workbench
+
+- **Preconditions:** Built desktop, Host binary, and an isolated app profile.
+- **Steps:** Run `pnpm test:e2e:pie-code-offline`. Boot with only local fixture
+  services and a rejecting proxy. Load the bundled catalog, exercise disabled
+  channels, open a local project, discover models, and send a prompt using a
+  manually entered model ID. Have the agent read a project file before any MCP
+  is configured. Open Plugins and Add Provider, then edit and save an existing
+  intranet provider with a known vendor identity. In Settings → MCP, add the
+  local HTTP fixture and test the connection. Return to the project session,
+  select the MCP tool with its slash command, and approve the call in Ask mode.
+- **Expected:** The file reaches the model without any MCP traffic. The MCP
+  editor discovers the tool, the endpoint receives no call before approval and
+  one call after it, and the result reaches both the transcript and the model.
+  No default outbound request reaches the rejecting proxy or the market
+  sentinel. The desktop shows installed plugins and the custom provider option;
+  the existing intranet URL and key stay with the local service. Agent and Host
+  do not offer scheduled tools, and a stale call is denied without changing the
+  saved task. A separate request confirms the proxy detects blocked traffic.
+- **Qualification:** The fixture covers the desktop integration with local test
+  endpoints. Qualify actual intranet models and MCP services, process-tree
+  network traffic, and package upgrades on the
+  [isolated ARM64 Kylin image](../kylin-arm64-offline-install.md).
+
+## E2E-PIE-OFFICE-WORD: Offline Word on Kylin ARM64
+
+- **Preconditions**: Install the inspected ARM64 DEB on Kylin V10 SP1 with
+  no public route, no CheeseAgent, a clean app profile, and a loopback model.
+  Link an unmodified user docx Skill from its ordinary user Skill directory.
+- **Steps**: Discover the Skill through Agent → Skills. Verify Office Runtime
+  starts off, then enable it in Extensions. Check ordinary Bash in an
+  unbound session and compare the system terminal. Select both case-variant
+  folders in the Extensions project picker, then switch which one is selected
+  and check ordinary Bash in both. Switch back to Everywhere, check both
+  projects, then narrow to the Word project again. Restart, select each project
+  in the sidebar and use New Task. Verify the new chats belong to those projects.
+  In the unselected and unbound chats, load the Skill and check Bash in the same
+  turn. In the selected project, check ordinary Bash, deny one
+  Bash write, then load the linked docx Skill and
+  approve its original commands to extract text, generate an editable document
+  and save an edited copy. Use Chinese file names with spaces. Disable the
+  extension and check Bash in the existing session, then in a new session in the
+  same project after restarting.
+- **Expected**: The normal permissions hold before any write. The selected
+  scope survives restart. Bash uses packaged tools only where enabled; outside
+  the scope and in the system terminal, `PATH` and `NODE_PATH` match the
+  disabled baseline. Both output files read back.
+  The source document, Skill files and link targets are unchanged, with no new
+  Python cache files. The disabled extension leaves the user Skill available.
+  Repeat for both the published 0.23.0 DEB and the earlier 0.23.1 candidate
+  with the old extension enabled for one project. Reuse the isolated home
+  and package installation through each upgrade. The managed storage
+  locations, browser state, non-default theme, existing project file,
+  completed conversation and user Skill survive in place. The old extension
+  disappears and the new runtime starts off with its default scope. The
+  runbook's separate loopback fixture compares the same remote Bash path
+  before and after enabling Office Runtime locally.
+- **Specs linked**: [Kylin acceptance runbook](../kylin-arm64-offline-install.md#office-runtime-and-a-self-installed-word-skill).
+- **Acceptance criterion**: A, C, E, G, Quality.
+- **Milestone**: M6+ (Pie Code 0.23.1).
+- **Status**: Automated by `node scripts/e2e-offline-office.mjs`. Record
+  results against the exact Debian artifact. The superseded built-in Office
+  scenarios do not qualify self-installed Excel, PowerPoint, PDF, or WX Skills.
+
+## E2E-PIE-OFFICE-PPTX: Offline PowerPoint on Kylin ARM64
+
+- **Preconditions**: Install the inspected ARM64 DEB on Kylin V10 SP1 with
+  only loopback networking, no CheeseAgent or additional system packages, and
+  a clean app profile. Supply the complete, unmodified user `pptx` Skill.
+- **Steps**: Run `node scripts/e2e-offline-office.mjs --pptx` with
+  `PI_CODE_E2E_APP_BIN` and `PI_CODE_E2E_PPTX_SKILL` set to the installed
+  binary and standalone Skill folder. Enable Office Runtime from Extensions,
+  find and load the Skill, deny one Bash write, then approve the real workflow.
+  Extract the two-slide source with MarkItDown, run the Skill's thumbnail
+  script, create editable text slides with PptxGenJS, and use the Skill's
+  unpack, clean, and pack scripts to save a first-slide edit to a new file.
+- **Expected**: The modules and rendering commands resolve from the bundled
+  runtime. No denied output appears. Both new files contain editable text and
+  keep the second slide in order. The source presentation and Skill files are
+  unchanged. All presentation names contain Chinese and a space.
+- **Specs linked**: [Kylin acceptance runbook](../kylin-arm64-offline-install.md).
+- **Acceptance criterion**: A, C, E, G, Quality.
+- **Milestone**: M6+ (Pie Code 0.23.1).
+- **Status**: Automated scenario; qualification requires a run against the
+  exact installed release candidate and its approved dependencies.
+
+## E2E-PIE-OFFICE-XLSX: Offline Excel on Kylin ARM64
+
+- **Preconditions**: Install the inspected ARM64 DEB on Kylin V10 SP1 with
+  only loopback networking, no CheeseAgent or additional system packages, and
+  a clean app profile. Supply the complete, unmodified user `xlsx` Skill.
+- **Steps**: Run `node scripts/e2e-offline-office.mjs --xlsx` with
+  `PI_CODE_E2E_APP_BIN` and `PI_CODE_E2E_XLSX_SKILL`. Enable Office Runtime
+  from Extensions. Deny a Bash write, then approve the local workflow: load
+  the Skill, analyze the source with pandas, and create and save a copy using
+  openpyxl. Approve the original `python scripts/recalc.py` workflow for each
+  output without setting a LibreOffice profile or using a different command.
+- **Expected**: No denied output is written. The two-sheet workbooks have
+  Chinese names with spaces. Their formulas, untouched sheet and sample
+  styles survive. Formula caches are empty before the explicit recalc;
+  independent readback returns 250 and 260 afterward. The original workbook,
+  user Skill and the usual LibreOffice profile are unchanged.
+- **Specs linked**: [Kylin acceptance runbook](../kylin-arm64-offline-install.md#self-installed-excel-skill).
+- **Acceptance criterion**: A, C, E, G, Quality.
+- **Milestone**: M6+ (Pie Code 0.23.1).
+- **Status**: Automated scenario; record the result against the exact
+  installed build. Skill JSON reporting success alone does not qualify.
+
+## E2E-PIE-OFFICE-PDF: Offline PDF and Office export on Kylin ARM64
+
+- **Preconditions**: The inspected Debian package is installed on Kylin V10
+  SP1 with a clean profile, loopback-only networking, no CheeseAgent, and
+  the standalone, unmodified user `pdf` Skill.
+- **Steps**: Enable Office Runtime and run `e2e-offline-office.mjs --pdf`
+  with a loopback model. Reject a Bash write, load the PDF Skill, and verify
+  it documents both pypdf recipes. Extract text and merge two PDFs in reverse
+  input filename order with approved Bash calls. Export independent DOCX,
+  PPTX and XLSX inputs with the packaged LibreOffice, and read each PDF
+  back in the local Agent session.
+- **Expected**: A rejected call produces no files. The extracted text,
+  exact merged page order and expected Chinese text from all three
+  exported PDFs are readable. Files with Chinese names and spaces work,
+  inputs and the user Skill stay unchanged, and the package carries only
+  the selected runtime dependencies with their licenses.
+- **Specs linked**: [Kylin acceptance runbook](../kylin-arm64-offline-install.md#self-installed-pdf-skill-and-office-export).
+- **Acceptance criterion**: A, C, E, G, Quality.
+- **Milestone**: M6+ (Pie Code 0.23.1).
+- **Status**: Automated scenario; retain results for the exact tested DEB.
+
+## E2E-PIE-OFFICE-WX: Offline WX on Kylin ARM64
+
+- **Preconditions**: The inspected ARM64 DEB is installed on Kylin V10 SP1
+  with loopback-only networking, no CheeseAgent, and a clean profile. Supply
+  a fresh extraction of the original Linux ARM64 WX offline archive with no
+  links to an existing installation.
+- **Steps**: Run `node scripts/e2e-offline-office.mjs --wx` with
+  `PI_CODE_E2E_APP_BIN` and `PI_CODE_E2E_WX_SKILL`. Install WX in the normal
+  user Skill directory, enable Office Runtime, load the Skill, and deny the
+  first Bash write. Approve its original launcher for Markdown and DOCX
+  conversion and for independent review of the source DOCX.
+- **Expected**: Denial leaves files untouched and creates no bootstrap
+  state. On approval, the launcher bootstraps from the user's wheel archive.
+  Both outputs have the expected text and WX style, both conversion audits
+  pass, and the separate review supplies a score and remediation. Originals
+  and supplied Skill files stay unchanged.
+  The inspected package contains no WX Skill, scripts, template or archive.
+- **Specs linked**: [Kylin acceptance runbook](../kylin-arm64-offline-install.md#self-installed-wx-skill).
+- **Acceptance criterion**: A, C, E, G, Quality.
+- **Milestone**: M6+ (Pie Code 0.23.1).
+- **Status**: Automated scenario; retain the harness revision and base with
+  the results for the exact tested DEB.
+
 ## Windows background process snapshot clock
 
 - **Preconditions:** Isolated Windows Host and a synthetic background task.
@@ -201,8 +353,8 @@
 - **Steps**: 1) Run the tag release workflow. 2) Confirm the arm64 lane ran on
   an `aarch64` runner and that the packaged
   `target/release/pi-desktop-host-core` is an AArch64 binary. 3) Inspect the
-  published Release assets for `PI-Desktop-X.Y.Z-linux-arm64.AppImage`,
-  `pi-desktop_X.Y.Z_arm64.deb`, `pi-desktop-X.Y.Z-aarch64.rpm`,
+  published Release assets for `Pie-Code-X.Y.Z-linux-arm64.AppImage`,
+  `pie-code_X.Y.Z_arm64.deb`, `pie-code-X.Y.Z-aarch64.rpm`,
   `PI-Desktop-X.Y.Z-linux-arm64.asar`, and
   `pi-host-X.Y.Z-linux-arm64.tar.gz` with its `.sha256`. 4) Confirm
   `latest-linux.yml` still lists the x64 AppImage while
@@ -226,14 +378,14 @@
   for installation and launch.
 - **Steps**: 1) Build the Linux targets and inspect the RPM with `rpm -qip` and
   `rpm -qpl`. 2) Confirm the package contains the application archive,
-  host-core, `pi-desktop.desktop`, and the 512px `pi-desktop` icon. 3) Confirm
+  host-core, `pie-code.desktop`, and the 512px `pie-code` icon. 3) Confirm
   the RPM has no global `/usr/lib/.build-id` links. 4) Install the RPM on the
-  Fedora KDE/Wayland machine and launch PI-Desktop from its desktop entry.
+  Fedora KDE/Wayland machine and launch Pie Code from its desktop entry.
   5) Inspect the taskbar grouping and the installed desktop entry.
 - **Expected**: The x64 RPM is produced with the documented name and uploads
-  with the release artifacts. Its desktop entry contains `Icon=pi-desktop` and
-  `StartupWMClass=pi-desktop`; the running Wayland window groups with the
-  PI-Desktop launcher and shows its icon instead of a generic Electron icon.
+  with the release artifacts. Its desktop entry contains `Icon=pie-code` and
+  `StartupWMClass=pie-code`; the running Wayland window groups with the
+  Pie Code launcher and shows its icon instead of a generic Electron icon.
   The package remains notify-and-link for updates, and the bundled Electron
   binaries do not create global build-id links.
 - **Specs linked**: `01-product/01-product-scope.md`,
@@ -243,6 +395,15 @@
 - **Status**: Unit/source-contract covered (`auto-update.test.mjs`,
   `development-branding.test.mjs`, `ci-workflow.test.mjs`); Fedora KDE/Wayland
   installation remains runner validation
+
+## E2E-PIE-003: Pie Code and PI-Desktop coexist on Kylin
+
+- **Status**: Draft
+- **Milestone**: M6+
+- **Steps and expected results**: Run steps 5 and 6 of the
+  [Kylin acceptance procedure](../kylin-arm64-offline-install.md).
+- **Acceptance**: Both apps can run and restart with separate default
+  profiles. The Pie Code name, icon and both theme palettes are legible.
 
 ## E2E-196a: Unsigned macOS debug lane
 
@@ -534,16 +695,15 @@
 - **Status**: Unit-covered (`main-process-errors.test.mjs`); packaged Windows
   proxy journey Documented
 
-## E2E-195: Linux glibc below 2.35 names supported distros
+## E2E-195: Linux glibc below 2.31 reports the minimum version
 
 - **Preconditions**: Linux x64 or arm64 packaged app; the machine glibc is older than
-  2.35 (for example Ubuntu 20.04 / Debian 11 / Fedora 35), or a test doubles
-  `process.report` to `2.31`.
+  2.31, or a test doubles `process.report` to `2.30`.
 - **Steps**: 1) Launch the AppImage, deb, or rpm. 2) Observe the main window and
   fatal banner. 3) Confirm host-core is not restarted in a loop.
 - **Expected**: Electron still opens. There is no uncaught `write EPIPE`
-  dialog. The fatal banner says the build needs glibc 2.35 or newer and names
-  Ubuntu 22.04, Debian 12, and Fedora 36+. Restart supervision does not spin.
+  dialog. The fatal banner states the glibc 2.31 minimum. Restart supervision
+  does not spin.
   A host-core binary whose symbols need glibc 2.39 fails
   `scripts/check-linux-host-glibc.mjs`.
 - **Specs linked**: `03-runtime/07-process-model.md`,

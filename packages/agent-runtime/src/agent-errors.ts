@@ -628,6 +628,9 @@ export function classifyAgentError(err: unknown): ClassifiedAgentError {
     // about it (#2494).
     return result("CONTEXT_COMPACTION_FAILED", false, { origin: "local" });
   }
+  if (providerCode === ErrorCodes.FILE_LINE_REFERENCE_TOO_LARGE) {
+    return result(ErrorCodes.FILE_LINE_REFERENCE_TOO_LARGE, false, { origin: "local" });
+  }
   // Network failures never carry an HTTP status; probe before status logic so
   // "fetch failed" causes don't fall through to the generic bucket. The cause
   // chain is summarized as a coarse category plus the transport errno, so the

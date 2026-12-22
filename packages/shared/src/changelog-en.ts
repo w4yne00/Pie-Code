@@ -3,18 +3,24 @@ import type { ChangelogEntry } from "./changelog.js";
 export const enEntries: ChangelogEntry[] = [
   {
     version: "0.24.0",
-    date: "2026-11-20",
     highlights: [
-      "On a fresh install, session titles are generated automatically by the bundled Official enhancements plugin; suggestions, draft enhancement and AI memory stay off until you turn them on.",
-      "New task now starts a temporary chat outside any project, and conversations can move between projects or back to Temporary chat.",
-      "On the empty home, click the project name or \"temporarily\" in the title to switch projects; the project-free destination is now called Temporary chat everywhere.",
-      "Optionally let finished background commands report their results and resume an idle conversation after the turn has ended; this is off by default.",
-      "Plugins can add entries to the transcript's right-click menu to send selected text to a docked view, and can offer suggestions and limited context for the conversation.",
-      "Progress notes from OpenAI Responses models stay in the turn's process, in their original order, instead of mixing into the reply, also after reopening a session; Copy latest answer copies only the answer.",
-      "Custom OpenAI-compatible endpoints keep their prompt cache across turns, avoiding long waits before the first token in long conversations.",
-      "Persian, Arabic and other right-to-left paragraphs that begin with an English word now display in the correct direction.",
-      "The File Manager plugin 0.9.1 shows inline Markdown images safely and previews spreadsheets read-only.",
-      "Fixed forking from older replies loaded from history, config sync failing repeatedly after a record was deleted on one side, clipped model names in Settings, the work-panel toggle covering conversation Search, and tool definitions rejected by some Responses endpoints.",
+      "Sessions recover more reliably after interruptions.",
+      "Saved models honor their configured context limits.",
+      "Manually configured intranet MCP servers can reconnect after an outage.",
+      "Undo edits on the last line of the composer.",
+      "Paste screenshots as image attachments.",
+      "Request changes to a plan awaiting approval.",
+      "Quote selected lines from saved files.",
+    ],
+  },
+  {
+    version: "0.23.1",
+    date: "2026-11-25",
+    highlights: [
+      "On Kylin ARM64, install your Word Skill in Agent → Skills and enable Office Runtime in Extensions to create, read, and edit copies of Word documents offline.",
+      "On Kylin ARM64, your own PowerPoint Skill can now extract text, render thumbnails, create editable presentations, and save edits to a copy offline with Office Runtime.",
+      "On Kylin ARM64, use your own Excel Skill with Office Runtime to analyze, create, save copies of, and recalculate workbooks offline.",
+      "On Kylin ARM64, use your own PDF Skill to extract text and merge PDFs offline. Office Runtime can also export Word, PowerPoint, and Excel files to PDF.",
     ],
   },
   {

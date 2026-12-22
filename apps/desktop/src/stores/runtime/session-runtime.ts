@@ -12,6 +12,7 @@ import {
   mergeLiveSessionMessages,
   projectMessageEnd,
   removeLiveSessionMessage,
+  settleTranscriptAfterError,
   upsertLiveSessionMessage,
 } from "../../lib/session-transcript";
 import { getSessionMessageSnapshot, getSessionToolMessagePositions } from "../../lib/session-transcript-updates";
@@ -58,6 +59,7 @@ export type SessionRuntime = {
   readonly sessionConfigurationFlushes: Map<string, Promise<void>>;
   readonly sessionModeSelections: Map<string, number>;
   beginNavigationIntent: () => number;
+  currentNavigationIntent: () => number;
   navigationIntentIsCurrent: (intent: number) => boolean;
   newSessionScopeKey: (projectPath?: string | null) => string;
   latestSessionInScope: (
@@ -92,7 +94,10 @@ export type SessionRuntime = {
     next: SessionConfiguration,
   ) => SessionConfiguration;
   queueWorkspaceAlignment: <T>(task: () => Promise<T>) => Promise<T>;
+  trackSessionInventory: () => { removed: ReadonlySet<string>; finish: () => void };
+  recordSessionRemoval: (id: string) => void;
   beginSessionSelection: (id: string, intent: number) => SessionSelection;
+  discardSessionReads: (id: string) => void;
   isCurrentSessionSelection: (selection: SessionSelection) => boolean;
   isSessionSelectionPending: (sessionId: string) => boolean;
   clearSessionSelection: (selection: SessionSelection) => void;
@@ -137,6 +142,7 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
   const sessionConfigurationFlushes = new Map<string, Promise<void>>();
   const sessionModeSelections = new Map<string, number>();
   const sessionDetailLoads = new Map<string, ReturnType<typeof api.getSession>>();
+  const pendingInventories = new Set<Set<string>>();
   const toolStartsByCallId = new Map<string, ToolStart>();
   const planSyncGenerations = new Map<string, number>();
 
@@ -170,7 +176,7 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
     if (active && options?.messageBefore === undefined) return active;
     const previous = sessionTranscriptCache.get(id);
     const request = api.getSession(id, options).then((detail) => {
-      if (detail.session && options?.messageBefore === undefined) {
+      if (detail.session && sessionDetailLoads.get(id) === request) {
         const state = get();
         const liveMessages =
           sessionTranscriptCache.get(id) ?? state.retainedTranscripts[id];
@@ -359,6 +365,8 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
           : upsertLiveSessionMessage(current, completed);
         break;
       }
+      case "error":
+        return settleTranscriptAfterError(current, event.error.code === "TURN_ABORTED");
       default:
         return current;
     }
@@ -381,6 +389,9 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
       next,
       sessionHistoryCache.get(sessionId) ?? state.sessionHistory[sessionId],
     );
+    if (envelope.event.type === "error" && state.retainedTranscripts[sessionId]) {
+      set((current) => recordPaneTranscript(current, sessionId, next));
+    }
   }
 
   function queueWorkspaceAlignment<T>(task: () => Promise<T>): Promise<T> {
@@ -411,6 +422,7 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
     sessionConfigurationFlushes,
     sessionModeSelections,
     beginNavigationIntent: () => navigationIntents.begin(),
+    currentNavigationIntent: () => navigationIntents.snapshot(),
     navigationIntentIsCurrent: (intent) => navigationIntents.isCurrent(intent),
     newSessionScopeKey: (projectPath) =>
       normalizeProjectPath(projectPath) ?? "<temporary>",
@@ -450,10 +462,22 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
       return merged as SessionConfiguration;
     },
     queueWorkspaceAlignment,
+    trackSessionInventory: () => {
+      const removed = new Set<string>();
+      pendingInventories.add(removed);
+      return { removed, finish: () => { pendingInventories.delete(removed); } };
+    },
+    recordSessionRemoval: (id) => {
+      for (const removed of pendingInventories) removed.add(id);
+    },
     beginSessionSelection: (id, intent) => {
       const selection = { id, intent };
       pendingSessionSelection = selection;
       return selection;
+    },
+    discardSessionReads: (id) => {
+      if (pendingSessionSelection?.id === id) pendingSessionSelection = null;
+      sessionDetailLoads.delete(id);
     },
     isCurrentSessionSelection: (selection) =>
       pendingSessionSelection === selection,

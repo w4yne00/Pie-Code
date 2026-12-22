@@ -3,6 +3,26 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Visual shell scenarios (US-UI), sidebar, settings, task dock, and work panel.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PROJECT-FILE-MANAGER-TAB — A shared entry without a shared dock (#57)
+
+- **Preconditions:** Isolated Electron profile with two projects, at least two
+  sessions in one project, and two project folders containing same-name files.
+- **Steps:** Leave Review selected and the dock collapsed in B. Open File Manager
+  from A's launcher, return to B, and close the inherited entry there. Close A's
+  entry too, then open a new session in the project and one in the other project.
+  Edit a file in A; open its namesake from another folder in B. Switch projects,
+  close and reopen A's tab, and save. Delete B's session.
+- **Expected:** Inheritance only adds a tab; it opens neither the dock nor the
+  editor and leaves Review or the empty launcher in place. B stays opted out
+  after closing; fresh sessions in the original project receive the tab. A's
+  editor retains its draft on return and writes only its own file. Deleting B
+  releases its page without changing A's.
+- **Entry:** `node scripts/e2e-project-file-manager-tab.mjs` and
+  `pnpm test:e2e:file-manager-theme`.
+- **Specs:** `04-ux/08-component-spec.md`, `04-ux/09-interaction-patterns.md`.
+- **Acceptance:** Session-local panel and editor state; writes target the selected folder.
+- **Milestone:** Maintenance. **Status:** Automated.
+
 ## E2E-SIDEBAR-upgrade-layout-recovery
 
 - In an isolated profile, retain two synthetic Projects and organize metadata.
@@ -258,16 +278,17 @@
   native focus reveal, hit targets, and open/close user paths in
   `node scripts/e2e-work-panel-launcher-overflow.mjs`; full UI scenario Draft
 
-## E2E-060b: Neutral gray accent across chrome
+## E2E-060b: Pie Code accent across chrome
 
 - **Preconditions**: App running in dark and light themes; plugins page and a
   chat with markdown links/blockquotes available.
 - **Steps**: 1) Inspect focus rings, primary buttons, toggles, selected
-  session ring, plugin market primary CTAs. 2) Open an assistant answer with
+  session ring, plugin market primary CTAs, and Tab into the Settings search.
+  2) Open an assistant answer with
   links and a blockquote. 3) Switch theme and re-check.
-- **Expected**: No blue brand accent remains. Interactive accent, markdown
-  links/rules, and plugin primary actions resolve through the neutral gray
-  accent tokens (`white/gray` dark, dark-ink light). The plugins
+- **Expected**: Interactive accent, markdown links/rules, and plugin primary
+  actions use coral in dark mode and deeper coral in light mode. A solid
+  coral outline marks keyboard focus on the Settings search. The plugins
   installed/market UI (tabs, search, cards, permission modal, and primary /
   secondary buttons) uses only `--ds-*` tokens with no blue-slate fallbacks in
   either theme; button surfaces and ink remain visible in dark mode. Semantic
@@ -598,10 +619,8 @@
   Windows/Linux render the canonical 20px logo beside the 15px shell name; the
   complete brand has a localized Home accessible name, visible hover/focus
   feedback, and returns the main pane to chat without clearing the active
-  conversation or workspace. The logo itself is theme-aware: light mode shows
-  `src/assets/brand/logo-light.png`,
-  dark mode shows `src/assets/brand/logo-dark.png`, swapping live with
-  `data-theme` (no reload).
+  conversation or workspace. Both themes use the same Pie Code mark from
+  `src/assets/brand/logo.png`.
 - **Specs linked**: `04-ux/01-ui-ia.md`, `04-ux/07-ui-design-system.md`,
   `04-ux/08-component-spec.md`
 - **Acceptance**: Quality
@@ -850,6 +869,11 @@
   9. With the animation present, relaunch under `prefers-reduced-motion: reduce`, then reload the renderer, then close the window and reopen it from the tray or Dock.
 - **Expected**:
   - Before ready: full-window splash with brand mark, shell name, tagline, and accessible starting status (`data-testid="startup-splash"`).
+  - In Pie Code, the splash shows “Ars longa, vita brevis.” in every app language, matching About and release notes.
+  - In offline Pie Code, open Settings → Info → Release notes, then repeat after
+    changing the interface language in Appearance. The local notes load and the
+    subtitle stays in Latin; online updates remain disabled. Covered by
+    `pnpm test:e2e:pie-code-offline` in English and Simplified Chinese.
   - After ready: splash exits with a short fade (or instantly under reduced motion) and the main shell (or settings page) is interactive underneath.
   - If the initial state never arrives, the splash is replaced rather than held: the boot surface gains logs, diagnostics, and quit at 30s (`STARTUP_SLOW_HINT_MS`) without reporting a failure, and at 180s (`STARTUP_STALLED_MS`) becomes the recovery surface, which also offers a retry (`data-testid="startup-recovery"`); every action works without a backend, the renderer-drawn window controls stay above the surface on Windows/Linux, and quit goes through `pi-desktop/app/quit`.
   - On macOS the splash uses the same glass tint and sheen as the sidebar over native `sidebar` vibrancy; the mounted shell stays hidden until the splash exit fade, then cross-fades in. Other platforms keep the opaque `--ds-bg-primary` fill.
@@ -875,7 +899,7 @@
 - **Acceptance**: A (app startup), Quality
 - **Milestone**: M5
 
-## E2E-099: Brand logo follows the active theme
+## E2E-099: Brand and mascot stay legible across themes
 - **Status**: Draft
 - **Priority**: P3
 - **Covers**: Quality / US-UI shell polish
@@ -889,9 +913,9 @@
   4. Re-inspect the same surfaces without reloading.
   5. Switch back to light and re-inspect.
 - **Expected**:
-  - Light and dark mode render `src/assets/brand/logo-light.png` /
-    `src/assets/brand/logo-dark.png`
-    live in the sidebar and startup splash without a window reload.
+  - Both themes render the Pie Code logo from `src/assets/brand/logo.png` in
+    the sidebar and startup splash. Primary buttons, selected items, and
+    keyboard focus use the coral accent with enough contrast for each theme.
   - The empty-home hero renders the 100px eight-frame mascot GIF for the
     active theme (`home-mascot-light.gif` / `home-mascot-dark.gif`) with a
     short idle hold and a looping wave. Switching theme swaps the pair live

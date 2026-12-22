@@ -192,16 +192,27 @@ export function createSessionSlice({
   const pendingInteractiveRestoreGenerations = new Map<string, number>();
 
   const refreshSessionList = createRefreshCoordinator(async () => {
-    const result = await api.listSessions();
-    set((state) => {
-      const next = result.sessions.map(safeSessionSummary);
-      const active = state.sessions.find((session) => session.id === state.activeSessionId);
-      // A disconnected host may temporarily disappear from inventory; keep the
-      // active identity fail-closed until an authoritative detail/list replaces it.
-      if (active && isRemoteSession(active) && !next.some((session) => session.id === active.id)) next.push(safeSessionSummary(active));
-      return { sessions: decorateSessions(next, state.sessionMeta) };
-    });
-    return result;
+    const inventory = runtime.trackSessionInventory();
+    try {
+      let revision: number;
+      let result: Awaited<ReturnType<typeof api.listSessions>>;
+      do {
+        revision = get().projectRelocationRevision;
+        result = await api.listSessions();
+      } while (revision !== get().projectRelocationRevision);
+      const sessions = result.sessions.filter(({ id }) => !inventory.removed.has(id));
+      set((state) => {
+        const next = sessions.map(safeSessionSummary);
+        const active = state.sessions.find((session) => session.id === state.activeSessionId);
+        // A disconnected host may temporarily disappear from inventory; keep the
+        // active identity fail-closed until an authoritative detail/list replaces it.
+        if (active && isRemoteSession(active) && !next.some((session) => session.id === active.id)) next.push(safeSessionSummary(active));
+        return { sessions: decorateSessions(next, state.sessionMeta) };
+      });
+      return { ...result, sessions };
+    } finally {
+      inventory.finish();
+    }
   });
 
   return {
@@ -407,7 +418,7 @@ export function createSessionSlice({
     },
 
     prefetchSession: async (id) => {
-      if (!id || runtime.sessionTranscriptCache.has(id)) return;
+      if (!id || id.startsWith("native-pi:") || get().deletingSessionIds.has(id) || runtime.sessionTranscriptCache.has(id)) return;
       await runtime.loadSessionDetail(id, {
         messageLimit: 100,
         contentLimit: 64 * 1024,
@@ -415,10 +426,16 @@ export function createSessionSlice({
     },
 
     selectSession: async (id, opts) => {
+      if (get().deletingSessionIds.has(id)) return;
       const intent = opts?.navigationIntent ?? runtime.beginNavigationIntent();
+      if (!runtime.navigationIntentIsCurrent(intent)) return;
       const selection = runtime.beginSessionSelection(id, intent);
+      const selectionIsCurrent = () =>
+        runtime.isCurrentSessionSelection(selection) && runtime.navigationIntentIsCurrent(intent);
       const stateAtStart = get();
+      const native = id.startsWith("native-pi:");
       const runningAtSelection = stateAtStart.runningSessions[id] === true;
+      const canShowCachedTranscript = () => !native || get().runningSessions[id] === true;
       if (runningAtSelection) runtime.liveSessionTranscripts.add(id);
       if (stateAtStart.activeSessionId) {
         runtime.cacheSessionTranscript(
@@ -440,6 +457,7 @@ export function createSessionSlice({
           },
       ) => {
         const record = opts?.record !== false;
+        const historyEntry = opts?.historyEntry;
         const commit = (state: AppState) => ({
           ...(state.activeSessionId === id ? {} : switchWorkPanelSession(state, id)),
           ...retainSessionPane(state, id, messages),
@@ -451,7 +469,10 @@ export function createSessionSlice({
           isRunning: state.runningSessions[id] ?? false,
         });
         if (!record) {
-          set(commit);
+          set((state) => {
+            const index = historyEntry ? state.navStack.indexOf(historyEntry) : -1;
+            return { ...commit(state), ...(index >= 0 ? { navIndex: index } : {}) };
+          });
           return;
         }
         set((state) => {
@@ -468,7 +489,8 @@ export function createSessionSlice({
       };
 
       const alignWorkspace = async (session?: SessionSummary | null) => {
-        if (isRemoteSession(session)) return runtime.navigationIntentIsCurrent(intent);
+        if (!selectionIsCurrent()) return false;
+        if (isRemoteSession(session)) return true;
         const projectPath = session?.projectPath;
         if (projectPath) {
           if (
@@ -480,29 +502,33 @@ export function createSessionSlice({
             const workspace = await get().activateProject(projectPath, {
               navigationIntent: intent,
             });
-            if (!runtime.navigationIntentIsCurrent(intent)) return false;
+            if (!selectionIsCurrent()) return false;
             if (!workspace) throw new Error(i18n.t("errors.workspaceActivationFailed"));
           }
         } else if (get().workspace) {
           await get().clearProject({ navigationIntent: intent });
-          if (!runtime.navigationIntentIsCurrent(intent)) return false;
         }
-        return runtime.navigationIntentIsCurrent(intent);
+        return selectionIsCurrent();
       };
 
       try {
-        if (!runtime.navigationIntentIsCurrent(intent)) return;
         const summary = get().sessions.find((session) => session.id === id);
-        const detailPromise = runtime.loadSessionDetail(id, {
+        const detailOptions = {
           messageLimit: 100,
           contentLimit: 64 * 1024,
-        });
-        let detail: Awaited<typeof detailPromise> | undefined;
+        };
+        // Native history is append-only, with no Desktop outbox. Reopen from
+        // the source, not a pending read or a cached interruption snapshot.
+        const readDetail = () =>
+          native ? api.getSession(id, detailOptions) : runtime.loadSessionDetail(id, detailOptions);
+        const detailPromise = native ? undefined : readDetail();
+        let detail: Awaited<ReturnType<typeof readDetail>> | undefined;
         const retainedMessages =
           runtime.sessionTranscriptCache.get(id) ?? get().retainedTranscripts[id];
-        if (retainedMessages && get().activeSessionId !== id && summary) {
+        if (canShowCachedTranscript() && retainedMessages && get().activeSessionId !== id && summary) {
           commitSelection(retainedMessages, true);
         } else if (
+          canShowCachedTranscript() &&
           summary &&
           get().activeSessionId !== id &&
           sessionIsReusableEmpty(summary, {
@@ -528,8 +554,8 @@ export function createSessionSlice({
             return;
           }
         } else {
-          detail = await detailPromise;
-          if (!runtime.navigationIntentIsCurrent(intent)) return;
+          detail = await (detailPromise ?? readDetail());
+          if (!selectionIsCurrent()) return;
           if (
             !(await runtime.queueWorkspaceAlignment(() =>
               alignWorkspace(detail?.session),
@@ -539,8 +565,9 @@ export function createSessionSlice({
           }
         }
 
+        if (!selectionIsCurrent()) return;
         const cachedMessages = runtime.sessionTranscriptCache.get(id);
-        if (cachedMessages && runtime.navigationIntentIsCurrent(intent)) {
+        if (canShowCachedTranscript() && cachedMessages) {
           runtime.cacheSessionTranscript(
             id,
             cachedMessages,
@@ -553,24 +580,21 @@ export function createSessionSlice({
           );
         }
 
-        detail ??= await detailPromise;
-        if (!runtime.navigationIntentIsCurrent(intent)) return;
+        detail ??= await (detailPromise ?? readDetail());
+        if (!selectionIsCurrent()) return;
         if (detail.session && sessionReadLooksEmpty(detail.session)) {
           // A window read that comes back empty for a session the sidebar
           // counts as having history is not an empty conversation (#795). Ask
           // once more, and if the transcript still reads empty keep whatever
           // the user already has and say so, instead of committing nothing and
           // leaving a blank pane behind.
-          const reread = await runtime.loadSessionDetail(id, {
-            messageLimit: 100,
-            contentLimit: 64 * 1024,
-          });
-          if (!runtime.navigationIntentIsCurrent(intent)) return;
+          const reread = await readDetail();
+          if (!selectionIsCurrent()) return;
           if (reread.session && sessionReadLooksEmpty(reread.session)) {
             const retained =
               runtime.sessionTranscriptCache.get(id) ??
               get().retainedTranscripts[id];
-            if (retained && retained.length > 0) {
+            if (canShowCachedTranscript() && retained && retained.length > 0) {
               commitSelection(retained, true);
             } else {
               get().showToast(i18n.t("chat.sessionTranscriptEmpty"), {
@@ -595,12 +619,14 @@ export function createSessionSlice({
         // window now would revert that edit on screen. loadSessionDetail
         // already refuses to cache such a read, but its baseline predates this
         // selection's own provisional commits, so the caller keeps its own.
+        // Native detail reads never update the cache: any move is a newer
+        // projection, even if the previous turn left live provenance.
         // An entry that vanished (cache eviction) is not an edit.
         const transcriptNow = runtime.sessionTranscriptCache.get(id);
         const supersedingTranscript =
           transcriptNow !== undefined &&
           transcriptNow !== transcriptBeforeAlignment &&
-          !runtime.liveSessionTranscripts.has(id) &&
+          (native || !runtime.liveSessionTranscripts.has(id)) &&
           currentState.runningSessions[id] !== true
             ? transcriptNow
             : undefined;
@@ -608,7 +634,7 @@ export function createSessionSlice({
         const liveMessages =
           (runningAtSelection ||
             currentState.runningSessions[id] === true ||
-            runtime.liveSessionTranscripts.has(id))
+            (!native && runtime.liveSessionTranscripts.has(id)))
             ? currentState.activeSessionId === id
               ? currentState.messages
               : runtime.sessionTranscriptCache.get(id) ??
@@ -761,8 +787,6 @@ export function createSessionSlice({
           if (!runtime.navigationIntentIsCurrent(intent)) return null;
         }
 
-        // The selected empty slot is the New Task reuse candidate even when a
-        // background append made another session newer (#2405).
         if (!isolated) {
           const state = get();
           const selected = state.sessions.find((session) => session.id === state.activeSessionId);

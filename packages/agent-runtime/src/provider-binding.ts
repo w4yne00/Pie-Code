@@ -264,7 +264,7 @@ function providerRequestTransport(provider: RuntimeProviderConfig) {
   return nativeWebSearchTransport({
     apiStyle,
     baseUrl,
-    enabled: provider.modelConfig?.webSearch === true,
+    enabled: process.env.PI_DESKTOP_DISABLE_HOSTED_SEARCH !== "1" && provider.modelConfig?.webSearch === true,
   });
 }
 
@@ -294,9 +294,11 @@ export function copilotRequestHeaders(
   if (provider.vendorKey?.trim().toLowerCase() !== "github-copilot") {
     return undefined;
   }
+  // Tool activation can append a system update after genuine user steering.
+  const messages = context.messages.filter((message) => message.role !== "system");
   return buildCopilotDynamicHeaders({
-    messages: context.messages,
-    hasImages: hasCopilotVisionInput(context.messages),
+    messages,
+    hasImages: hasCopilotVisionInput(messages),
   });
 }
 
@@ -449,6 +451,7 @@ export function buildProviderModel(
     provider: provider.extensionAgentKey ? provider.id : (provider.vendorKey?.trim() || provider.id),
     baseUrl,
     webSearch:
+      process.env.PI_DESKTOP_DISABLE_HOSTED_SEARCH !== "1" &&
       resolveNativeWebSearch({
         wireApi: binding.api,
         modelWebSearch: catalogModel.webSearch,

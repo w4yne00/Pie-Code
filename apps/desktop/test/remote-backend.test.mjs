@@ -8,6 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 
 const { IPC } = await import("@pi-desktop/shared");
+const { RacpError } = await import("@pi-desktop/agent-host");
 const { makeRemoteApprovalRequestId, makeRemoteSessionId } = await import(
   "../electron/main/remote/backend-router.ts"
 );
@@ -174,14 +175,16 @@ test("agentPrompt starts a turn with reject_if_busy and returns the local respon
   });
 });
 
-test("agentPrompt with attachments raises CAPABILITY_UNAVAILABLE without any RACP call", async () => {
+test("agentPrompt refuses attachments and Plan revisions without any RACP call", async () => {
   const { backend, client } = makeBackend();
-  await assert.rejects(
-    backend.invoke(IPC.invoke.agentPrompt, [
-      { sessionId: REMOTE_SESSION_ID, content: "hi", attachments: [{ id: "a" }] },
-    ]),
-    (error) => error.errorCode === "CAPABILITY_UNAVAILABLE",
-  );
+  for (const unsupported of [{ attachments: [{ id: "a" }] }, { revisionOfProposalId: "p1" }]) {
+    await assert.rejects(
+      backend.invoke(IPC.invoke.agentPrompt, [
+        { sessionId: REMOTE_SESSION_ID, content: "hi", ...unsupported },
+      ]),
+      (error) => error.errorCode === "CAPABILITY_UNAVAILABLE",
+    );
+  }
   assert.equal(client.calls.length, 0);
 });
 
@@ -316,6 +319,13 @@ test("sessionGet errors when the host returns no snapshot", async () => {
     backend.invoke(IPC.invoke.sessionGet, [{ id: REMOTE_SESSION_ID }]),
     (error) => error.errorCode === "INTERNAL",
   );
+});
+
+test("a deleted remote transcript returns the same absent result as a local transcript", async () => {
+  const { backend } = makeBackend({
+    "session/attach": () => { throw new RacpError("NOT_FOUND", "Session no longer exists"); },
+  });
+  assert.deepEqual(await backend.invoke(IPC.invoke.sessionGet, [{ id: REMOTE_SESSION_ID }]), { session: null });
 });
 
 test("sessionConfigure forwards only the fields the renderer set", async () => {

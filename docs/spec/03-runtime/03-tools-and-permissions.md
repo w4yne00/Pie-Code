@@ -299,17 +299,22 @@ tools still follow the per-prompt activation and successful-context restoration
 rules above; directory discovery can call `Glob` directly without a
 `ToolSearch` round trip.
 
-The runtime accepts one alias per canonical argument name and folds it away
+The runtime accepts these aliases and folds them into the canonical argument
 before the host sees the call (D273):
 
 | Tool | Canonical | Accepted alias |
 |---|---|---|
-| `Read` / `Write` / `Edit` / `BrowserPreview` | `path` | `file_path` |
+| `Read` / `Write` / `Edit` / `BrowserPreview` | `path` | `file_path`, `filepath`, `filePath`, `filename`, `fileName`, `file` |
 | `Glob` / `Grep` | `pattern` | `query` |
 
-Both spellings are optional in the schema and the runtime requires exactly one;
-a call naming neither fails with `INVALID_ARGUMENT`. When a call carries both,
-the canonical name wins. `Bash.timeout` accepts up to 100000000 in the schema so a
+After schema validation the runtime requires one value for the canonical
+argument. A single spelling or multiple spellings with identical values count
+as one. Missing arguments and conflicting values are rejected before path
+instruction loading, file batch registration, or execution. An Agent turn
+returns the validation message as text, not a structured error code. A conflict
+message names the spellings and tells the model to send only the canonical name.
+
+`Bash.timeout` accepts up to 100000000 in the schema so a
 millisecond value validates: a value above the honoured 21,600-second ceiling
 is read as milliseconds and converted to seconds, then clamped to 21,600
 seconds (D273 / D329). In-range values, including 600 and 1800, are seconds.
@@ -362,8 +367,10 @@ session gets a scratch directory outside the workspace:
 ```
 
 Native disk-file pastes retain main-registered live paths and byte sizes; they
-do not copy or read file contents, including referenced images. Subsequent reads
-use normal tool permissions. See [local file references](../../adr/composer-local-file-references.md).
+do not copy or read file contents. Native image files within the import bounds
+are the exception: they are copied into session scratch like picker imports so
+vision models receive the image. Subsequent reads of referenced files use
+normal tool permissions. See [local file references](../../adr/composer-local-file-references.md).
 
 Generated clipboard files and images pasted into the composer are materialized by
 Electron main below `<data_dir>/scratch/<sessionId>/pasted/` before their
@@ -412,10 +419,13 @@ as binary content.
   event carries `sessionId`; the selected foreground workspace is never used
   for a background preview.
 - **Lifecycle.** Created lazily on the first `Write`/`Edit`/`Bash` or
-  composer clipboard paste of a session. Deleted with `session.delete`. A
-  startup sweep removes scratch dirs whose session no longer exists and dirs
-  untouched for over 7 days (crash/force-quit fallback; no scheduled job
-  needed).
+  composer clipboard paste of a session. After the session record is deleted,
+  the Host detaches its scratch directory within the same scratch root. A
+  background worker removes the detached directories one at a time without the
+  shared Host lock. The deletion response acknowledges the session record, not
+  the completion of disk cleanup. Cleanup failures are logged with the path and
+  error. On startup the Host retries leftovers and retires orphaned or more than
+  seven-day-old scratch directories without waiting for recursive removal.
 - A project switch does not redirect or cancel a background session's tools;
   sessions A and B remain sandboxed to projects A and B respectively.
 - A Temporary/path-less session uses only its own scratch directory as its

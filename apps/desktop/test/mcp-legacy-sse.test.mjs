@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer } from "node:http";
-import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 import { McpServerClient, describeMcpContent } from "../electron/main/plugin-mcp.ts";
 import { UserMcpRuntime } from "../electron/main/user-mcp.ts";
@@ -13,11 +11,7 @@ import { UserMcpRuntime } from "../electron/main/user-mcp.ts";
  * #2528): `GET <url>` opens the event stream and announces a message endpoint;
  * `POST <url>` is not routed, so a streamable-HTTP client gets 405.
  */
-async function startLegacySseServer(t, {
-  postStatus = 405,
-  endpoint = "/messages?session=abc",
-  holdEndpoint = false,
-} = {}) {
+async function startLegacySseServer(t, { postStatus = 405, eol = "\n", endpoint = "/messages?session=abc", callReply, holdEndpoint = false } = {}) {
   const posts = [];
   const streams = new Set();
   let announceEndpoint = () => {};
@@ -30,8 +24,8 @@ async function startLegacySseServer(t, {
     if (path === "/mcp" && req.method === "GET") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
       res.on("error", () => {});
-      res.write(": connected\n\n");
-      announceEndpoint = () => res.write(`event: endpoint\ndata: ${endpoint}\n\n`);
+      res.write(": connected\n\n".replaceAll("\n", eol));
+      announceEndpoint = () => res.write(`event: endpoint\ndata: ${endpoint}\n\n`.replaceAll("\n", eol));
       if (!holdEndpoint) announceEndpoint();
       streams.add({ req, res });
       signalStreamOpened();
@@ -61,8 +55,10 @@ async function startLegacySseServer(t, {
         } else if (message.method === "tools/call") {
           result = { content: [{ type: "text", text: `echo:${req.headers.authorization}` }] };
         }
-        const payload = `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: message.id, result })}\n\n`;
-        for (const entry of streams) entry.res.write(payload);
+        const reply = message.method === "tools/call" && callReply !== undefined
+          ? callReply : JSON.stringify({ jsonrpc: "2.0", id: message.id, result });
+        const payload = `event: message\ndata: ${reply}\n\n`;
+        for (const entry of streams) entry.res.write(payload.replaceAll("\n", eol));
       });
       return;
     }
@@ -87,13 +83,14 @@ async function startLegacySseServer(t, {
   };
 }
 
-function client(url, values = {}) {
+function client(url, values = {}, options = {}) {
   return new McpServerClient({
-    rootPath: mkdtempSync(join(tmpdir(), "pi-mcp-sse-")),
+    rootPath: tmpdir(),
     server: { id: "legacy", transport: "http", url },
     values,
     connectTimeoutMs: 5_000,
     callTimeoutMs: 5_000,
+    ...options,
   });
 }
 
@@ -113,7 +110,7 @@ async function settlesWithin(promise, timeoutMs, message) {
 
 for (const status of [405, 404, 400]) {
   test(`an http server that answers POST with ${status} falls back to the legacy SSE transport`, async (t) => {
-    const { url, posts } = await startLegacySseServer(t, { postStatus: status });
+    const { url, posts } = await startLegacySseServer(t, { postStatus: status, eol: status === 400 ? "\r" : status === 404 ? "\r\n" : "\n" });
     const mcp = client(url, { authorization: "Bearer secret" });
     t.after(() => mcp.close());
 
@@ -129,17 +126,27 @@ for (const status of [405, 404, 400]) {
   });
 }
 
-test("closing a legacy SSE client ends its event stream", async (t) => {
+test("closing a legacy SSE client ends its event stream", { timeout: 5_000 }, async (t) => {
   const { url, streams } = await startLegacySseServer(t);
   const mcp = client(url);
   await mcp.connect();
   assert.equal(streams.size, 1);
+  const closed = new Promise((resolve) => [...streams][0].req.once("close", resolve));
   mcp.close();
-  for (let i = 0; i < 50 && streams.size > 0; i += 1) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
+  await closed;
   assert.equal(streams.size, 0);
 });
+
+for (const callReply of ["invalid sensitive response", "null"]) {
+  test(`invalid legacy SSE reply (${callReply === "null" ? "non-object" : "malformed JSON"}) fails the pending call`, async (t) => {
+    const { url } = await startLegacySseServer(t, { callReply });
+    const mcp = client(url);
+    t.after(() => mcp.close());
+    await mcp.connect();
+    await assert.rejects(mcp.callTool("echo", {}), { message: "mcp sse server sent an invalid JSON-RPC message" });
+    assert.equal(mcp.isConnected(), false);
+  });
+}
 
 test("closing during the fallback endpoint wait tears the legacy stream down", async (t) => {
   const { url, posts, streamOpened, streamClosed, announceEndpoint } =
@@ -178,7 +185,7 @@ test("a 405 whose body settles after close starts no legacy traffic", async (t) 
     };
   };
   const mcp = new McpServerClient({
-    rootPath: mkdtempSync(join(tmpdir(), "pi-mcp-sse-")),
+    rootPath: tmpdir(),
     server: { id: "legacy", transport: "http", url: "http://127.0.0.1:9/mcp" },
     values: {},
     fetchImpl,
@@ -273,4 +280,31 @@ test("a server that rejects both transports keeps the original HTTP error", asyn
     assert.match(error.message, /405/);
     return true;
   });
+});
+
+for (const status of [401, 403]) {
+  test(`legacy stream HTTP ${status} preserves the authentication response`, async (t) => {
+    const methods = [];
+    const mcp = client("http://localhost/mcp", {}, { fetchImpl: async (_url, { method }) => {
+      methods.push(method);
+      return new Response(null, { status: method === "POST" ? 405 : status });
+    } });
+    t.after(() => mcp.close());
+    await assert.rejects(mcp.connect(), { status });
+    assert.deepEqual(methods, ["POST", "GET"]);
+  });
+}
+
+test("closing a pending fallback cancels the stream before it receives an endpoint", async () => {
+  const started = Promise.withResolvers();
+  const mcp = client("http://localhost/mcp", {}, { fetchImpl: async (_url, { method, signal }) => {
+    if (method === "POST") return new Response(null, { status: 405 });
+    started.resolve(signal);
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  } });
+  const pending = mcp.connect();
+  const stream = await started.promise;
+  mcp.close();
+  assert.equal(stream.aborted, true);
+  await assert.rejects(pending, /closed/);
 });

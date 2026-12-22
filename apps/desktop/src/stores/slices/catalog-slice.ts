@@ -1,7 +1,12 @@
+import { currentWorkPanelContext } from "./work-panel-slice";
+import { receiveFileManagerEntry } from "../../lib/project-file-manager-tab";
+import { desktopFeatures } from "../../../product-features.ts";
 import { rememberModelInList, saveRecentModels } from "../../lib/recent-models";
-import type {
-  AppNotification,
-  SessionSummary,
+import {
+  OAUTH_AUTH_KIND,
+  type AppNotification,
+  type ModelInfo,
+  type SessionSummary,
 } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { isRemoteSession, safeSessionSummary } from "../../lib/remote-session-safety";
@@ -13,6 +18,7 @@ import type { StoreAccess } from "./types";
 
 export type CatalogSliceDependencies = StoreAccess & {
   catalogRuntime: CatalogRuntime;
+  allowLiveModelDiscovery?: boolean;
   sessionRuntime: SessionRuntime;
   decorateSessions: (
     sessions: SessionSummary[],
@@ -25,6 +31,7 @@ export function createCatalogSlice({
   get,
   set,
   catalogRuntime,
+  allowLiveModelDiscovery = desktopFeatures.onlineServices,
   sessionRuntime,
   decorateSessions,
   withoutRecordKey,
@@ -32,6 +39,7 @@ export function createCatalogSlice({
   AppState,
   | "rememberModel"
   | "refreshProviders"
+  | "refreshProviderModelsFromCache"
   | "loadProviderModels"
   | "refreshPlugins"
   | "refreshPluginThemes"
@@ -45,6 +53,12 @@ export function createCatalogSlice({
   | "acknowledgeSessionOutcome"
 > {
   let pluginViewRefresh: object | undefined;
+  const setProviderModels = (providerId: string, models: ModelInfo[]) => set((state) => ({
+    providerModels: { ...state.providerModels, [providerId]: models },
+  }));
+  const currentLoad = (providerId: string, generation: number, load: Promise<void>) =>
+    generation === catalogRuntime.providerGeneration() && catalogRuntime.providerModelLoads.get(providerId) === load;
+
   return {
     rememberModel: (model) => {
       const recentModels = rememberModelInList(get().recentModels, model);
@@ -57,27 +71,55 @@ export function createCatalogSlice({
     },
     refreshProviders: async () => {
       const generation = catalogRuntime.beginProviderRefresh();
-      const [providers, sessions, settings, onboarding] = await Promise.all([
-        api.listProviders(),
-        api.listSessions(),
-        api.getSettings(),
-        api.getOnboarding(),
-      ]);
-      if (generation !== catalogRuntime.providerGeneration()) return;
-      set((state) => {
-        const next = sessions.sessions.map(safeSessionSummary);
-        const active = state.sessions.find(session => session.id === state.activeSessionId);
-        if (active && isRemoteSession(active) && !next.some(session => session.id === active.id)) {
-          next.push(safeSessionSummary(active));
-        }
-        return {
-          providers: providers.providers,
-          providerModels: {},
-          sessions: decorateSessions(next, state.sessionMeta),
-          settings,
-          onboarding,
-        };
+      const inventory = sessionRuntime.trackSessionInventory();
+      try {
+        const [providers, sessions, settings, onboarding] = await Promise.all([
+          api.listProviders(),
+          api.listSessions(),
+          api.getSettings(),
+          api.getOnboarding(),
+        ]);
+        if (generation !== catalogRuntime.providerGeneration()) return;
+        set((state) => {
+          const next = sessions.sessions.filter(({ id }) => !inventory.removed.has(id)).map(safeSessionSummary);
+          const active = state.sessions.find(session => session.id === state.activeSessionId);
+          if (active && isRemoteSession(active) && !next.some(session => session.id === active.id)) {
+            next.push(safeSessionSummary(active));
+          }
+          return {
+            providers: providers.providers,
+            providerModels: {},
+            sessions: decorateSessions(next, state.sessionMeta),
+            settings,
+            onboarding,
+          };
+        });
+      } finally {
+        inventory.finish();
+      }
+    },
+
+    refreshProviderModelsFromCache: async (providerId) => {
+      const provider = get().providers.find(({ id }) => id === providerId);
+      if (!provider || provider.authKind === OAUTH_AUTH_KIND) return;
+      const { providerModelLoads } = catalogRuntime;
+      const generation = catalogRuntime.providerGeneration();
+      const previous = providerModelLoads.get(providerId);
+      const load: Promise<void> = Promise.resolve().then(async () => {
+        // Supersede old cache reads, but wait for any live picker write to settle.
+        if (allowLiveModelDiscovery && previous) await previous;
+        if (!currentLoad(providerId, generation, load)) return;
+        const { models } = await api.listProviderModels({ providerId, source: "cache" });
+        if (currentLoad(providerId, generation, load)) setProviderModels(providerId, models);
+      }).catch((error) => {
+        console.warn("Could not reload saved provider models", error);
       });
+      providerModelLoads.set(providerId, load);
+      try {
+        await load;
+      } finally {
+        if (providerModelLoads.get(providerId) === load) providerModelLoads.delete(providerId);
+      }
     },
 
     loadProviderModels: async (providerId) => {
@@ -100,7 +142,8 @@ export function createCatalogSlice({
         return;
       }
 
-      const load = (async () => {
+      const load: Promise<void> = Promise.resolve().then(async () => {
+        if (!currentLoad(providerId, generation, load)) return;
         let hydrated = (get().providerModels[providerId]?.length ?? 0) > 0;
         if (!hydrated) {
           try {
@@ -108,17 +151,21 @@ export function createCatalogSlice({
               providerId,
               source: "cache",
             });
-            if (generation !== catalogRuntime.providerGeneration()) return;
+            if (!currentLoad(providerId, generation, load)) return;
             hydrated = cached.models.length > 0;
-            set((state) => ({
-              providerModels: {
-                ...state.providerModels,
-                [providerId]: cached.models,
-              },
-            }));
+            setProviderModels(providerId, cached.models);
           } catch {
             // Continue to live discovery when the local cache is unavailable.
+            if (!currentLoad(providerId, generation, load)) return;
           }
+        }
+
+        // Opening the model picker must not probe every saved provider in Pie Code.
+        if (!allowLiveModelDiscovery) {
+          if (hydrated && generation === catalogRuntime.providerGeneration()) {
+            refreshedProviderModels.add(providerId);
+          }
+          return;
         }
 
         let discovered = false;
@@ -127,32 +174,17 @@ export function createCatalogSlice({
             providerId,
             source: "refresh",
           });
-          if (generation !== catalogRuntime.providerGeneration()) return;
+          if (!currentLoad(providerId, generation, load)) return;
           // Main reports a failed live sweep as `error` beside whatever
           // fallback it could offer, rather than throwing.
           discovered = !refreshed.error;
-          if (
-            (refreshed.source === "remote" || refreshed.source === "catalog") &&
-            refreshed.models.length > 0
-          ) {
-            set((state) => ({
-              providerModels: {
-                ...state.providerModels,
-                [providerId]: refreshed.models,
-              },
-            }));
-          } else if (!hydrated && refreshed.models.length > 0) {
-            set((state) => ({
-              providerModels: {
-                ...state.providerModels,
-                [providerId]: refreshed.models,
-              },
-            }));
+          if (refreshed.models.length > 0 && (refreshed.source !== "fallback" || !hydrated)) {
+            setProviderModels(providerId, refreshed.models);
           }
         } catch {
           // Keep the cached catalog; the menu already has a usable fallback.
         } finally {
-          if (generation === catalogRuntime.providerGeneration()) {
+          if (currentLoad(providerId, generation, load)) {
             if (discovered) {
               refreshedProviderModels.add(providerId);
               providerModelRetry.delete(providerId);
@@ -165,7 +197,7 @@ export function createCatalogSlice({
             }
           }
         }
-      })();
+      });
       providerModelLoads.set(providerId, load);
       try {
         await load;
@@ -208,7 +240,18 @@ export function createCatalogSlice({
       try {
         const pluginViews = await api.listPluginViews();
         if (pluginViewRefresh !== request || get().activeProjectPath !== projectPath) return;
-        set({ pluginViews });
+        const state = get();
+        const id = state.activeSessionId;
+        const context = id ? (state.workPanelContexts[id] ?? currentWorkPanelContext(state)) : null;
+        const received = context && (!state.selectingSessionId || state.selectingSessionId === id)
+          ? receiveFileManagerEntry({ ...state, pluginViews }, state.sessions.find((s) => s.id === id), context)
+          : null;
+        set({ pluginViews, ...(received && id ? {
+          fileManagerTabReceipts: received.receipts,
+          workPanelContexts: { ...state.workPanelContexts, [id]: received.context },
+          workPanelTabs: received.context.tabs,
+          activeWorkPanelTabId: received.context.activeTabId,
+        } : {}) });
       } catch {
         if (pluginViewRefresh === request && get().activeProjectPath === projectPath) {
           set({ pluginViews: [] });
