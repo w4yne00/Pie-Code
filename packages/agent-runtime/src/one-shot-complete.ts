@@ -41,6 +41,7 @@ import {
   PROVIDER_TRANSIENT_MAX_RETRIES,
   isTransientProviderRetryCode,
 } from "./provider-retry.js";
+import { intranetCompletionTransport, resolveIntranetCompletionEndpoint } from "./intranet-completion.js";
 
 export type OneShotCompleteStream = (
   model: Model<Api>,
@@ -50,6 +51,8 @@ export type OneShotCompleteStream = (
 
 export type OneShotCompleteOptions = {
   signal?: AbortSignal;
+  /** Require a configured private endpoint and pin the connection to its resolved addresses. */
+  intranetOnly?: boolean;
   stream?: OneShotCompleteStream;
   /** Optional hard cap for callers whose response schema has a small bound. */
   maxOutputTokens?: number;
@@ -92,6 +95,32 @@ export async function completeOneShot(
   options: OneShotCompleteOptions = {},
 ): Promise<OneShotCompleteResult> {
   const model = buildProviderModel(provider);
+  if (!options.intranetOnly) return await completeModel(provider, model, context, thinkingLevel, options);
+  if (provider.resolveAuth || provider.extensionAgentKey ||
+    !["openai-completions", "openai-responses", "anthropic-messages"].includes(model.api)) {
+    throw completeError("INTRANET_MODEL_REQUIRED", "Choose a configured intranet model for Official Enhancements.");
+  }
+  const endpoint = await resolveIntranetCompletionEndpoint(provider.baseUrl);
+  if (!endpoint || new URL(model.baseUrl).origin !== endpoint.origin) {
+    throw completeError("INTRANET_MODEL_REQUIRED", "Choose a configured intranet model for Official Enhancements.");
+  }
+  options.signal?.throwIfAborted();
+  const transport = intranetCompletionTransport(endpoint);
+  try {
+    return await completeModel(provider, model, context, thinkingLevel, options, transport.fetch);
+  } finally {
+    await transport.dispose();
+  }
+}
+
+async function completeModel(
+  provider: RuntimeProviderConfig,
+  model: Model<Api>,
+  context: Context,
+  thinkingLevel: ThinkingLevel,
+  options: OneShotCompleteOptions,
+  fetch?: typeof globalThis.fetch,
+): Promise<OneShotCompleteResult> {
   const models = createProviderModels(provider, model);
   const streamSimple =
     options.stream ??
@@ -119,7 +148,7 @@ export async function completeOneShot(
         reasoning: requestThinkingLevel(model, thinkingLevel),
         fetch: providerRequestFetch(
           model.api,
-          captureProviderResponse(undefined, (response, _requestBytes, failure) => {
+          captureProviderResponse(fetch, (response, _requestBytes, failure) => {
             providerStatus = response?.status;
             providerHeaders = response?.headers;
             providerFailure = failure;

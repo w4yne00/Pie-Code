@@ -273,6 +273,39 @@ arrow buttons or Up/Down cycle it. Autocomplete and IME keep key ownership;
 Tab fills only the selected text and Escape dismisses the group. A single
 candidate does not take the history keys. Candidates cannot send messages.
 
+### Session-retained suggestions (`composer.suggest`)
+
+If `composerSessionSuggestions` is true, opt in at the probe, not at delivery:
+
+```js
+const target = await pi.composer.getSuggestionTarget({ sessionId, turnId, retainForSession: true });
+if (target) {
+  const candidates = await writeFollowUps(sessionId);
+  if (candidates.length) await pi.composer.suggestCandidates({
+    target, candidates, controls: { navigate: true, regenerate: true },
+  });
+}
+```
+
+Only a visible, empty draft can issue a target. Unlike the ordinary target,
+this single-use target can deliver within 60 seconds after issuance even if
+the session is no longer selected. `ttlMs` bounds delivery, not the lifetime
+of an accepted retained group. An inactive delivery returns `shown: false`,
+`reason: "session-not-visible"`; do not retry on activation. At most 64
+sessions are retained in renderer memory. Changing the project or draft,
+starting another turn, accepting, dismissing, clearing, disabling or reloading
+invalidates the corresponding group. A session hop alone preserves its index.
+`clearSuggestion({ sessionId })` targets one session; `clearSuggestion()`
+invalidates all offers and pending targets owned by the calling plugin.
+
+Both `controls` flags default to false. `navigate` requests the left
+`composerControl` slot's previous/accept/next group (accept only for a single
+candidate). `regenerate` independently requests a refresh button. The owner
+receives `composer:suggestionRegenerate` with `{ sessionId, turnId, requestId }`.
+Probe again with `retainForSession: true` and `replaceRequestId: requestId`
+before generating. A stale request returns no target. Only successful delivery
+replaces the group. No `renderer.extension` grant is needed.
+
 ### speech (`speech.adapter.register`)
 ```ts
 pi.speech.registerAdapter(adapter: {
@@ -1082,6 +1115,12 @@ rolling 60s (`RATE_LIMITED`); 90s budget (`TIMEOUT`). Provider 429 and other
 transient provider failures are retried inside the same call under the shared
 provider retry budget (ADR 0206) and a `Retry-After` header is honored. Empty
 model output is `INVALID_ARGUMENT`.
+
+For the bundled `pi.official-enhancements` plugin, `models.list` exposes only
+configured intranet endpoints. `agent.complete` verifies the resolved model
+endpoint, uses a direct connection pinned to private or loopback addresses,
+and rejects redirects. Ineligible endpoints or adapters return
+`INTRANET_MODEL_REQUIRED`.
 
 When the call still fails, the plugin receives the host's classified code
 rather than a single generic failure — `PROVIDER_RATE_LIMITED` once the retry

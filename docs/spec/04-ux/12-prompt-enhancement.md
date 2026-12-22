@@ -2,10 +2,17 @@
 
 ## 1. Scope
 
-Composer text transforms are opt-in plugin contributions. The host ships no
-built-in prompt-enhancement action or settings card, and does not install the
-prompt-enhancement plugin by default. Users install that plugin explicitly
-from its separate repository or a configured plugin catalog.
+Composer text transforms are opt-in plugin contributions. The host owns no
+prompt-enhancement implementation or settings card. Pie Code bundles Official
+Enhancements, whose generic Composer transform starts disabled and makes no
+model request until the user explicitly enables it. The legacy standalone
+prompt-enhancement plugin is not installed by default; users install it
+explicitly from its separate repository or a configured plugin catalog.
+
+Bundled Official Enhancements only lists configured intranet models. The host
+validates the destination at completion time, pins the approved addresses and
+refuses redirects. Turning off prompt enhancement during model selection
+prevents a new completion from starting.
 
 A plugin declares one or more `contributes.composerTransforms` entries and the
 `composer.transform` permission. Each entry supplies the action label and
@@ -42,7 +49,7 @@ enhancement action. Its implementation and settings live in the plugin
 repository; the host provides only the generic Composer transform contract.
 Installing and granting the plugin is required before the action appears.
 
-On the first load of this plugin, Electron copies valid legacy host preferences
+On the first load of the standalone plugin, Electron copies valid legacy host preferences
 to the plugin's private settings before the plugin's `onLoad` callback. Existing
 plugin values win. The one-time migration maps the former model, thinking level,
 and enabled custom template. Invalid or inactive templates are skipped. A
@@ -50,6 +57,7 @@ private migration marker prevents re-import after a user later clears a plugin
 setting. The host leaves legacy values intact for rollback and downgrade
 compatibility; they are not used by Composer or Settings after migration.
 
-The migration does not run for other plugins and does not make the plugin
-available by default. If the plugin is not installed, the host has no prompt
-enhancement action or related settings UI.
+The migration does not run for other plugins and does not make the standalone
+plugin available by default. If it is not installed, only explicitly enabled
+Composer transforms declared by other installed plugins, including the bundled
+Official Enhancements, can appear.

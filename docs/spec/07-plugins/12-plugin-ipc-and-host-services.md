@@ -121,6 +121,15 @@ host-core through `ipc/market-ipc.ts`.
 - `IPC.event.toast` — `pi-desktop/app/event/toast`, including runtime crash and
   development reload feedback
 
+Composer `target` and `offer` messages optionally carry `retainForSession`.
+The main-window-only `plugin/composer/suggestionResult` reply can acknowledge
+inactive retention separately from visibility. A selection-only `clear` sets
+`preserveRetained`; a turn or plugin clear does not. For an explicit refresh
+the renderer replies with `action: "regenerate"` and the offer's `requestId`.
+Main resolves the owner from the outstanding group, not from caller-supplied
+plugin or session IDs, and checks project eligibility and turn before delivery.
+No draft content is included in this exchange.
+
 There are no separate load-error, permission-required, or update-available
 events in `IPC.event`. Development permission reviews are invoke responses;
 update discovery is the result of `market/checkUpdates`. Install/update progress
@@ -192,6 +201,10 @@ handler is logged, never fatal. This is the same channel that finally makes
   runtime `planSafeActions`, and execution rechecks `args.action` against them
 
 ### Deregistration
+
+Bundled-plugin reconciliation retains recorded grants that remain declared in
+the new manifest. A restart or upgrade does not restore a revoked grant.
+
 - Remove everything on disable/unload/uninstall, including stopping resident
   services, disconnecting MCP servers, dropping bus subscriptions, and removing
   the plugin's themes from the picker

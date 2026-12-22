@@ -23,7 +23,7 @@ function spawnProcess({ entry }) {
   };
 }
 
-test("bundled Enhancements titles the first turn and keeps other features opt-in", { timeout: 20_000 }, async (t) => {
+test("bundled Enhancements makes no model request until each capability is enabled", { timeout: 20_000 }, async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "pi-enhancements-"));
   const previousData = process.env.PI_DESKTOP_DATA_DIR;
   process.env.PI_DESKTOP_DATA_DIR = dataDir;
@@ -43,6 +43,15 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
     listModels: async () => [{ key: "fixture/model", isDefault: true }],
     complete: async (request) => {
       completions.push(request);
+      if (request.system?.includes("Compact one level")) {
+        const payload = JSON.parse(request.messages[0].content);
+        assert.equal(payload.entries.length, 5);
+        assert.equal(payload.pendingWrite.content, "Keep this text verbatim.");
+        return { text: JSON.stringify({ memories: [{
+          sources: [1, 2, 3, 4, 5],
+          content: payload.entries.map((entry) => entry.content).join("\n\n"),
+        }] }) };
+      }
       return { text: completions.length === 1 ? "New generated title" : "Improved draft" };
     },
     session: {
@@ -76,20 +85,24 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   const transform = () => runtime.runComposerTransform({ pluginId: id, id: "enhance", text: "Review draft" });
   await load();
   const { settings } = await invoke("enhancements.panelState");
-  assert.equal(settings.titlesEnabled, true);
+  assert.equal(settings.titlesEnabled, false);
   assert.equal(settings.predictionsEnabled, false);
   assert.equal(settings.promptEnhancementEnabled, false);
   const memoryState = await invoke("memory.state");
   assert.equal(memoryState.ok, true, JSON.stringify(memoryState));
   assert.equal(memoryState.settings.enabled, false);
-  const memory = runtime.getTools().find((tool) => tool.pluginId === id && tool.name === "memory");
-  assert.ok(memory);
-  await assert.rejects(memory.execute({ action: "recall" }, { sessionId: "session-1" }), { code: "MEMORY_DISABLED" });
+  await assert.rejects(readFile(join(dataDir, "plugins", "data", id, "memory-policy.json"), "utf8"), { code: "ENOENT" });
+  const findMemory = () => runtime.getTools().find((tool) => tool.pluginId === id && tool.name === "memory");
+  assert.equal(findMemory(), undefined);
   await assert.rejects(transform(), { code: "ENHANCEMENT_DISABLED" });
   assert.equal((await invoke("enhancements.testModel")).code, "ENHANCEMENT_DISABLED");
-  assert.deepEqual(completions, []);
-
   turn("session-1", "turn-1");
+  assert.deepEqual(completions, []);
+  assert.deepEqual(contextReads, []);
+
+  const titlesSaved = await invoke("enhancements.saveSettings", { titlesEnabled: true });
+  assert.equal(titlesSaved.ok, true, JSON.stringify(titlesSaved));
+  turn("session-1", "turn-2");
   assert.deepEqual(await titleWritten, {
     pluginId: id, sessionId: "session-1", expectedTitle: "First draft", title: "New generated title",
   });
@@ -108,8 +121,40 @@ test("bundled Enhancements titles the first turn and keeps other features opt-in
   assert.equal(reloaded.titlesEnabled, false);
   assert.equal(reloaded.predictionsEnabled, false);
   assert.equal(reloaded.promptEnhancementEnabled, true);
-  turn("session-1", "turn-2");
+  turn("session-1", "turn-3");
   assert.equal(await transform(), "Improved draft");
   assert.deepEqual(contextReads, ["session-1"]);
   assert.equal(completions.length, 2);
+
+  await invoke("memory.settings", { partial: { enabled: true, aiWriteEnabled: true } });
+  const memory = findMemory();
+  assert.ok(memory);
+  const ctx = { sessionId: "session-1", mode: "agent" };
+  const proposed = await memory.execute({ action: "save", scope: "user", content: "Use pnpm" }, ctx);
+  assert.equal(proposed.proposed, true);
+  assert.deepEqual((await memory.execute({ action: "recall", query: "pnpm" }, ctx)).memories, []);
+  const accepted = await invoke("memory.acceptProposal", { id: proposed.proposal.id });
+  assert.equal(accepted.ok, true, JSON.stringify(accepted));
+  const deletion = { action: "delete", scope: "user", id: accepted.entries[0].id, expectedRevision: 1 };
+  for (const mode of ["plan", "goal"]) {
+    const result = await memory.execute({ action: "recall", query: "pnpm" }, { ...ctx, mode });
+    assert.equal(result.memories[0].content, "Use pnpm");
+    await assert.rejects(memory.execute(deletion, { ...ctx, mode }), { code: "PERMISSION_DENIED" });
+  }
+  await memory.execute(deletion, ctx);
+  assert.equal((await invoke("memory.state")).entries.length, 0);
+  await invoke("memory.settings", { partial: { enabled: false } });
+  assert.equal(findMemory(), undefined);
+  await assert.rejects(memory.execute({ action: "recall" }, { sessionId: "session-1" }));
+
+  await invoke("memory.settings", { partial: { enabled: true, limits: { userEntries: 5 } } });
+  const saveFact = (content) => invoke("memory.save", { context: { projectKey: null }, scope: "user", content });
+  const facts = [1, 2, 3, 4, 5].map((number) => `Use pnpm in project ${number}`);
+  for (const fact of facts) assert.equal((await saveFact(fact)).ok, true);
+  assert.equal((await saveFact("Keep this text verbatim.")).compressed, true);
+  assert.equal(completions.length, 3);
+  await runtime.unload(id);
+  await load();
+  assert.deepEqual((await invoke("memory.state")).entries.map((entry) => entry.content).sort(),
+    ["Keep this text verbatim.", facts.join("\n\n")]);
 });

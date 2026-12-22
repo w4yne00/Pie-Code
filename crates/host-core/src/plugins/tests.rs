@@ -1244,6 +1244,56 @@ fn bundled_plugins_refresh_from_disk_but_keep_user_state() {
 }
 
 #[test]
+fn bundled_permission_revocation_survives_restart_and_upgrade() {
+    let ship = tempdir().unwrap();
+    let root = ship.path().join("pi.permission-test");
+    let manifest = |version: &str, permissions: &[&str]| {
+        json!({
+            "schemaVersion": 1,
+            "id": "pi.permission-test",
+            "name": "Permission Test",
+            "version": version,
+            "main": "main.js",
+            "permissions": permissions,
+        })
+    };
+    let data = tempdir().unwrap();
+    write_plugin(
+        &root,
+        manifest("1.0.0", &["ui.panel", "agent.complete"]),
+        &[],
+    );
+    let mut mgr = PluginManager::new(data.path(), MarketChannel::Official, None);
+    mgr.sync_builtin(Some(ship.path())).unwrap();
+    mgr.revoke_permissions("pi.permission-test", vec!["agent.complete".into()])
+        .unwrap();
+    mgr.runtime.clear();
+    mgr.reload_from_disk().unwrap();
+    mgr.sync_builtin(Some(ship.path())).unwrap();
+    assert_eq!(
+        mgr.get("pi.permission-test").unwrap().permissions,
+        vec!["ui.panel"]
+    );
+    write_plugin(
+        &root,
+        manifest("2.0.0", &["ui.panel", "agent.complete", "composer.suggest"]),
+        &[],
+    );
+    mgr.sync_builtin(Some(ship.path())).unwrap();
+    assert_eq!(
+        mgr.get("pi.permission-test").unwrap().permissions,
+        vec!["ui.panel"]
+    );
+    mgr.grant_permissions("pi.permission-test", vec!["agent.complete".into()])
+        .unwrap();
+    mgr.sync_builtin(Some(ship.path())).unwrap();
+    assert_eq!(
+        mgr.get("pi.permission-test").unwrap().permissions,
+        vec!["ui.panel", "agent.complete"]
+    );
+}
+
+#[test]
 fn bundled_plugin_can_default_to_disabled_without_overwriting_user_state() {
     let ship = tempdir().unwrap();
     let root = ship.path().join("pi.opt-in");
