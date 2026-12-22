@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, pie-code]
+    branches: [main]
     paths-ignore:
       - 'docs/**'
       - '**/*.md'

@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Policy-Sync: 2026-12-21.1
+Policy-Sync: 2026-12-22.1
 
 Instructions for Claude Code CLI and Claude Cowork on PI-Desktop.
 
@@ -37,10 +37,6 @@ Every request uses:
 ```text
 1 request = 1 branch + 1 dedicated worktree
 ```
-
-For Pie Code maintenance, start request branches from `origin/pie-code`
-and target `pie-code` for pull requests. Use the same worktree and
-validation rules with `pnpm check:pr-base --base origin/pie-code`.
 
 - Never develop on `main` or in the primary checkout.
 - Never merge unvalidated task code into local `main`.

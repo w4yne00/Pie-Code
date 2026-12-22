@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/w4yne00/Pie-Code/pie-code/apps/desktop/build/linux-icons/512x512.png" alt="Pie Code 图标" width="104" />
+<img src="https://raw.githubusercontent.com/w4yne00/Pie-Code/main/apps/desktop/build/linux-icons/512x512.png" alt="Pie Code 图标" width="104" />
 
 # Pie Code
 
@@ -43,6 +43,8 @@ sudo dpkg -i ./pie-code_0.24.0_arm64.deb
 
 ## 源码与许可
 
-Pie Code 开发以 [`pie-code` 维护分支](https://github.com/w4yne00/Pie-Code/tree/pie-code) 为基线，拉取请求也以 `pie-code` 为目标。将 `main` 的更新合入 `pie-code`。已发布安装包的源码提交以发布说明为准。
+Pie Code 开发以 [`main` 分支](https://github.com/w4yne00/Pie-Code/tree/main) 为基线，拉取请求也以 `main` 为目标。已发布安装包的源码提交以发布说明为准。
+
+当前发布线为 `0.24.x`。
 
 项目采用 [GNU 宽通用公共许可证 v3.0](LICENSE)。Pie Code 的问题可提交到 [Issues](https://github.com/w4yne00/Pie-Code/issues)。
