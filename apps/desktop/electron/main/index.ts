@@ -482,8 +482,9 @@ function setCurrentWorkspacePath(path: string | null): void {
   }
 }
 
-/** Pull the user's MCP server records from host-core into the local runtime. */
 function sendToRenderer(channel: string, payload: unknown) {
+  // Plugin refreshes read host-core, which stops before plugin teardown.
+  if (mainState.quitting && channel === IPC.event.pluginChanged) return;
   applicationLifecycle?.traySessions.observeEvent(channel, payload);
   applicationLifecycle?.taskbarUnreadBadge.observeEvent(channel, payload);
   if (channel === IPC.event.pluginChanged) {
@@ -509,7 +510,6 @@ function sendToRenderer(channel: string, payload: unknown) {
     // it. Notifying a gone frame is routine teardown, never an error:
     // supervision must keep running with no window attached.
   }
-
 }
 
 installInsecureEndpointNotice(sendToRenderer);

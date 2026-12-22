@@ -1567,6 +1567,7 @@ export class PluginRuntime {
   /** Plugins being reloaded by the supervisor; their backoff must survive. */
   private restarting = new Set<string>();
   private loaded = new Map<string, LoadedPlugin>();
+  private shuttingDown = false;
   private toasts: Array<{ message: string; level?: string }> = [];
   private services: PluginHostServices;
   /**
@@ -2207,6 +2208,13 @@ export class PluginRuntime {
     }
   }
 
+  private assertLoadAllowed(pendingChild?: PluginProcessHandle): void {
+    if (!this.shuttingDown) return;
+    // A pending spawn is outside the snapshot owned by disposeAll.
+    pendingChild?.kill();
+    throw apiError("PLUGIN_UNLOADED", "Application shutting down");
+  }
+
   /**
    * Validate the manifest, start a dedicated host process and run `onLoad`
    * inside it. Contribution points arrive over RPC while `onLoad` runs; a
@@ -2217,6 +2225,7 @@ export class PluginRuntime {
     grantedPermissions?: string[],
     options: { development?: boolean } = {},
   ): Promise<PluginManifest> {
+    this.assertLoadAllowed();
     const manifestPath = join(pluginPath, "manifest.json");
     if (!existsSync(manifestPath)) {
       throw new Error("PLUGIN_INVALID: manifest.json missing");
@@ -2230,6 +2239,7 @@ export class PluginRuntime {
     }
     const manifest = validated.manifest;
     await this.unload(manifest.id);
+    this.assertLoadAllowed();
 
     const mainPath = resolveInsidePlugin(pluginPath, manifest.main);
     if (!mainPath) {
@@ -2293,7 +2303,9 @@ export class PluginRuntime {
       this.services.hostEntry ??
       join(getModuleDirectory(import.meta.url), "plugin-host-process.js");
     const spawn = this.services.spawnProcess ?? spawnUtilityProcess;
+    this.assertLoadAllowed();
     const child = await spawn({ pluginId: manifest.id, entry, pluginPath });
+    this.assertLoadAllowed(child);
 
     const loaded: LoadedPlugin = {
       manifest,
@@ -2338,6 +2350,7 @@ export class PluginRuntime {
         PLUGIN_LOAD_TIMEOUT_MS,
       );
     } catch (error) {
+      if (loaded.disposing) throw error;
       await this.unload(manifest.id);
       this.services.audit?.({
         pluginId: manifest.id,
@@ -2349,6 +2362,9 @@ export class PluginRuntime {
       throw error;
     }
 
+    if (loaded.disposing || this.loaded.get(manifest.id) !== loaded) {
+      throw apiError("PLUGIN_UNLOADED", `plugin unloaded: ${manifest.id}`);
+    }
     this.registerSkills(loaded);
     this.registerAgentExtensions(loaded);
     this.registerThemes(loaded);
@@ -2472,6 +2488,7 @@ export class PluginRuntime {
    * `onUnload` must never be the reason the app appears to hang on quit.
    */
   async disposeAll(): Promise<void> {
+    this.shuttingDown = true;
     this.mcpCalls.cancelAll();
     const loadedPlugins = [...this.loaded.values()];
     // Mark first, in one pass: a child that dies while a sibling is still

@@ -275,6 +275,7 @@ export function createRuntimeLifecycle({
     // Restore enabled plugins.
     try {
       const listed = await runtimeState.host!.call<{ plugins: any[] }>("plugins.list");
+      if (isQuitting()) return;
       rememberPluginScopes(listed.plugins ?? []);
       for (const plugin of listed.plugins ?? []) {
         if (plugin.enabled && plugin.path) {
@@ -282,6 +283,7 @@ export function createRuntimeLifecycle({
             await plugins.loadFromPath(plugin.path, plugin.permissions ?? [], {
               development: plugin.source === "dev",
             });
+            if (isQuitting()) return;
             // Dev plugins keep hot reload across restarts: the folder was picked
             // once, and the edit loop should not have to pick it again.
             if (plugin.source === "dev") plugins.watchDevPlugin(plugin.id);
@@ -289,6 +291,7 @@ export function createRuntimeLifecycle({
               pluginId: plugin.id,
             });
           } catch (error) {
+            if (isQuitting() && (error as { code?: string })?.code === "PLUGIN_UNLOADED") return;
             logger.app("plugin", "error", "plugin restore failed", {
               pluginId: plugin.id,
               data: String(error),

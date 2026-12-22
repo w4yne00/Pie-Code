@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fork } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { register } from "node:module";
+import { register, stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { runInNewContext } from "node:vm";
+import { IPC, IPC_WHITELIST } from "@pi-desktop/shared";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopRoot = join(here, "..");
@@ -258,14 +260,31 @@ test("quitting stops plugin hosts as a shutdown, not as a crash", async () => {
     `,
   });
   const crashes = [];
+  const refreshes = [];
+  const mainState = {
+    quitting: false,
+    mainWindow: {
+      isDestroyed: () => false,
+      webContents: { isDestroyed: () => false, send: (_, payload) => refreshes.push(payload.state) },
+    },
+  };
+  // Exercise the real event boundary without booting Electron's main entry.
+  const source = mainSrc.match(/^function sendToRenderer\([\s\S]*?^\}/m)[0];
+  const send = runInNewContext(`(${stripTypeScriptTypes(source)})`, {
+    mainState, IPC, IPC_WHITELIST, applicationLifecycle: null,
+  });
   const runtime = new PluginRuntime({
     hostEntry: hostProcessEntry,
     spawnProcess: forkPluginProcess,
     onPluginCrash: (info) => crashes.push(info),
+    onServiceChange: (status) => send(IPC.event.pluginChanged, status),
   });
 
   await runtime.loadFromPath(dir);
+  assert.deepEqual(refreshes, ["starting", "running"]);
+  mainState.quitting = true;
   await runtime.disposeAll();
+  assert.deepEqual(refreshes, ["starting", "running"], "stopping a service must not refresh the closed host");
 
   // The exits disposeAll causes must not surface as crashes: that is what used
   // to put an error log and an "unexpectedly stopped" toast on every quit.

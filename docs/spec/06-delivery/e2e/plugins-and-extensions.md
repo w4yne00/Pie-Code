@@ -3629,12 +3629,15 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Steps:** Load the plugin and let the host process die. Read the load error,
   the `failed` service state, the `plugin.crash` audit record and the `plugin`
   log channel. Repeat with a hard fault (a Windows `0xC0000005`-class exit) if
-  one is available, then quit with a plugin contributing an agent extension
-  still loaded. Check the renderer for errors during shutdown.
+  one is available. Cancel quit, then disable and re-enable a plugin with an
+  agent extension and a resident service. Confirm quit with the service running.
+  Repeat while a plugin is starting during restore.
 - **Expected:** Every one of those surfaces names the exit code (`exit code 7`,
   and `exit code 3221225477 (0xC0000005)` for the fault), while the fixture's
-  stderr line is absent from the load error and crash audit record. A clean quit
-  reports no crash or `host-core is unavailable` error from a plugin refresh.
+  stderr line is absent from the load error and crash audit record. After a
+  cancelled quit, the plugin list still updates. Confirmed quit stops pending
+  restores and late hosts, with no crash, spurious restore failure or
+  `host-core is unavailable` error from a plugin refresh.
 - **Specs:** `07-plugins/05-plugin-lifecycle.md` §3.1 / §8,
   `08-meta/decisions-log.md` D607.
 - **Acceptance:** G (plugin host lifecycle), Quality (diagnosability).
@@ -3643,7 +3646,8 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   process, kills it with a fixture exit code and asserts the code plus the
   absence of raw stderr in the crash audit record; `plugin-isolation.test.mjs`
   and the shutdown cases cover the "quit is not a crash" half.
-  `plugin-agent-extensions.test.mjs` covers normal unload and app quit.
+  `plugin-agent-extensions.test.mjs` and `plugin-restore-notifies-renderer.test.mjs`
+  cover normal unload, late startup and app quit.
   `scripts/e2e-file-manager-lines.mjs` checks renderer errors across restart.
 - **Status:** Automated at the runtime level; no UI driver reads the plugin
   page's error text.

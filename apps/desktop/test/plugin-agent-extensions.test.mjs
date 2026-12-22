@@ -115,18 +115,86 @@ test("without agent.extension the modules are skipped and audited, and missing f
   assert.ok(audits.some((a) => a.api === "plugin.agentExtensions.skipped" && a.errorCode === "NOT_FOUND"));
 });
 
-test("application shutdown clears agent extensions without refreshing the renderer", async (t) => {
-  const { runtime, changed } = createRuntime(t);
-  const dir = writePlugin({
+function shutdownPlugin() {
+  return writePlugin({
     id: "demo.shutdown",
     permissions: ["agent.extension"],
     agentExtensions: ["src/a.ts"],
     files: { "src/a.ts": "export default function () {}\n" },
   });
-  await runtime.loadFromPath(dir);
+}
+
+test("application shutdown clears agent extensions without refreshing the renderer", async (t) => {
+  const { runtime, changed } = createRuntime(t);
+  await runtime.loadFromPath(shutdownPlugin());
   assert.equal(runtime.getAgentExtensions().length, 1);
   assert.equal(changed(), 1);
   await runtime.disposeAll();
   assert.deepEqual(runtime.getAgentExtensions(), []);
   assert.equal(changed(), 1, "app shutdown should not prompt a host refresh");
+});
+
+test("an init reply during shutdown cannot publish agent extensions", { timeout: 5_000 }, async (t) => {
+  const { runtime, changed } = createRuntime(t);
+  const init = Promise.withResolvers();
+  const unload = Promise.withResolvers();
+  let reply;
+  runtime.setServices({
+    spawnProcess: () => ({
+      onMessage: (handler) => { reply = (id) => handler({ t: "res", id, ok: true }); },
+      onExit() {},
+      kill() {},
+      postMessage(message) {
+        if (message.t === "init") init.resolve(message.id);
+        if (message.method === "lifecycle.unload") unload.resolve(message.id);
+      },
+    }),
+  });
+  const loading = runtime.loadFromPath(shutdownPlugin());
+  const initId = await init.promise;
+  const shutdown = runtime.disposeAll();
+  const unloadId = await unload.promise;
+  reply(initId);
+  try {
+    await assert.rejects(loading, { code: "PLUGIN_UNLOADED" });
+    assert.deepEqual(runtime.getAgentExtensions(), []);
+  } finally {
+    reply(unloadId);
+    await shutdown;
+  }
+  assert.equal(changed(), 0);
+});
+
+test("a load waiting on the previous unload cannot spawn after shutdown", async (t) => {
+  const { runtime } = createRuntime(t);
+  runtime.setServices({ spawnProcess: () => assert.fail("unexpected plugin host spawn") });
+  const dir = shutdownPlugin();
+  const loading = runtime.loadFromPath(dir);
+  const shutdown = runtime.disposeAll();
+  await assert.rejects(loading, { code: "PLUGIN_UNLOADED" });
+  await shutdown;
+  await assert.rejects(runtime.loadFromPath(dir), { code: "PLUGIN_UNLOADED" });
+});
+
+test("a plugin host spawned across shutdown is stopped before init", { timeout: 5_000 }, async (t) => {
+  const { runtime, changed } = createRuntime(t);
+  const spawning = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  let killed = false;
+  runtime.setServices({
+    async spawnProcess(options) {
+      const child = forkPluginProcess(options);
+      spawning.resolve();
+      await resume.promise;
+      return { ...child, kill() { killed = true; child.kill(); } };
+    },
+  });
+  const loading = runtime.loadFromPath(shutdownPlugin());
+  await spawning.promise;
+  await runtime.disposeAll();
+  resume.resolve();
+  await assert.rejects(loading, { code: "PLUGIN_UNLOADED" });
+  assert.equal(killed, true);
+  assert.equal(changed(), 0);
+  assert.deepEqual(runtime.listLoaded(), []);
 });
