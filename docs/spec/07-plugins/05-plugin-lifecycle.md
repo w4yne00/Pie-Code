@@ -104,6 +104,10 @@ Quitting stops every plugin host **as a shutdown**, not as a crash. Each plugin
 is marked as disposing and its pending restarts are cancelled before anything
 else, then services stop and `onUnload` runs, in parallel across plugins.
 
+App quit clears the agent extension catalog before individual plugins unload.
+The renderer must not refresh that catalog against a stopping host. Disabling
+or reloading a plugin while the app is running still announces the change.
+
 This is what separates the two exits: a host process that dies without being
 marked is reported as a crash, which means an error log, a "stopped
 unexpectedly" toast, and a supervisor scheduling restarts into an app that is

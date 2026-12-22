@@ -114,3 +114,19 @@ test("without agent.extension the modules are skipped and audited, and missing f
   assert.deepEqual(runtime.getAgentExtensions().map((s) => s.entry), [join(dir2, "src/a.ts")]);
   assert.ok(audits.some((a) => a.api === "plugin.agentExtensions.skipped" && a.errorCode === "NOT_FOUND"));
 });
+
+test("application shutdown clears agent extensions without refreshing the renderer", async (t) => {
+  const { runtime, changed } = createRuntime(t);
+  const dir = writePlugin({
+    id: "demo.shutdown",
+    permissions: ["agent.extension"],
+    agentExtensions: ["src/a.ts"],
+    files: { "src/a.ts": "export default function () {}\n" },
+  });
+  await runtime.loadFromPath(dir);
+  assert.equal(runtime.getAgentExtensions().length, 1);
+  assert.equal(changed(), 1);
+  await runtime.disposeAll();
+  assert.deepEqual(runtime.getAgentExtensions(), []);
+  assert.equal(changed(), 1, "app shutdown should not prompt a host refresh");
+});

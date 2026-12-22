@@ -2482,6 +2482,8 @@ export class PluginRuntime {
       this.cancelRestarts(loaded.manifest.id);
     }
     this.disposeWatchers();
+    // Per-plugin removal would ask the renderer to refresh after host-core stops.
+    this.agentExtensions.clear();
     await Promise.race([
       Promise.allSettled(loadedPlugins.map((loaded) => this.disposePlugin(loaded))),
       new Promise((resolve) => setTimeout(resolve, PLUGIN_DISPOSE_ALL_TIMEOUT_MS).unref?.()),
