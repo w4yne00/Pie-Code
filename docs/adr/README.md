@@ -432,3 +432,5 @@ git history.
 | 0351 | [New Task drafts stay in their project](0351-project-scoped-new-task-drafts.md) | Accepted |
 | project-instruction-updates | [Deliver mid-session project instructions with tool results](project-instruction-updates.md) | Accepted (#80; amends 0037) |
 | session-owned-file-manager-pages | [Keep an open File Manager editor with its session](session-owned-file-manager-pages.md) | Accepted (issue #57) |
+| browser-deployment-origins | [Scope the embedded browser by deployment](browser-deployment-origins.md) | Accepted |
+| file-manager-positions | [Positioned references in Pie Code File Manager](file-manager-positions.md) | Accepted |
