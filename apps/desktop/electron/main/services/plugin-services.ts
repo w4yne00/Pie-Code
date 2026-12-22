@@ -34,6 +34,7 @@ import {
 import type { LegacyPromptEnhancementSettings } from "../plugin-prompt-enhancement-migration";
 import {
   completeOneShot,
+  resolveIntranetCompletionEndpoint,
   type RuntimeProviderConfig,
 } from "@pi-desktop/agent-runtime";
 import { createFsConsentService } from "../plugin-fs-consent";
@@ -364,7 +365,7 @@ export function createPluginServices({
     // and the session store, and a plugin reaching it would undo every other
     // limit on this list.
     protectedPaths: () => [dataDir],
-    listModels: async () => {
+    listModels: async (pluginId) => {
       // Same D080 degrade as skills/MCP/subagent catalog reads: a dead
       // transport is expected during shutdown and supervised restarts.
       const host = getHost();
@@ -374,6 +375,7 @@ export function createPluginServices({
           host.call<{ providers: Array<{
             id: string;
             name: string;
+            baseUrl?: string;
             enabled?: boolean;
             hasSecret?: boolean;
             hasOauth?: boolean;
@@ -385,7 +387,13 @@ export function createPluginServices({
           }> }>("providers.list", { includeDisabled: false }),
           host.call<AppSettings>("settings.get"),
         ]);
-        return listReadyPluginModels(listed.providers ?? [], settings);
+        const providers = listed.providers ?? [];
+        if (pluginId !== "pi.official-enhancements") return listReadyPluginModels(providers, settings);
+        const eligible = await Promise.all(providers.map(async (provider) =>
+          provider.authKind !== OAUTH_AUTH_KIND && await resolveIntranetCompletionEndpoint(provider.baseUrl)
+            ? provider
+            : null));
+        return listReadyPluginModels(eligible.filter((provider) => provider !== null), settings);
       } catch (error) {
         if (!isHostUnavailable(error)) throw error;
         return [];
@@ -450,6 +458,7 @@ export function createPluginServices({
         });
       }
       const thinkingLevel = asPluginThinkingLevel(input.thinkingLevel);
+      const intranetOnly = input.pluginId === "pi.official-enhancements";
       const settings = await getHost()!.call<any>("settings.get");
       const launchSessionId = input.sessionId || `plugin-complete:${crypto.randomUUID()}`;
       const session = input.sessionId
@@ -460,6 +469,7 @@ export function createPluginServices({
         providerId: parsed.providerId,
         modelId: parsed.modelId,
         thinkingLevel,
+        intranetOnly,
       });
       const runtimeProvider = {
         ...launch.sidecarParams.provider,
@@ -488,6 +498,7 @@ export function createPluginServices({
         launch.sidecarParams.thinkingLevel,
         {
           signal: input.signal,
+          intranetOnly,
           sessionId: launchSessionId,
           // Spec 07-plugins/03-plugin-api.md: empty model output answers the
           // plugin with INVALID_ARGUMENT, not the runtime's internal code.

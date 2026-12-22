@@ -1,5 +1,4 @@
 "use strict";
-const { randomUUID } = require("node:crypto");
 
 /**
  * Two durable levels only: user (cross-project preferences) and project
@@ -62,6 +61,7 @@ const LIMITS = Object.freeze({
   projectTotalChars: 32 * 1024,
   recallEntries: 20,
   recallChars: 6000,
+  proposals: 20,
   fileBytes: 4 * 1024 * 1024,
 });
 
@@ -246,79 +246,41 @@ function sameContext(left, right) {
 function isActive(entry) {
   return entry.validUntil === null || entry.validUntil === undefined;
 }
-/**
- * A document's one shape.
- *
- * Memory used to keep a second list: user-level memories the assistant had
- * written, waiting for the user to confirm them. That list is gone — an
- * assistant write is in force at once — and the array is still accepted on
- * read so a file written by an older build opens instead of failing closed.
- * Anything still pending there was already the user's to keep, so it is adopted
- * into the user level rather than dropped. The next write persists the reduced
- * shape, because this returns the document that gets written.
- */
-function legacyProposals(raw) {
-  if (raw.proposals === undefined) return [];
-  if (!Array.isArray(raw.proposals)) throw new Error("proposals");
-  // The filter is the old writer's own contract: content within the user limit
-  // and without null bytes, a title of at most 200 characters. An item that
-  // breaks it could never have been written by a build that had proposals at
-  // all, so there is nothing to adopt from it — and failing the whole document
-  // would make the readable entries beside it unreadable too.
-  return raw.proposals.filter((item) => object(item)
-    && typeof item.content === "string"
-    && item.content.trim().length > 0
-    && item.content.length <= LIMITS.userContentChars
-    && !item.content.includes("\0")
-    && (item.title === undefined || (typeof item.title === "string"
-      && item.title.length <= 200
-      && !item.title.includes("\0"))));
-}
+// Pending and retired text stays readable even after an active limit changes.
+const STORED_TEXT_LIMITS = {
+  userContentChars: LIMITS.fileBytes,
+  projectContentChars: LIMITS.fileBytes,
+};
 
-/** One adopted entry per pending proposal, within the user level's own budget. */
-function adoptProposals(proposals, entries, counts, limits = DEFAULT_LIMITS) {
-  const limit = limitsFor("user", limits);
-  let used = entries.filter((entry) => entry.scope === "user").reduce((sum, entry) => sum + entry.content.length, 0);
-  let taken = counts.get(JSON.stringify(["user", "local-user"])) ?? 0;
-  const adopted = [];
+function validateProposals(proposals) {
+  if (!Array.isArray(proposals) || proposals.length > LIMITS.proposals) throw new Error("proposals");
+  const ids = new Set();
   for (const proposal of proposals) {
-    const content = proposal.content.trim();
-    // A proposal that does not fit the user level's remaining budget is skipped
-    // rather than ending the migration: a later, shorter one may still fit.
-    if (taken >= limit.entries || used + content.length > limit.totalChars) continue;
-    const created = typeof proposal.createdAt === "string" && Number.isFinite(Date.parse(proposal.createdAt))
-      ? proposal.createdAt
-      : new Date().toISOString();
-    adopted.push({
-      id: randomUUID(),
-      scope: "user",
-      owner: "local-user",
-      title: typeof proposal.title === "string" ? proposal.title.trim() : "",
-      content,
-      revision: 1,
-      source: "ai",
-      createdAt: created,
-      updatedAt: created,
-      validUntil: null,
-      supersededBy: null,
-    });
-    taken += 1;
-    used += content.length;
+    fields(proposal, ["id", "title", "content", "createdAt"]);
+    if (typeof proposal.id !== "string" || !/^[a-zA-Z0-9-]{1,80}$/.test(proposal.id) || ids.has(proposal.id)) {
+      throw new Error("proposal identity");
+    }
+    if (contentText(proposal.content, "user", STORED_TEXT_LIMITS) !== proposal.content
+      || typeof proposal.title !== "string" || proposal.title.length > 200 || proposal.title.includes("\0")
+      || typeof proposal.createdAt !== "string" || !Number.isFinite(Date.parse(proposal.createdAt))) {
+      throw new Error("proposal fields");
+    }
+    ids.add(proposal.id);
   }
-  return adopted;
+  return proposals;
 }
 
 function validateDocument(raw) {
   try {
     fields(raw, ["schemaVersion", "settings", "entries", "proposals"]);
-    if (raw.schemaVersion !== 3) throw new Error("version");
+    if (raw.schemaVersion !== 3 && raw.schemaVersion !== 4) throw new Error("version");
     // Every threshold is read off the document, not off this build's table: a
     // file written before the numbers were configurable has no `limits` block and
     // opens with the defaults, while one that carries its own is held to them.
     const settings = settingsFrom(raw.settings);
     const limits = settings.limits;
     if (!Array.isArray(raw.entries) || raw.entries.length > maxStoredEntries(limits)) throw new Error("entries");
-    const proposals = legacyProposals(raw);
+    const proposals = validateProposals(raw.schemaVersion === 3 ? raw.proposals ?? [] : raw.proposals);
     const ids = new Set();
     const counts = new Map();
     const entries = [];
@@ -328,7 +290,7 @@ function validateDocument(raw) {
       if (typeof entry.owner !== "string" || !entry.owner || entry.owner.length > 4096 || entry.owner.includes("\0")) throw new Error("owner");
       if (entry.scope === "user" && entry.owner !== "local-user") throw new Error("user");
       if (entry.scope === "project" && !/^(project|path):.+/.test(entry.owner)) throw new Error("project");
-      if (contentText(entry.content, entry.scope, limits) !== entry.content) throw new Error("content");
+      if (contentText(entry.content, entry.scope, isActive(entry) ? limits : STORED_TEXT_LIMITS) !== entry.content) throw new Error("content");
       if (!Number.isSafeInteger(entry.revision) || entry.revision < 1 || !["manual", "ai"].includes(entry.source)) throw new Error("revision");
       if (![entry.createdAt, entry.updatedAt].every((value) => typeof value === "string" && Number.isFinite(Date.parse(value)))) throw new Error("timestamp");
       if (entry.validUntil !== null && entry.validUntil !== undefined && !Number.isFinite(Date.parse(entry.validUntil))) throw new Error("validUntil");
@@ -343,8 +305,7 @@ function validateDocument(raw) {
       }
       entries.push(entry);
     }
-    entries.push(...adoptProposals(proposals, entries, counts, limits));
-    return { schemaVersion: raw.schemaVersion, settings, entries };
+    return { schemaVersion: 4, settings, entries, proposals };
   } catch {
     fail("STORAGE_INVALID", "Memory storage is invalid or uses an unsupported version. It was not overwritten.");
   }

@@ -1116,6 +1116,12 @@ transient provider failures are retried inside the same call under the shared
 provider retry budget (ADR 0206) and a `Retry-After` header is honored. Empty
 model output is `INVALID_ARGUMENT`.
 
+For the bundled `pi.official-enhancements` plugin, `models.list` exposes only
+configured intranet endpoints. `agent.complete` verifies the resolved model
+endpoint, uses a direct connection pinned to private or loopback addresses,
+and rejects redirects. Ineligible endpoints or adapters return
+`INTRANET_MODEL_REQUIRED`.
+
 When the call still fails, the plugin receives the host's classified code
 rather than a single generic failure — `PROVIDER_RATE_LIMITED` once the retry
 budget is exhausted, `PROVIDER_UNAUTHORIZED`, `CONTEXT_TOO_LARGE`,

@@ -27,6 +27,10 @@ node --test apps/desktop/test/bundled-official-enhancements.test.mjs
 node scripts/e2e-plugin-ui-slots.mjs --enhancements
 ```
 
+Apply `memory-proposals.patch` from this directory with
+`git apply --unidiff-zero` in the pinned upstream checkout before building
+the panel. The patch restores the pending proposal review controls.
+
 Commit the generated panel with any source changes. Keep the upstream license
 and dependency notices with the runtime and update notices when changing
 bundled dependencies.

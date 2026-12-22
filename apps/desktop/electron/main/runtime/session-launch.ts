@@ -356,6 +356,7 @@ export function createSessionLaunchRuntime({
       providerId?: string;
       modelId?: string;
       thinkingLevel?: SessionThinkingLevel;
+      intranetOnly?: boolean;
     } = {},
   ) {
     if (!runtimeState.host) throw new Error("host unavailable");
@@ -401,6 +402,11 @@ export function createSessionLaunchRuntime({
     // extension; the host never reads or injects a secret for them.
     const isExtensionAgent = Boolean(extensionAgentKey);
     const isVendorAccount = !isExtensionAgent && provider.authKind === OAUTH_AUTH_KIND;
+    if (overrides.intranetOnly && (isExtensionAgent || isVendorAccount)) {
+      throw Object.assign(new Error("Choose a configured intranet model for Official Enhancements."), {
+        errorCode: "INTRANET_MODEL_REQUIRED",
+      });
+    }
     const secret = isExtensionAgent || isVendorAccount
       ? { value: undefined }
       : await runtimeState.host!.call<{ value?: string }>("providers.getSecret", {
@@ -463,7 +469,7 @@ export function createSessionLaunchRuntime({
       : catalogModelConfig;
     // The saved endpoint can serve a different window from the published model.
     // Follow its discovered value for catalog-owned bindings, like the inspector.
-    const discoveredWindow = !isVendorAccount && storedModel?.contextWindowSource === "catalog"
+    const discoveredWindow = !overrides.intranetOnly && !isVendorAccount && storedModel?.contextWindowSource === "catalog"
       ? await discoveredContextWindow(provider, modelId)
       : undefined;
     const modelConfig = discoveredWindow === undefined ? boundModelConfig : {

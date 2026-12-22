@@ -11,7 +11,6 @@ const { readFile, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
 const { createMemoryService } = require("./memory/service.js");
 const { MEMORY_COMPRESSION_PROMPT, memoryTool } = require("./memory/prompts.js");
-const { verifySources } = require("./memory/compaction.js");
 const memoryDescriptor = require("./manifest.json").contributes.agentTools.find((tool) => tool.name === "memory");
 let memoryService = null;
 let memoryToolAvailable = false;
@@ -179,7 +178,6 @@ async function compactMemoryLevel({ scope, targetTotalLength, maxEntries, entrie
   if (!replacements) {
     throw Object.assign(new Error("Memory compaction returned no usable memories."), { code: "MEMORY_COMPACTION_INVALID" });
   }
-  verifySources(entries, replacements, pendingWrite);
   return replacements;
 }
 
@@ -885,6 +883,7 @@ async function enhanceText(text, modelKeyFromHost) {
   // The pinned model, then the model the Composer named, then the session's own
   // — the same chain the panel's picker describes.
   const resolved = await resolveCompletionModel(models, settings.enhancementModelKey, modelKeyFromHost);
+  if (!isCurrent("promptEnhancementEnabled", revision)) throw await enhancementDisabledError();
   const modelKey = resolved.modelKey;
   if (!modelKey) {
     throw Object.assign(new Error("no model is available"), { code: "ENHANCEMENT_NO_MODEL" });
@@ -1151,6 +1150,8 @@ const PANEL_CHANNELS = {
   },
   "memory.save": async (payload) => ({ ...await memory().save(payload), toolAvailable: memoryToolAvailable }),
   "memory.delete": async (payload) => ({ ...await memory().remove(payload), toolAvailable: memoryToolAvailable }),
+  "memory.acceptProposal": async (payload) => ({ ...await memory().acceptProposal(payload), toolAvailable: memoryToolAvailable }),
+  "memory.rejectProposal": async (payload) => ({ ...await memory().rejectProposal(payload), toolAvailable: memoryToolAvailable }),
   "enhancements.panelState": () => state(),
   "enhancements.saveSettings": async (payload) => {
     const saved = await writeSettings(payload ?? {});
@@ -1163,6 +1164,7 @@ const PANEL_CHANNELS = {
     const models = await listModels();
     if (!isCurrent("promptEnhancementEnabled", revision)) throw await enhancementDisabledError();
     const resolved = await resolveCompletionModel(models, asString(payload?.modelKey, "") || settings.enhancementModelKey);
+    if (!isCurrent("promptEnhancementEnabled", revision)) throw await enhancementDisabledError();
     const modelKey = resolved.modelKey;
     if (!modelKey) {
       throw Object.assign(new Error("no model is available"), { code: "ENHANCEMENT_NO_MODEL" });

@@ -428,5 +428,6 @@ git history.
 | opt-in-background-job-continuation | [Opt-in background job continuation](opt-in-background-job-continuation.md) | Proposed (#2143) |
 | plugin-turn-observation-model-context-and-suggestion-targets | [Publish turn observations, scoped model context, and Composer suggestion targets](plugin-turn-observation-model-context-and-suggestion-targets.md) | Accepted (#2470) |
 | plugin-retained-composer-suggestions | [Retain opt-in Composer suggestions in the renderer](plugin-retained-composer-suggestions.md) | Accepted (Pie Code #83; upstream #2939) |
+| official-enhancements-upgrade-boundaries | [Bound Official Enhancements data and transport](official-enhancements-upgrade-boundaries.md) | Accepted (Pie Code #83) |
 | 0351 | [New Task drafts stay in their project](0351-project-scoped-new-task-drafts.md) | Accepted |
 | project-instruction-updates | [Deliver mid-session project instructions with tool results](project-instruction-updates.md) | Accepted (#80; amends 0037) |

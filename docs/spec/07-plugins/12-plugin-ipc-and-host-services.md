@@ -201,6 +201,10 @@ handler is logged, never fatal. This is the same channel that finally makes
   runtime `planSafeActions`, and execution rechecks `args.action` against them
 
 ### Deregistration
+
+Bundled-plugin reconciliation retains recorded grants that remain declared in
+the new manifest. A restart or upgrade does not restore a revoked grant.
+
 - Remove everything on disable/unload/uninstall, including stopping resident
   services, disconnecting MCP servers, dropping bus subscriptions, and removing
   the plugin's themes from the picker

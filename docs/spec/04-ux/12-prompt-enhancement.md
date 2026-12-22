@@ -9,6 +9,11 @@ model request until the user explicitly enables it. The legacy standalone
 prompt-enhancement plugin is not installed by default; users install it
 explicitly from its separate repository or a configured plugin catalog.
 
+Bundled Official Enhancements only lists configured intranet models. The host
+validates the destination at completion time, pins the approved addresses and
+refuses redirects. Turning off prompt enhancement during model selection
+prevents a new completion from starting.
+
 A plugin declares one or more `contributes.composerTransforms` entries and the
 `composer.transform` permission. Each entry supplies the action label and
 optional undo label. The host shows actions only while the plugin is enabled,

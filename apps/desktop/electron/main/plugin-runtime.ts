@@ -525,9 +525,10 @@ export type PluginHostServices = {
     cdp: (method: string, params?: unknown, sessionId?: string, tabId?: string) => Promise<unknown>;
   };
   onPluginUnload?: (pluginId: string) => void;
-  listModels?: () => Promise<PluginModelInfo[]>;
+  listModels?: (pluginId: string) => Promise<PluginModelInfo[]>;
   getSessionContext?: (sessionId: string, stripToolName?: string) => Promise<PluginLlmContext>;
   complete?: (input: PluginCompleteInput & {
+    pluginId: string;
     sessionId?: string;
     stripToolName?: string;
     signal?: AbortSignal;
@@ -3219,7 +3220,7 @@ export class PluginRuntime {
       }
       case "models.list": {
         this.assertPermission(loaded, "models.list");
-        const models = (await this.services.listModels?.()) ?? [];
+        const models = (await this.services.listModels?.(pluginId)) ?? [];
         this.services.audit?.({
           pluginId,
           api: "models.list",
@@ -4961,6 +4962,7 @@ export class PluginRuntime {
     let result: PluginCompleteResult;
     try {
       result = await this.services.complete({
+        pluginId: loaded.manifest.id,
         modelKey,
         thinkingLevel: input.thinkingLevel,
         system: system || undefined,

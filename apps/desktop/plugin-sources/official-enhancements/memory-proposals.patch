@@ -1,0 +1,65 @@
+diff --git a/src/view/MemoryPanel.jsx b/src/view/MemoryPanel.jsx
+index 25758eb..e3c8bbe 100644
+--- a/src/view/MemoryPanel.jsx
++++ b/src/view/MemoryPanel.jsx
+@@ -65,3 +65,2 @@ function NumberField({ label, value, min, disabled, onCommit }) {
+- * its own actions, and only "Edit" turns the row into a form. Nothing waits for
+- * a confirmation on the way in either — a memory the assistant wrote is already
+- * in force — so the surface has no queue, no accept, and no reject.
++ * its own actions, and only "Edit" turns the row into a form. User-level
++ * proposals are listed separately because they are not active memories.
+@@ -473,0 +473,30 @@ export function MemoryPanel({ bridge, disabled = false, locale: panelLocale, onE
++      {scope === "user" && (snapshot.proposals ?? []).length > 0 && (
++        <section className="oe-card oe-stack" aria-label={copy.pendingProposals}>
++          <h3 className="oe-card-title">{copy.pendingProposals}</h3>
++          {snapshot.proposals.map((proposal) => (
++            <article className="oe-stack" key={proposal.id}>
++              <h4>{proposal.title || copy.untitled}</h4>
++              <p className="oe-entry-text">{proposal.content}</p>
++              <div className="oe-workspace-actions">
++                <button
++                  type="button"
++                  className="oe-btn oe-btn-secondary"
++                  disabled={busy}
++                  onClick={() => void mutate("memory.acceptProposal", { id: proposal.id, context: snapshot.context }, "proposalAccepted")}
++                >
++                  {copy.acceptProposal}
++                </button>
++                <button
++                  type="button"
++                  className="oe-btn oe-btn-secondary"
++                  disabled={busy}
++                  onClick={() => void mutate("memory.rejectProposal", { id: proposal.id, context: snapshot.context }, "proposalRejected")}
++                >
++                  {copy.rejectProposal}
++                </button>
++              </div>
++            </article>
++          ))}
++        </section>
++      )}
++
+diff --git a/src/view/memory-copy.js b/src/view/memory-copy.js
+index ba78b7f..ccb87a3 100644
+--- a/src/view/memory-copy.js
++++ b/src/view/memory-copy.js
+@@ -40,2 +40,7 @@ const en = {
+-  aiWriteHint: "Let the assistant save, update, or forget facts when requested. A write is in force immediately. No automatic transcript extraction.",
+-  privacy: "Stored locally. Recall sends matches to the conversation model. At the limit, even a manual save can send this level’s active entries and the pending write to the compaction model while memory and this level are enabled. Never store secrets.",
++  aiWriteHint: "Let the assistant save, update, or forget requested facts. User-level saves require your confirmation.",
++  privacy: "Stored locally. Recall sends matches to the conversation model. With AI writes enabled, a full level may send its active entries and pending write to the intranet compaction model. Never store secrets.",
++  pendingProposals: "Pending user memories",
++  acceptProposal: "Accept memory",
++  rejectProposal: "Reject memory",
++  proposalAccepted: "Memory accepted.",
++  proposalRejected: "Proposal rejected.",
+@@ -112,2 +117,7 @@ const zh = {
+-  aiWriteHint: "允许助手根据请求保存、更新或遗忘事实，写入立即生效；不会自动提取每轮对话。",
+-  privacy: "记忆保存在本地。召回结果会交给对话模型。开启记忆及该级别后，达到上限时，手动保存也会将该级别的有效条目和待写内容交给压缩模型。请勿保存密码或令牌。",
++  aiWriteHint: "允许助手根据请求保存、更新或遗忘事实。用户级记忆在你确认后才生效。",
++  privacy: "记忆保存在本地。召回结果会交给对话模型。开启 AI 写入后，容量不足时可能会将该级别的有效条目和待写内容交给内网压缩模型。请勿保存密码或令牌。",
++  pendingProposals: "待确认的用户记忆",
++  acceptProposal: "接受记忆",
++  rejectProposal: "拒绝记忆",
++  proposalAccepted: "已接受记忆。",
++  proposalRejected: "已拒绝提案。",

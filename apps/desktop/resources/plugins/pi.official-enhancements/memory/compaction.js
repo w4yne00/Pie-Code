@@ -109,39 +109,6 @@ function levelFingerprint(entries, scope, owner) {
 }
 
 /**
- * What one write does to a level's budget.
- *
- * An update replaces the body of an entry it names, so its old length is given
- * back before the new one is charged and the entry count does not move. A save
- * charges the full length and adds an entry. `exceeds` is true at the ceiling,
- * not only past it: a write that lands exactly on the limit leaves nothing for
- * the next one.
- */
-function projection({ entries, scope, owner, content, replacesId, limits = DEFAULT_LIMITS }) {
-  const limit = limitsFor(scope, limits);
-  const active = activeEntries(entries, scope, owner);
-  const replaced = replacesId ? active.find((entry) => entry.id === replacesId) : null;
-  const currentTotal = active.reduce((sum, entry) => sum + entry.content.length, 0);
-  const replacedLength = replaced ? replaced.content.length : 0;
-  const projectedTotal = currentTotal - replacedLength + content.length;
-  const projectedEntries = active.length + (replaced ? 0 : 1);
-  return {
-    limit,
-    currentTotal,
-    currentEntries: active.length,
-    replacedLength,
-    projectedTotal,
-    projectedEntries,
-    exceeds: projectedTotal >= limit.totalChars || projectedEntries >= limit.entries,
-  };
-}
-
-/** One entry's text, folded for comparison only — never for storage. */
-function fold(text) {
-  return String(text ?? "").normalize("NFKC").replace(/\s+/gu, " ").trim().toLowerCase();
-}
-
-/**
  * The entries a compaction may commit, or a thrown code.
  *
  * The model is untrusted twice over: its JSON can be malformed, and its prose
@@ -154,8 +121,8 @@ function validateCompactionResult(raw, { scope, active, pending, limits = DEFAUL
   if (!Array.isArray(raw)) {
     fail("COMPACTION_INVALID", "Memory compaction did not return a list of memories.");
   }
+  verifySources(active, raw);
   const limit = limitsFor(scope, limits);
-  const pendingText = fold(pending?.content);
   const before = active.reduce((sum, entry) => sum + entry.content.length, 0);
   const accepted = [];
   const seen = new Set();
@@ -174,11 +141,8 @@ function validateCompactionResult(raw, { scope, active, pending, limits = DEFAUL
     } catch {
       fail("COMPACTION_INVALID", "Memory compaction returned an entry outside this level's length limit.");
     }
-    // Only the same text twice, or the write that lands verbatim straight
-    // afterwards, is dropped. Case and Unicode form are compared for the pending
-    // write alone: `path/A` and `path/a` are different facts, and the originals
-    // are retired, so folding them together here would lose one.
-    if (seen.has(content) || (pendingText && fold(content) === pendingText)) continue;
+    if (seen.has(content)) continue;
+    if (content === pending?.content) fail("COMPACTION_INVALID", "Compact the existing memories separately from the pending write.");
     seen.add(content);
     accepted.push({ title: typeof item.title === "string" ? item.title.trim() : "", content });
     total += content.length;
@@ -202,44 +166,30 @@ function validateCompactionResult(raw, { scope, active, pending, limits = DEFAUL
   return { entries: accepted, totalChars: total };
 }
 
-function verifySources(entries, replacements, pending) {
+function verifySources(entries, replacements) {
   const invalid = () => fail("COMPACTION_INVALID", "Compression did not preserve source coverage or key facts. Nothing was changed.");
-  const anchors = (text) => text.match(/`[^`\n]+`|(?<![\w.-])(?:[A-Za-z]:|[\w.-]+)?[/\\][\w./\\-]*[\w-]|\b[\w-]*\d[\w-]*(?:\.[\w-]+)*\b|\b(?:never|not|without|cannot|don't|mustn't)\b|禁止|不得|不能|不要|不可/giu) ?? [];
-  const terms = (text) => text.toLowerCase().match(/[\p{Script=Han}]{1,2}|[\p{L}\p{N}_-]{2,}|\d/gu) ?? [];
   const covered = new Set();
-  const bodies = new Set();
   for (const item of replacements) {
     if (!Array.isArray(item?.sources) || !item.sources.length || typeof item.content !== "string") invalid();
-    const body = item.content.trim();
-    if (fold(body) === fold(pending.content) || bodies.has(body) || (pending.title && fold(item.title) === fold(pending.title))) invalid();
-    bodies.add(body);
+    if (item.title !== undefined && item.title !== "") invalid();
     const originals = [];
-    const result = new Set(anchors(`${item.title ?? ""} ${body}`));
-    const normalized = body.toLowerCase();
     for (const source of item.sources) {
       if (!Number.isSafeInteger(source) || source < 1 || source > entries.length || covered.has(source)) invalid();
       covered.add(source);
       const entry = entries[source - 1];
-      const original = `${entry.title ?? ""} ${entry.content}`;
-      if (anchors(original).some((value) => !result.has(value))) invalid();
-      const words = terms(entry.content).filter((word) => !/^(?:the|and|use|for|in|to|is|should|must|never|not)$/.test(word));
-      if (words.length && !words.some((word) => normalized.includes(word))) invalid();
-      originals.push(original);
+      originals.push(entry.title ? `${entry.title}\n${entry.content}` : entry.content);
     }
-    const allowed = new Set(originals.flatMap(anchors));
-    for (const value of result) if (!allowed.has(value)) invalid();
+    if (item.content !== [...new Set(originals)].join("\n\n")) invalid();
   }
   if (covered.size !== entries.length) invalid();
 }
 
 module.exports = {
-  verifySources,
   COMPACTION_TARGET_RATIO,
   compactionTarget,
   historyRowBudget,
   activeEntries,
   levelFingerprint,
-  projection,
   pruneRetiredHistory,
   validateCompactionResult,
 };

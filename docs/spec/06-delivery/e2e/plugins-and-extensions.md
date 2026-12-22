@@ -3912,15 +3912,23 @@ registry-only installation and credential isolation.
   restores the selected line at no cost. Refresh replaces the group once.
   Accept fills only the draft and creates no user message.
 - **Additional checks**: With memory off there is no memory tool or policy.
-  Enable writes in Agent, save and delete a fact, and verify Plan and Goal
-  cannot write. Reach the capacity threshold, compact and reload: the reduced
-  level and pending write survive together. A rejected summary must leave
-  the original file unchanged. Prompt enhancement preserves the user's goal,
-  scope, negations and approval boundaries; a custom template still wins.
+  Enable writes in Agent, propose a user fact, confirm it in the panel, then
+  delete it. Plan and Goal cannot write. At capacity a compacted write can
+  group exact source text. Reject a lossy result and compare the original bytes.
+  Upgrade a legacy profile with unconfirmed proposals, verify their IDs and
+  pending state, then verify the legacy snapshot remains readable after a write.
+  Verify revoked grants stay revoked after restart and public or redirected
+  endpoints cannot receive enhancements. Turn off prompt enhancement during
+  model resolution and verify no completion starts. The default instruction
+  preserves scope, negations and approval boundaries. The saved template
+  takes precedence.
 - **Coverage**: `node scripts/e2e-plugin-ui-slots.mjs --enhancements` (Electron
   recall and slot journey, repeat with `--memory-off` to verify exclusion),
   `apps/desktop/test/bundled-official-enhancements.test.mjs`
-  (process lifecycle and compaction), and upstream plugin contract tests.
+  (process lifecycle and compaction),
+  `apps/desktop/test/official-enhancements-{memory,settings}.test.mjs`,
+  the bundled permission reconciliation test in host-core, and the
+  `intranet-completion` transport tests in agent-runtime.
 - **Specs linked**: `07-plugins/03-plugin-api.md`, `07-plugins/16-trusted-extensions.md`.
 
 ## E2E-1175: A plugin suggestion rides in the Composer placeholder and is taken with Tab

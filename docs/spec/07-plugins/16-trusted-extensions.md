@@ -59,9 +59,11 @@ so it is neither an `ExtensionAPI` member nor a row in the §5 support matrix.
 5. Marketplace distribution of plugins holding `agent.extension` is not
    enabled in v1.1: the permission is accepted from application-bundled
    plugins, local imports and development plugins. Marketplace listing waits
-   for signing (spec 08). Bundled plugins are application code and receive their
-   manifest declarations as built-in grants; the feature switches still gate
-   what the trusted extension contributes at runtime.
+   for signing (spec 08). On first registration bundled plugins receive their
+   manifest declarations as built-in grants. On reload or upgrade the host
+   retains only recorded grants still declared in the manifest. Newly declared
+   permissions require an explicit grant. Feature switches still gate what
+   the trusted extension contributes at runtime.
 
 ## 3. Contribution and import
 

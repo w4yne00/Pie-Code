@@ -45,9 +45,12 @@ test("bundled Enhancements makes no model request until each capability is enabl
       completions.push(request);
       if (request.system?.includes("Compact one level")) {
         const payload = JSON.parse(request.messages[0].content);
-        assert.equal(payload.entries.length, 4);
+        assert.equal(payload.entries.length, 5);
         assert.equal(payload.pendingWrite.content, "Keep this text verbatim.");
-        return { text: JSON.stringify({ memories: [{ sources: [1, 2, 3, 4], content: "Use pnpm in projects 1 2 3 4" }] }) };
+        return { text: JSON.stringify({ memories: [{
+          sources: [1, 2, 3, 4, 5],
+          content: payload.entries.map((entry) => entry.content).join("\n\n"),
+        }] }) };
       }
       return { text: completions.length === 1 ? "New generated title" : "Improved draft" };
     },
@@ -127,8 +130,12 @@ test("bundled Enhancements makes no model request until each capability is enabl
   const memory = findMemory();
   assert.ok(memory);
   const ctx = { sessionId: "session-1", mode: "agent" };
-  const savedFact = await memory.execute({ action: "save", scope: "user", content: "Use pnpm" }, ctx);
-  const deletion = { action: "delete", scope: "user", id: savedFact.memory.id, expectedRevision: 1 };
+  const proposed = await memory.execute({ action: "save", scope: "user", content: "Use pnpm" }, ctx);
+  assert.equal(proposed.proposed, true);
+  assert.deepEqual((await memory.execute({ action: "recall", query: "pnpm" }, ctx)).memories, []);
+  const accepted = await invoke("memory.acceptProposal", { id: proposed.proposal.id });
+  assert.equal(accepted.ok, true, JSON.stringify(accepted));
+  const deletion = { action: "delete", scope: "user", id: accepted.entries[0].id, expectedRevision: 1 };
   for (const mode of ["plan", "goal"]) {
     const result = await memory.execute({ action: "recall", query: "pnpm" }, { ...ctx, mode });
     assert.equal(result.memories[0].content, "Use pnpm");
@@ -141,12 +148,13 @@ test("bundled Enhancements makes no model request until each capability is enabl
   await assert.rejects(memory.execute({ action: "recall" }, { sessionId: "session-1" }));
 
   await invoke("memory.settings", { partial: { enabled: true, limits: { userEntries: 5 } } });
-  const saveFact = (content) => findMemory().execute({ action: "save", scope: "user", content }, ctx);
-  for (const number of [1, 2, 3, 4]) await saveFact(`Use pnpm in project ${number}`);
+  const saveFact = (content) => invoke("memory.save", { context: { projectKey: null }, scope: "user", content });
+  const facts = [1, 2, 3, 4, 5].map((number) => `Use pnpm in project ${number}`);
+  for (const fact of facts) assert.equal((await saveFact(fact)).ok, true);
   assert.equal((await saveFact("Keep this text verbatim.")).compressed, true);
   assert.equal(completions.length, 3);
   await runtime.unload(id);
   await load();
   assert.deepEqual((await invoke("memory.state")).entries.map((entry) => entry.content).sort(),
-    ["Keep this text verbatim.", "Use pnpm in projects 1 2 3 4"]);
+    ["Keep this text verbatim.", facts.join("\n\n")]);
 });

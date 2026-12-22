@@ -70,9 +70,8 @@ impl PluginManager {
     /// ADR 0104 is that first-party panel surfaces go through the same
     /// contribution channel third parties use. Their row is therefore rebuilt
     /// from the shipped manifest on every launch (so an app update refreshes the
-    /// version and contributions), while the two pieces of state the *user*
-    /// owns — whether it is enabled, and its activation scope — are carried
-    /// across. A bundled plugin that disappears from a newer build leaves the
+    /// version and contributions). Existing enablement, activation scope and
+    /// grants carry across. A bundled plugin that disappears from a newer build leaves the
     /// registry with it.
     ///
     /// The user *may* update a bundled plugin from the marketplace (ADR 0241).
@@ -123,7 +122,14 @@ impl PluginManager {
                         "disabled".into()
                     },
                     error_message: None,
-                    permissions: manifest.permissions.clone(),
+                    permissions: manifest
+                        .permissions
+                        .iter()
+                        .filter(|permission| {
+                            previous.is_none_or(|plugin| plugin.permissions.contains(permission))
+                        })
+                        .cloned()
+                        .collect(),
                     path: Some(path.to_string_lossy().to_string()),
                     capabilities: derive_capabilities(&manifest),
                     description: manifest.description.clone(),

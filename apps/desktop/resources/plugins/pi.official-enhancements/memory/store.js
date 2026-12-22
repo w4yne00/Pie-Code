@@ -7,7 +7,7 @@ const { DEFAULTS, LIMITS, fail, validateDocument } = require("./model.js");
 
 /** The one document shape this build reads and writes. */
 function emptyDocument() {
-  return { schemaVersion: 3, settings: { ...DEFAULTS }, entries: [] };
+  return { schemaVersion: 4, settings: { ...DEFAULTS }, entries: [], proposals: [] };
 }
 
 // The service serializes operations. Only rename publishes a new snapshot.
@@ -18,24 +18,34 @@ function createStore(getDataPath) {
   async function location() {
     directory ??= await getDataPath();
     if (typeof directory !== "string" || !directory) fail("UNAVAILABLE", "The host did not provide a private data directory.");
-    return join(directory, "memory.v1.json");
+    return join(directory, "memory.v2.json");
+  }
+
+  async function readDocument(path) {
+    // Read through one handle, and never allocate an unbounded corrupt file.
+    const handle = await fs.open(path, "r");
+    try {
+      const stat = await handle.stat();
+      if (stat.size > LIMITS.fileBytes) fail("STORAGE_INVALID", "Memory storage exceeds its size limit. It was not overwritten.");
+      const bytes = Buffer.alloc(Math.min(stat.size + 1, LIMITS.fileBytes + 1));
+      const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+      if (bytesRead !== stat.size) fail("STORAGE_INVALID", "Memory storage changed while being read. Retry after reloading the plugin.");
+      return validateDocument(JSON.parse(bytes.subarray(0, bytesRead).toString("utf8")));
+    } finally {
+      await handle.close();
+    }
   }
 
   async function read() {
     if (cached) return structuredClone(cached);
     const path = await location();
     try {
-      // Read through one handle, and never allocate an unbounded corrupt file.
-      const handle = await fs.open(path, "r");
       try {
-        const stat = await handle.stat();
-        if (stat.size > LIMITS.fileBytes) fail("STORAGE_INVALID", "Memory storage exceeds its size limit. It was not overwritten.");
-        const bytes = Buffer.alloc(Math.min(stat.size + 1, LIMITS.fileBytes + 1));
-        const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
-        if (bytesRead !== stat.size) fail("STORAGE_INVALID", "Memory storage changed while being read. Retry after reloading the plugin.");
-        cached = validateDocument(JSON.parse(bytes.subarray(0, bytesRead).toString("utf8")));
-      } finally {
-        await handle.close();
+        cached = await readDocument(path);
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        // The legacy snapshot stays readable by a downgraded build.
+        cached = await readDocument(join(directory, "memory.v1.json"));
       }
     } catch (error) {
       if (error.code === "ENOENT") cached = emptyDocument();
@@ -47,8 +57,8 @@ function createStore(getDataPath) {
   }
 
   async function write(next, guard) {
-    validateDocument(next);
-    const text = JSON.stringify(next, null, 2) + "\n";
+    const validated = validateDocument(next);
+    const text = JSON.stringify(validated, null, 2) + "\n";
     if (Buffer.byteLength(text) > LIMITS.fileBytes) fail("CAPACITY", "Memory storage is full. Remove unused records first.");
     const path = await location();
     const temp = `${path}.${randomUUID()}.tmp`;
@@ -67,7 +77,7 @@ function createStore(getDataPath) {
       await guard();
       await fs.rename(temp, path);
       created = false;
-      cached = structuredClone(next);
+      cached = structuredClone(validated);
     } catch (error) {
       if (error.code?.startsWith("MEMORY_")) throw error;
       fail("STORAGE_IO", "Memory could not be saved. The previous snapshot was retained.");

@@ -3,11 +3,11 @@
 const { randomUUID } = require("node:crypto");
 const { createStore } = require("./store.js");
 const {
-  fail, fields, settingsPatch, settingsFrom, limitsFor, contentText, scopeOwner, MIN_LIMITS,
+  fail, fields, settingsPatch, settingsFrom, limitsFor, contentText, scopeOwner, LIMITS, MIN_LIMITS,
   visibleEntries, publicEntry, sameContext, isActive, recall, normalizeProjectPath, projectOwner,
 } = require("./model.js");
 const {
-  compactionTarget, activeEntries, levelFingerprint, projection, pruneRetiredHistory, validateCompactionResult,
+  compactionTarget, activeEntries, levelFingerprint, pruneRetiredHistory, validateCompactionResult,
 } = require("./compaction.js");
 
 /** Normalizing the title gives a stable key for same-key supersession. */
@@ -125,6 +125,7 @@ function createMemoryService(api, options = {}) {
       settings: { ...data.settings },
       context: { ...bound },
       entries: visibleEntries(data.entries, bound).filter(isActive).map(publicEntry),
+      proposals: data.proposals.map((proposal) => ({ ...proposal })),
       limits: {
         user: limitsFor("user", data.settings.limits),
         project: limitsFor("project", data.settings.limits),
@@ -266,6 +267,51 @@ function createMemoryService(api, options = {}) {
     return memory;
   }
 
+  function reviewProposal(args, accept) {
+    return serial(async () => {
+      fields(args, ["id", "context"]);
+      const bound = await context();
+      if (args.context !== undefined && !sameContext(args.context, bound)) {
+        fail("CONTEXT_CHANGED", "The selected project changed. Refresh memories before retrying.");
+      }
+      const data = await store.read();
+      const index = data.proposals.findIndex((proposal) => proposal.id === args.id);
+      if (index === -1) fail("NOT_FOUND", "That proposal is no longer pending.");
+      if (accept) {
+        const { title, content } = data.proposals[index];
+        change(data, { scope: "user", title, content }, bound, "manual", false);
+      }
+      data.proposals.splice(index, 1);
+      await store.write(data, () => guard(bound));
+      return snapshot(data, bound);
+    });
+  }
+
+  function propose(args, bound, ctx) {
+    return serial(async () => {
+      const data = await store.read();
+      if (!data.settings.enabled || !data.settings.userEnabled || !data.settings.aiWriteEnabled) {
+        fail("DISABLED", "AI user memory writes are turned off.");
+      }
+      const content = contentText(args.content, "user", data.settings.limits);
+      const title = titleText(args.title);
+      if (activeEntries(data.entries, "user", "local-user").some((entry) => entry.content === content)) {
+        await guard(bound, ctx);
+        return { ok: true, duplicate: true };
+      }
+      let proposal = data.proposals.find((item) => item.content === content);
+      if (proposal) {
+        await guard(bound, ctx);
+      } else {
+        if (data.proposals.length >= LIMITS.proposals) fail("CAPACITY", "Confirm or dismiss pending proposals in settings first.");
+        proposal = { id: randomUUID(), title, content, createdAt: new Date().toISOString() };
+        data.proposals.push(proposal);
+        await store.write(data, () => guard(bound, ctx));
+      }
+      return { ok: true, proposed: true, proposal: { ...proposal }, note: "Awaiting confirmation in Enhancements settings." };
+    }, ctx?.signal);
+  }
+
   /**
    * Spend one completion on one level.
    *
@@ -331,49 +377,29 @@ function createMemoryService(api, options = {}) {
       const data = await store.read();
       const enabled = data.settings.enabled && data.settings[`${args.scope}Enabled`];
       if (ctx && (!enabled || !data.settings.aiWriteEnabled)) fail("DISABLED", "AI memory writes are turned off.");
-      if (remove) {
-        const memory = await commit(data, args, bound, source, true, ctx);
+      if (remove || !enabled || !data.settings.aiWriteEnabled) {
+        const memory = await commit(data, args, bound, source, remove, ctx);
         return { done: { memory, compressed: false, view: snapshot(data, bound) } };
       }
-      // Length is checked before capacity, so an entry the level could never
-      // accept is refused without spending a completion on a hopeless compaction.
-      const content = contentText(args.content, args.scope, data.settings.limits);
-      const title = titleText(args.title === undefined ? "" : args.title);
-      const scale = projection({
-        entries: data.entries, scope: args.scope, owner, content, replacesId: args.id,
-        limits: data.settings.limits,
-      });
-      if (!scale.exceeds || !enabled) {
-        const memory = await commit(data, args, bound, source, false, ctx);
-        return { done: { memory, compressed: false, view: snapshot(data, bound) } };
-      }
-      // The projection is a rule about the level, not about this write: an
-      // idempotent save resolves to the entry that is already there and needs no
-      // room at all. Ask the writer itself, on a copy, before spending a
-      // completion — and let a compaction failure stay out of a write that would
-      // have succeeded untouched.
-      const probe = structuredClone(data);
-      let probeResult = null;
+      // Only a real capacity refusal may invoke the compactor. A successful
+      // write already accounts for ID and title replacement in change().
+      let memory;
       try {
-        probeResult = change(probe, args, bound, source, false);
+        memory = change(data, args, bound, source, false);
       } catch (error) {
         if (error?.code !== "MEMORY_CAPACITY") throw error;
       }
-      const before = probeResult && data.entries.find((entry) => entry.id === probeResult.id);
-      const after = probeResult && probe.entries.find((entry) => entry.id === probeResult.id);
-      // Unchanged means the write resolved to an entry that is already exactly
-      // this: a repeated save. An update always bumps the revision, so it still
-      // compacts when the projection says the level is at its ceiling.
-      if (before && after && before.revision === after.revision && before.content === after.content) {
-        await guard(bound, ctx);
-        return { done: { memory: probeResult, compressed: false, view: snapshot(probe, bound) } };
+      if (memory) {
+        await store.write(data, () => guard(bound, ctx));
+        return { done: { memory, compressed: false, view: snapshot(data, bound) } };
       }
 
+      const content = contentText(args.content, args.scope, data.settings.limits);
+      const title = titleText(args.title);
       const active = activeEntries(data.entries, args.scope, owner).filter((entry) =>
         entry.id !== args.id && (args.id || !title || normalizeKey(entry.title) !== normalizeKey(title)));
       if (!active.length) {
-        const memory = await commit(data, args, bound, source, false, ctx);
-        return { done: { memory, compressed: false, view: snapshot(data, bound) } };
+        fail("CAPACITY", "This memory level has no other entries to compact.");
       }
       return {
         scope: args.scope,
@@ -385,7 +411,6 @@ function createMemoryService(api, options = {}) {
         fingerprint: levelFingerprint(data.entries, args.scope, owner),
         active: active.map(publicEntry),
         pending: { title, content },
-        scale,
       };
     }, signal);
     if (planned.done) return planned.done;
@@ -487,6 +512,8 @@ function createMemoryService(api, options = {}) {
     }),
     save: (args) => withLevel(args?.scope, () => manual(args, false)),
     remove: (args) => withLevel(args?.scope, () => manual(args, true)),
+    acceptProposal: (args) => reviewProposal(args, true),
+    rejectProposal: (args) => reviewProposal(args, false),
     execute: async (args, ctx) => {
       fields(args, ["action", "scope", "query", "limit", "content", "title", "id", "expectedRevision"]);
       if (!["recall", "save", "delete"].includes(args.action)) fail("INVALID_INPUT", "Unknown memory action.");
@@ -512,9 +539,7 @@ function createMemoryService(api, options = {}) {
       }
       scopeOwner(args.scope, bound);
       if (!data.settings[`${args.scope}Enabled`]) fail("SCOPE_DISABLED", "This memory level is disabled.");
-      // User memory is written by the assistant like any other level: the entry
-      // is in force as soon as it is stored, and the panel lists it for editing
-      // or removal. Nothing is left waiting for a confirmation.
+      if (args.scope === "user" && args.action === "save") return propose(args, bound, ctx);
       return withLevel(args.scope, async () => {
         const written = await writeOperation(args, bound, "ai", args.action === "delete", ctx);
         return { ok: true, memory: written.memory, ...(written.compressed ? { compressed: true } : {}) };
