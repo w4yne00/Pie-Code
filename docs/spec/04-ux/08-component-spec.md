@@ -4980,7 +4980,10 @@ range and adds its bounded result to the model request. Read uses the saved
 file at execution time, including for queued sends. Source views with no
 project file identity and clipboard data from another project use normal text
 copy/paste. Clicking a sent range opens its first line whether the chip appears
-inline or after the message body. See [File Manager line references ADR](../../adr/file-manager-line-references.md).
+inline or after the message body. After an edit, each saved selection from the
+same file remains visible and clickable, including while the resend awaits
+the Host echo. Only its own inline marker replaces a trailing range chip.
+See [File Manager line references ADR](../../adr/file-manager-line-references.md).
 
 Line ranges coexist with native disk-file references in one prompt and input
 history. Each attachment has one reference kind: line selections retain their

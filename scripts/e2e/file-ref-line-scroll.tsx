@@ -14,6 +14,15 @@ import { splitChatText } from "../../apps/desktop/src/lib/chat-links";
 const targetPath = "src/scroll-target.txt";
 const targetLine = 65;
 const content = Array.from({ length: 90 }, (_, index) => `line ${index + 1}`).join("\n");
+const ranges = [1, 12].map((start) => ({
+  kind: "file" as const,
+  name: "scroll-target.txt",
+  ref: targetPath,
+  inlinePath: `${targetPath} (${start}:${start + 1})`,
+  lineRange: { start, end: start + 1, size: content.length, mtimeMs: 1, selectionSha256: "a".repeat(64) },
+}));
+const revised = `Review ${ranges[0].inlinePath}`;
+let editSubmitted = false;
 const resolveRefs: string[] = [];
 const readPaths: string[] = [];
 const scrollCalls: Array<{ line: string | undefined; block?: string }> = [];
@@ -33,6 +42,11 @@ window.piDesktop = {
   on: () => () => {},
   async invoke(channel, ...args) {
     const input = args[0] as Record<string, unknown> | undefined;
+    if (channel === IPC.invoke.agentPrompt) {
+      // Leave the optimistic row visible until the host would echo the message.
+      editSubmitted = input?.truncateFromMessageId === "edited" && input.content === revised;
+      return { ok: true, data: { accepted: true } };
+    }
     if (channel === IPC.invoke.fsResolveRef) {
       const ref = String(input?.ref ?? "");
       resolveRefs.push(ref);
@@ -78,12 +92,25 @@ window.piDesktop = {
 useAppStore.setState({
   workspace: { path: "/workspace", name: "Fixture" },
   activeSessionId: "fixture-session",
+  messages: [{
+    id: "edited",
+    role: "user",
+    createdAt: "2026-01-01T00:00:00Z",
+    content: ranges.map((item) => item.inlinePath).join(" "),
+    attachments: ranges,
+  }],
   pluginViews: [],
   workPanelOpen: false,
   workPanelTabs: [],
   activeWorkPanelTabId: null,
   workPanelFileRequest: null,
 });
+
+function EditableMessage() {
+  const message = useAppStore((state) => state.messages[0]);
+  const running = useAppStore((state) => state.isRunning);
+  return message ? <MessageRow key={message.id} message={message} isRunning={running} /> : null;
+}
 
 const nativeScrollIntoView = HTMLElement.prototype.scrollIntoView;
 if (!nativeScrollIntoView) throw new Error("Chromium scrollIntoView is unavailable");
@@ -116,19 +143,7 @@ void i18n
           <div className="fixture-markdown">
             <Markdown source="[核查报告.md](核查报告.md)" renderDiagrams={false} />
           </div>
-          <MessageRow
-            isRunning={false}
-            message={{
-              id: "edited",
-              role: "user",
-              createdAt: "2026-01-01T00:00:00Z",
-              content: "Review the saved selection.",
-              attachments: [{
-                kind: "file", name: "scroll-target.txt", ref: targetPath,
-                lineRange: { start: 12, end: 13, size: content.length, mtimeMs: 1, selectionSha256: "a".repeat(64) },
-              }],
-            }}
-          />
+          <EditableMessage />
           <FilesTab />
         </I18nextProvider>,
       ),
@@ -200,8 +215,24 @@ void i18n
         scrollTop: viewer.scrollTop,
         targetLineVisible: lineRect.top >= viewerRect.top && lineRect.bottom <= viewerRect.bottom,
       };
-      const attachment = document.querySelector<HTMLButtonElement>('.chat-file-chip[aria-label^="scroll-target.txt (12:13)"]');
-      if (!attachment) throw new Error("The trailing file range did not render");
+      document.querySelector<HTMLButtonElement>(`button[aria-label="${i18n.t("chat.editMessage")}"]`)!.click();
+      await until(() => Boolean(document.querySelector(".message-edit-input")), "edit saved ranges");
+      const editor = document.querySelector<HTMLTextAreaElement>(".message-edit-input");
+      if (!editor || !editor.value.includes(ranges[1].inlinePath)) throw new Error("Missing saved range in editor");
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(editor, revised);
+      flushSync(() => editor.dispatchEvent(new Event("input", { bubbles: true })));
+      document.querySelector<HTMLButtonElement>(".message-edit-submit")!.click();
+      if (!(await until(() => editSubmitted && !document.querySelector(".message-edit-input"), "edit and resend"))) {
+        throw new Error("The edited message was not submitted");
+      }
+      const inline = document.querySelector('.chat-file-chip[aria-label^="scroll-target.txt (1:2)"]');
+      const attachment = document.querySelector<HTMLButtonElement>(
+        '.message-attachments .chat-file-chip[aria-label^="scroll-target.txt (12:13)"]',
+      );
+      if (!inline || inline.closest(".message-attachments") || !attachment) {
+        throw new Error("The edited row must show the first range inline and the second after the text");
+      }
       attachment.click();
       await until(
         () => scrollCalls.at(-1)?.line === "12" ||

@@ -42,6 +42,11 @@ the text. Regenerate after changing or deleting the saved file. Verify that
 the transcript is preserved and no request reaches the provider. Repeat with
 Read permission denied, a queued turn and a project switch.
 
+Send two selections from one file, lines 1–2 and 12–13. Use **Edit and resend**
+and remove only the second marker from the body. Before the Host echoes the
+edit, verify the first chip stays inline and the second follows the text.
+Click the trailing chip and verify the viewer reveals line 12.
+
 Use **Add to chat** for four distinct ranges, then try a fifth. Verify a
 limit warning and an unchanged draft. Reject a 4,001-line selection or an
 out-of-bounds coordinate. A trailing workspace separator must be accepted,

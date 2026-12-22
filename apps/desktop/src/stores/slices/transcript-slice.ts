@@ -3,7 +3,7 @@ import { isRemoteSession, sessionAllows } from "../../lib/remote-session-safety"
 import type {
   UiMessage,
 } from "@pi-desktop/shared";
-import { ErrorCodes, isRenderableAttachment } from "@pi-desktop/shared";
+import { ErrorCodes } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
 import { resolveComposerSmartStop } from "../../lib/composer-smart-stop";
 import {
@@ -155,20 +155,7 @@ export function createTranscriptSlice({
       );
       const kept = state.messages.slice(0, userIndex);
       const truncateFromMessageId = state.messages[userIndex].id;
-      const optimisticMessage = optimisticUserMessage(
-        crypto.randomUUID(),
-        prompt,
-        (attachments ?? state.messages[userIndex].attachments ?? [])
-          // A session reference re-resolves from its link text on send; it is
-          // not an optimistic file reference.
-          .filter(isRenderableAttachment)
-          .map((attachment) => ({
-            path: attachment.ref,
-            name: attachment.name,
-            kind: attachment.kind,
-            mimeType: attachment.mimeType,
-          })),
-      );
+      const optimisticMessage = optimisticUserMessage(crypto.randomUUID(), prompt, promptAttachments);
 
       set((current) => ({
         messages: [...kept, optimisticMessage],

@@ -22,3 +22,16 @@ test("budgeted scanning preserves unresolved attachments instead of dropping the
     [attachments[0], attachments[1]],
   );
 });
+
+test("editing one range marker keeps other selections from the same file visible", () => {
+  const ref = "/workspace/file.ts";
+  const ranges = [1, 12].map((start) => ({
+    kind: "file", name: "file.ts", ref, inlinePath: `${ref} (${start}:${start + 1})`,
+    lineRange: { start, end: start + 1, size: 240, mtimeMs: 1, selectionSha256: "a".repeat(64) },
+  }));
+  const extra = (text) => getExtraMessageAttachments(text, ranges, "/workspace");
+  assert.deepEqual(extra(ranges.map((item) => item.inlinePath).join(" ")), []);
+  assert.deepEqual(extra(ranges[0].inlinePath), [ranges[1]]);
+  assert.deepEqual(extra(ranges[1].inlinePath), [ranges[0]]);
+  assert.deepEqual(extra(`Review ${ref}`), ranges);
+});
