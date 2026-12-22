@@ -854,8 +854,8 @@ window; opening a normal panel afterward must still work.
     advertise the tool. Removed tools and inactive servers are refused without
     executing a call; inactive servers are not reconnected. Recovery failure
     returns `UNAVAILABLE` and is not redialled by session assembly. A later
-    explicit tool call retries the failed handshake and succeeds after the
-    server recovers. A failed tool execution is never replayed.
+    explicit tool call closes the failed session once and retries the handshake.
+    It succeeds after the server recovers. A failed tool execution is never replayed.
   - Two servers import; the third is listed as skipped with "a stdio server
      requires command". The LAN HTTP entry lands as `http` with its url intact,
      and the editor shows the unencrypted-connection warning.
