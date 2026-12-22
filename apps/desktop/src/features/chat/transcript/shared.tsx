@@ -469,7 +469,7 @@ export function FileRefChip({
   kind,
   mimeType,
   onOpen,
-  line,
+  line = attachment?.lineRange?.start,
   column,
   ...position
 }: {

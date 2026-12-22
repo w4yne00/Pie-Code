@@ -253,17 +253,9 @@ globalThis.composerPasteProbe = async (screenshotOnly = false, fileReferencesOnl
     const workspace = "/fixture/project";
     useAppStore.setState({ activeProjectPath: workspace });
     await dispatchPaste(lineEditor, "saved line selection", [], { workspace, path: workspace + "/gpt.py", start: 85, end: 86 });
-    const lineChip = lineEditor.querySelector(".composer-chip");
-    assert(lineChip?.textContent?.includes("gpt.py (85:86)"), "file range paste did not create a line chip");
-    assert(!lineEditor.textContent?.includes("saved line selection"), "file range paste inserted source text");
-    assert(controller.snapshotReferences("paste-a")[0]?.lineRange?.start === 85, "file range did not reach the draft");
-    for (let start = 1; start <= 3; start++) {
-      await dispatchPaste(lineEditor, "saved line selection", [], { workspace, path: workspace + "/gpt.py", start, end: start });
-    }
-    assert(controller.snapshotReferences("paste-a").length === 4, "file range limit fixture did not fill");
-    await dispatchPaste(lineEditor, "limit fallback text", [], { workspace, path: workspace + "/gpt.py", start: 4, end: 4 });
-    assert(lineEditor.textContent?.includes("limit fallback text"), "file range limit swallowed the pasted plain text");
-    assert(controller.snapshotReferences("paste-a").length === 4, "file range limit added an extra chip");
+    assert(lineEditor.textContent?.includes("saved line selection"), "file selection lost its plain text");
+    assert(!lineEditor.querySelector(".composer-chip"), "clipboard metadata created a file line chip");
+    assert(controller.snapshotReferences("paste-a").length === 0, "clipboard metadata attached a file to the draft");
     const otherProjectEditor = await reset();
     await dispatchPaste(otherProjectEditor, "foreign selection", [], {
       workspace: "/fixture/other", path: "/fixture/other/gpt.py", start: 85, end: 86,
@@ -303,6 +295,16 @@ globalThis.composerPasteProbe = async (screenshotOnly = false, fileReferencesOnl
         assert(attached.length === 0, "adding the range submitted the draft");
         flushSync(() => editor.querySelector<HTMLButtonElement>(".composer-chip-remove")!.click());
         assert(readEditorValue(editor) === "Review notes" && controller.fileReferences.length === 0, "removing range changed the draft");
+        for (let start = 1; start <= 4; start++) {
+          offer("paste-a", { ...reference, start, end: start });
+        }
+        assert(controller.snapshotReferences("paste-a").length === 4, "file range limit fixture did not fill");
+        const fullDraft = readEditorValue(editor);
+        offer("paste-a", { ...reference, start: 5, end: 5 });
+        assert(readEditorValue(editor) === fullDraft && controller.snapshotReferences("paste-a").length === 4,
+          "a fifth selection changed the draft");
+        assert(useAppStore.getState().toasts.at(-1)?.variant === "error", "the file range limit was not reported");
+        flushSync(() => controller.applyEditorDraft("Review notes", [], 0));
         offer();
         render("paste-b");
         assert(!controller.ref.current!.querySelector(".composer-chip"), "switching session exposed the previous selection");

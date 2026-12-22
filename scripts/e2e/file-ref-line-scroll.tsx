@@ -6,6 +6,7 @@ import { IPC } from "@pi-desktop/shared";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { Markdown } from "../../apps/desktop/src/components/Markdown";
 import { FilesTab } from "../../apps/desktop/src/components/workpanel/FilesTab";
+import { MessageRow } from "../../apps/desktop/src/features/chat/transcript/MessageRow";
 import { LinkifiedText } from "../../apps/desktop/src/features/chat/transcript/shared";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 import { splitChatText } from "../../apps/desktop/src/lib/chat-links";
@@ -115,6 +116,19 @@ void i18n
           <div className="fixture-markdown">
             <Markdown source="[核查报告.md](核查报告.md)" renderDiagrams={false} />
           </div>
+          <MessageRow
+            isRunning={false}
+            message={{
+              id: "edited",
+              role: "user",
+              createdAt: "2026-01-01T00:00:00Z",
+              content: "Review the saved selection.",
+              attachments: [{
+                kind: "file", name: "scroll-target.txt", ref: targetPath,
+                lineRange: { start: 12, end: 13, size: content.length, mtimeMs: 1, selectionSha256: "a".repeat(64) },
+              }],
+            }}
+          />
           <FilesTab />
         </I18nextProvider>,
       ),
@@ -155,10 +169,10 @@ void i18n
       );
 
       if (!(await until(
-        () => Boolean(document.querySelector<HTMLButtonElement>(".chat-file-chip")),
+        () => Boolean(document.querySelector<HTMLButtonElement>(".fixture-chat .chat-file-chip")),
         "verified transcript chip",
       ))) throw new Error("The verified file reference chip did not render");
-      document.querySelector<HTMLButtonElement>(".chat-file-chip")!.click();
+      document.querySelector<HTMLButtonElement>(".fixture-chat .chat-file-chip")!.click();
       if (!(await until(
         () => Boolean(document.querySelector(".file-viewer-path")) && readPaths.length > 0,
         "host viewer file load",
@@ -171,7 +185,7 @@ void i18n
       const viewerRect = viewer.getBoundingClientRect();
       const lineRect = line.getBoundingClientRect();
       const request = useAppStore.getState().workPanelFileRequest;
-      return {
+      const result = {
         fileManagerAvailable: useAppStore.getState().pluginViews.some(
           (view) => view.pluginId === "pi.file-manager" && view.viewId === "manager",
         ),
@@ -179,13 +193,25 @@ void i18n
         fileManagerLocation: fileManagerTab?.location ?? null,
         selectedPath: document.querySelector(".file-viewer-path")?.textContent,
         segments: splitChatText(`Review ${targetPath}:${targetLine}-70.`, "/workspace"),
-        resolveRefs,
-        readPaths,
+        resolveRefs: [...resolveRefs],
+        readPaths: [...readPaths],
         request,
         scrollCall: scrollCalls.at(-1) ?? null,
         scrollTop: viewer.scrollTop,
         targetLineVisible: lineRect.top >= viewerRect.top && lineRect.bottom <= viewerRect.bottom,
       };
+      const attachment = document.querySelector<HTMLButtonElement>('.chat-file-chip[aria-label^="scroll-target.txt (12:13)"]');
+      if (!attachment) throw new Error("The trailing file range did not render");
+      attachment.click();
+      await until(
+        () => scrollCalls.at(-1)?.line === "12" ||
+          useAppStore.getState().activeWorkPanelTabId === "plugin:pi.file-manager/manager",
+        "attachment destination",
+      );
+      if (scrollCalls.at(-1)?.line !== "12") {
+        throw new Error("Clicking the trailing attachment did not reveal line 12");
+      }
+      return result;
     };
   })
   .catch((error: unknown) => {

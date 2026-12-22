@@ -65,7 +65,6 @@ export function createFileReference(
     ...(metadata?.mimeType ? { mimeType: metadata.mimeType } : {}),
     ...(metadata?.lineRange ? { lineRange: metadata.lineRange } : {}),
     ...(metadata?.token ? { token: metadata.token } : {}),
-    ...(metadata?.lineRange ? { lineRange: metadata.lineRange } : {}),
     ...(metadata?.plugin ? { plugin: metadata.plugin } : {}),
   };
 }

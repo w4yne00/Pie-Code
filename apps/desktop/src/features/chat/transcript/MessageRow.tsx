@@ -205,7 +205,6 @@ export const MessageRow = memo(function MessageRow({
       path={part.attachment.ref}
       kind="file"
       mimeType={part.attachment.mimeType}
-      line={part.attachment.lineRange?.start}
       onOpen={openFileRef}
     />
   ) : (
