@@ -30,7 +30,7 @@ git history.
 | mode-definitions | [User-definable modes as staged workflows](mode-definitions.md) | Proposed |
 | sidebar-layout-recovery | [Recover sidebar layout independently of Chromium storage](sidebar-layout-recovery.md) | Accepted |
 | steering-local-tool-interruption | [Steering waits for confirmed tool settlement](steering-local-tool-interruption.md) | Accepted |
-| file-manager-line-references | [File Manager line references](file-manager-line-references.md) | Implemented candidate |
+| file-manager-line-references | [Saved file selections in session drafts](file-manager-line-references.md) | Accepted (Pie Code #56) |
 | composer-pasted-directory-references | [Composer pasted directory references](composer-pasted-directory-references.md) | Accepted |
 | plugin-projects-list | [Read-only durable project enumeration for plugins](plugin-projects-list.md) | Accepted |
 | append-only-review-state | [Append-only review state](append-only-review-state.md) | Implemented candidate |
@@ -433,4 +433,5 @@ git history.
 | 0351 | [New Task drafts stay in their project](0351-project-scoped-new-task-drafts.md) | Accepted |
 | project-instruction-updates | [Deliver mid-session project instructions with tool results](project-instruction-updates.md) | Accepted (#80; amends 0037) |
 | session-owned-file-manager-pages | [Keep an open File Manager editor with its session](session-owned-file-manager-pages.md) | Accepted (issue #57) |
-| file-manager-line-references | [Saved file selections in session drafts](file-manager-line-references.md) | Accepted (Pie Code #56) |
+| browser-deployment-origins | [Scope the embedded browser by deployment](browser-deployment-origins.md) | Accepted |
+| file-manager-positions | [Positioned references in Pie Code File Manager](file-manager-positions.md) | Accepted |
