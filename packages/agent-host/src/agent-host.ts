@@ -16,13 +16,11 @@ import type {
   RacpLimits,
   RacpOperation,
   RacpPermissionMode,
-  RacpPlanningState,
   RacpPolicy,
   RacpRequestContext,
   RacpRole,
   RacpSession,
   RacpSessionSnapshot,
-  RacpSessionStatus,
   RacpTurn,
   RacpTurnAdmission,
   UiMessage,
@@ -61,6 +59,7 @@ import {
   type SessionPort,
   type SessionSummary,
 } from "./ports.js";
+import { createSessionState, type SessionState, type TurnRecord } from "./session-state.js";
 import { TurnQueue } from "./turn-queue.js";
 
 export type AgentHostOptions = {
@@ -142,30 +141,6 @@ export type AttachResult = {
   snapshot?: RacpSessionSnapshot;
 };
 
-type TurnRecord = RacpTurn & {
-  /** A queued input consumed by another turn cannot be canceled retroactively. */
-  deliveredIntoTurnId?: string;
-  /** Only this input is reserved while runtime delivery is in flight. */
-  deliveryPending?: boolean;
-  /** The runtime's own turn id when it differs from the RACP id (queued turns). */
-  runtimeTurnId?: string;
-  principalSubject?: string;
-};
-
-type SessionState = {
-  id: string;
-  revision: number;
-  status: RacpSessionStatus;
-  planningState: RacpPlanningState;
-  permissionMode: RacpPermissionMode;
-  activeTurnId?: string;
-  turns: Map<string, TurnRecord>;
-  activeItems: Map<string, RacpItemSummary>;
-  pendingInputs: Map<string, { request: RacpInputRequest; original: AskToolRequest }>;
-  /** True while at least one remote subscriber is attached. */
-  remoteSubscribers: number;
-};
-
 type IdempotencyEntry = {
   turnId: string;
   inputHash: string;
@@ -229,6 +204,26 @@ export class AgentHost {
   /** Restore persisted queue records; every restored session starts held. */
   async start(): Promise<void> {
     await this.queue.restore();
+    this.hub.startExpiring();
+  }
+
+  dispose(): void {
+    this.hub.dispose();
+  }
+
+  /**
+   * Release what the Host keeps for a deleted session: its event log and turn
+   * records. Callers do this after the session is gone and its runtime disposed.
+   */
+  forgetSession(sessionId: string): void {
+    this.hub.forget(sessionId);
+    const state = this.states.get(sessionId);
+    if (!state) return;
+    this.states.delete(sessionId);
+    for (const turnId of state.turns.keys()) this.turnIndex.delete(turnId);
+    for (const [runtimeTurnId, turnId] of this.runtimeAliases) {
+      if (state.turns.has(turnId)) this.runtimeAliases.delete(runtimeTurnId);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -457,10 +452,9 @@ export class AgentHost {
 
   unsubscribe(subscriptionId: string, sessionId?: string): boolean {
     const removed = this.hub.unsubscribe(subscriptionId);
-    if (removed && sessionId) {
-      const state = this.state(sessionId);
-      state.remoteSubscribers = Math.max(0, state.remoteSubscribers - 1);
-    }
+    // A forgotten session stays forgotten when its last subscriber leaves.
+    const state = sessionId ? this.states.get(sessionId) : undefined;
+    if (removed && state) state.remoteSubscribers = Math.max(0, state.remoteSubscribers - 1);
     return removed;
   }
 
@@ -1310,7 +1304,8 @@ export class AgentHost {
       ...(record.itemType ? { itemType: record.itemType } : {}),
       ...(record.itemId ? { itemId: record.itemId } : {}),
       event: record.event ? { type: record.event.type } : undefined,
-      preview: encoded.slice(0, 2_000),
+      // Copy the bounded prefix so V8 cannot retain the complete serialized payload.
+      preview: Array.from(encoded.slice(0, 2_000)).join(""),
     };
   }
 
@@ -1511,20 +1506,7 @@ export class AgentHost {
 
   private state(sessionId: string): SessionState {
     let state = this.states.get(sessionId);
-    if (!state) {
-      state = {
-        id: sessionId,
-        revision: 0,
-        status: "idle",
-        planningState: "inactive",
-        permissionMode: "ask",
-        turns: new Map(),
-        activeItems: new Map(),
-        pendingInputs: new Map(),
-        remoteSubscribers: 0,
-      };
-      this.states.set(sessionId, state);
-    }
+    if (!state) this.states.set(sessionId, (state = createSessionState(sessionId)));
     return state;
   }
 }

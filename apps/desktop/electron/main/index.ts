@@ -1195,6 +1195,7 @@ registerShutdownHandlers({
   pluginViews,
   composerSuggestion: pluginServices.composerSuggestion,
   updater,
+  disposeAgentHost: () => mainState.agentHostBridge?.agentHost.dispose(),
   logger,
   confirmQuitDialog,
   disposePowerSaveBlockers,

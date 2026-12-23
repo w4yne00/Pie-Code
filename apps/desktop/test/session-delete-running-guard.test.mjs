@@ -46,6 +46,7 @@ function buildHarness({ hostCall, sidecarCall }) {
   const acquireSessionOperation = createSessionOperations();
   const activeTurns = new Map();
   const dropped = [];
+  const forgotten = [];
   const host = { call: (method, input) => hostCall(method, input) };
   const sidecar = sidecarCall
     ? { call: (method, input) => sidecarCall(method, input), clearProjectInstructionRoot() {}, clearVendorAuthBindings() {} }
@@ -79,8 +80,9 @@ function buildHarness({ hostCall, sidecarCall }) {
     forgetTranscriptRewriteHistory() {},
     stripWinLongPrefix: (value) => value,
     modeCatalog: {},
+    onSessionDeleted: (id) => forgotten.push(id),
   });
-  return { handlers, activeTurns, dropped, acquireSessionOperation };
+  return { handlers, activeTurns, dropped, forgotten, acquireSessionOperation };
 }
 
 const sessionDelete = (h, id) => h.handlers.get(IPC.invoke.sessionDelete)(id);
@@ -104,6 +106,7 @@ test("a session with a registered turn refuses deletion before the host is calle
   );
   assert.equal(deleteCalls, 0, "the host cascade never ran against a live turn");
   assert.deepEqual(h.dropped, []);
+  assert.deepEqual(h.forgotten, [], "a refused delete keeps the session's Agent Host state");
 });
 
 test("a turn registered while a prompt held the operation is still refused", async () => {
@@ -168,4 +171,5 @@ test("an idle session deletes cleanly and releases the operation", async () => {
   // The operation released: a second delete for another idle session works.
   const second = await sessionDelete(h, "s2");
   assert.deepEqual(second, { deleted: true });
+  assert.deepEqual(h.forgotten, ["s1", "s2"]);
 });

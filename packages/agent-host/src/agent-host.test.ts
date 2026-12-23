@@ -1116,3 +1116,80 @@ describe("AgentHost queue extras", () => {
     expect(runtime.prompts.map((prompt) => prompt.content)).toEqual(["later"]);
   });
 });
+
+describe("AgentHost session lifetime", () => {
+  function runTurn(host: AgentHost) {
+    host.ingest(envelope("s1", "rt_1", { type: "agent_start" }));
+    host.ingest(envelope("s1", "rt_1", { type: "message_start", message: message("m1", "") }));
+    host.ingest(envelope("s1", "rt_1", { type: "message_end", message: message("m1", "Hello", "complete") }));
+    host.ingest(envelope("s1", "rt_1", { type: "agent_end", messageIds: ["m1"] }));
+  }
+
+  it("forgets a deleted session's event log and turns", () => {
+    const { host } = build();
+    runTurn(host);
+    const cursor = host.hub.stream("s1").cursor();
+    expect(host.hub.stream("s1").oldestRetained).toBe(1);
+    expect(host.getTurn("rt_1").status).toBe("completed");
+
+    host.forgetSession("s1");
+
+    expect(() => host.getTurn("rt_1")).toThrow(/unknown/);
+    const stream = host.hub.stream("s1");
+    expect(stream.oldestRetained).toBeNull();
+    expect(stream.replay(cursor)).toEqual({ status: "resync", reason: "epoch" });
+  });
+
+  it("expires an idle session's events once started, until disposed", async () => {
+    vi.useFakeTimers();
+    try {
+      const { host, clock } = build();
+      runTurn(host);
+      await host.start();
+      clock.current += host.limits.replayWindowMs + 1;
+      vi.advanceTimersByTime(10 * 60 * 1000);
+      expect(host.hub.stream("s1").oldestRetained).toBeNull();
+      expect(host.hub.stream("s1").lastSequence).toBeGreaterThan(0);
+      host.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("AgentHost oversized previews", () => {
+  it("preserves frames at the limit, the UTF-16 prefix, and the original item", async () => {
+    const { host, received, sessions } = build();
+    const payload = (result: string) => ({
+      itemType: "tool",
+      itemId: "c1",
+      event: { type: "tool_end" as const, toolCallId: "c1", result },
+    });
+    const atLimit = payload("x".repeat(host.limits.maxFrameBytes - JSON.stringify(payload("")).length));
+    host.ingest(envelope("s1", "rt_1", atLimit.event));
+    expect(received[0]!.payload).toEqual(atLimit);
+
+    // The 2,000th code unit is the first half of the surrogate pair.
+    const offset = JSON.stringify(payload("|")).indexOf("|");
+    const large = payload("x".repeat(1_999 - offset) + "😀" + atLimit.event.result);
+    const original = { toolCallId: "c1", result: large.event.result, isError: false };
+    sessions.items = [{
+      id: "c1",
+      turnId: "rt_1",
+      itemType: "tool",
+      status: "completed",
+      createdAt: "2026-09-10T00:00:00.000Z",
+      content: original,
+    }];
+    host.ingest(envelope("s1", "rt_1", large.event));
+    expect(received[1]!.payload).toEqual({
+      truncated: true,
+      itemType: "tool",
+      itemId: "c1",
+      event: { type: "tool_end" },
+      preview: JSON.stringify(large).slice(0, 2_000),
+    });
+    expect((await host.history(owner, { sessionId: "s1" })).items[0]!.content).toEqual(original);
+  });
+});
