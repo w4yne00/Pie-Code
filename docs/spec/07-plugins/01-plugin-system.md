@@ -536,8 +536,8 @@ Rules the control encodes:
   in-flight handshake cannot restore them. Concurrent calls share a handshake.
 - A failed recovery reports `UNAVAILABLE`. Session assembly does not repeatedly
   dial the failed server. Each turn retains the last tool declarations for that
-  connection; a later explicit tool call retries the handshake
-  and can recover without an edit or Test connection. Removed tools return
+  connection. A later explicit tool call closes the failed session once and
+  retries the handshake without an edit or Test connection. Removed tools return
   `TOOL_NOT_FOUND`. Recovery never replays a failed `tools/call`, which may
   already have performed a mutation. An HTTP timeout, failed session repair, or
   proxy response of 502, 503, or 504 marks the connection failed. Cancelling

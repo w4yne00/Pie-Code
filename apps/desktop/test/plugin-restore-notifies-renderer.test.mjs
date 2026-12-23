@@ -27,21 +27,14 @@ function loadLifecycle(imports) {
   return module.exports.createRuntimeLifecycle;
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
-test("startup plugin restore notifies the renderer after every enabled plugin loads", async () => {
+function restoreFixture() {
   const order = [];
   const events = [];
-  const firstLoad = deferred();
-  const secondLoad = deferred();
-  const firstStarted = deferred();
-  const secondStarted = deferred();
+  let quitting = false;
+  const firstLoad = Promise.withResolvers();
+  const secondLoad = Promise.withResolvers();
+  const firstStarted = Promise.withResolvers();
+  const secondStarted = Promise.withResolvers();
   const createRuntimeLifecycle = loadLifecycle({
     "node:fs": { mkdirSync() {} },
     "node:path": { join: (...parts) => parts.join("/") },
@@ -105,6 +98,7 @@ test("startup plugin restore notifies the renderer after every enabled plugin lo
     dataDir: "/tmp/pi-desktop-test",
     logger: { app: (_area, _level, message, details) => {
       if (message === "plugin restored") order.push(`restored:${details.pluginId}`);
+      if (message === "plugin restore failed") order.push(`failed:${details.pluginId}`);
     } },
     sendToRenderer: (channel, payload) => {
       events.push({ channel, payload });
@@ -117,12 +111,19 @@ test("startup plugin restore notifies the renderer after every enabled plugin lo
     plugins,
     setCurrentWorkspacePath: () => {},
     rememberPluginScopes: () => {},
-    refreshUserMcp: async () => {},
-    isQuitting: () => false,
+    refreshUserMcp: async () => { order.push("refresh:mcp"); },
+    isQuitting: () => quitting,
     getDisplayLocale: () => "en",
   });
 
-  const boot = lifecycle.bootBackends();
+  return {
+    boot: lifecycle.bootBackends(), order, events, firstStarted, secondStarted, firstLoad, secondLoad,
+    quit() { quitting = true; },
+  };
+}
+
+test("startup plugin restore notifies the renderer after every enabled plugin loads", async () => {
+  const { boot, order, events, firstStarted, secondStarted, firstLoad, secondLoad } = restoreFixture();
   await firstStarted.promise;
   assert.deepEqual(events, [], "the renderer stays untouched while restore is in flight");
   firstLoad.resolve();
@@ -138,3 +139,16 @@ test("startup plugin restore notifies the renderer after every enabled plugin lo
   assert.ok(order.indexOf("loaded:second") < order.indexOf("sent:restore"));
   assert.ok(order.indexOf("watched:second") < order.indexOf("sent:restore"));
 });
+
+for (const outcome of ["loaded", "unloaded"]) {
+  test(`quit stops startup work when the restoring plugin finishes as ${outcome}`, async () => {
+    const { boot, order, firstStarted, firstLoad, secondLoad, quit } = restoreFixture();
+    await firstStarted.promise;
+    quit();
+    if (outcome === "loaded") firstLoad.resolve();
+    else firstLoad.reject(Object.assign(new Error("Application shutting down"), { code: "PLUGIN_UNLOADED" }));
+    secondLoad.resolve();
+    await boot;
+    assert.deepEqual(order, outcome === "loaded" ? ["loaded:first"] : []);
+  });
+}

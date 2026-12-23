@@ -13,13 +13,13 @@ Click the production Composer Stop button for a Native Pi source. Let abort succ
 
 ## E2E-FILE-LINES — File Manager selections in Composer
 
-Install the File Manager normally. In a temporary local project, open a source
-file with two distinct lines and select both. Verify **Add to chat** adds one
-removable `gpt.py (85:86)` chip
-without sending. Delete it, copy the selection, and paste into the Composer:
-the same chip appears, while paste into an ordinary editor yields the selected
-text. End a selection at the start of the next line and verify that line is
-excluded. A one-line selection displays one line number.
+In the bundled File Manager, open a local project's `gpt.py` and select lines
+85–86. Verify **Add to chat** adds one removable `gpt.py (85:86)` chip
+without sending. Delete it, copy the source selection, and paste into the
+Composer. Verify that only the selected plain text appears, even with file
+range metadata on the clipboard. End a selection at the start of the next
+line and verify that line is excluded. A one-line selection displays one
+line number.
 
 Open the same view from a development-loaded File Manager and verify that
 the host does not advertise `composerFileLines`.
@@ -31,23 +31,29 @@ from the same view. The selection is added after registration is checked.
 
 Insert an unsaved line before the range. Copying still pastes the original
 text and the selection menu has no **Add to chat** action. Save the file and
-verify that both actions use the new saved line numbers.
+verify that **Add to chat** uses the new saved line numbers.
 
-Change the saved text after adding the chip, then send it. Observe one scoped
+Add the saved range and send it. Observe one scoped
 Read with offset 84 and limit 2 and the saved result in the model request.
 Restart and verify the reference is still visible and there is no synthetic
-Read in the transcript or restored model history. Submit again after deleting
-the file and verify a failed reference marker in the model request. Repeat
-with Read permission denied and verify a blocked marker. Neither marker is
-quoted as file content. Repeat with a queued turn and a project switch. A
-different project's clipboard metadata cannot add the chip.
-Fill the draft with four distinct line references, then paste another range.
-Verify a limit warning, four unchanged references, and the pasted plain text.
-Paste metadata for a 4,001-line selection or an out-of-bounds line number and
-verify ordinary text paste. A trailing workspace separator must behave the same
-for the context-menu and clipboard paths; another workspace must still fail.
-Submit five references or a malformed range directly to the prompt boundary
-and runtime boundary: both reject with `INVALID_ARGUMENT` before any Read.
+Read in the transcript or restored model history. Click the chip and verify
+line 85 is revealed. Repeat after editing the body so the attachment follows
+the text. Regenerate after changing or deleting the saved file. Verify that
+the transcript is preserved and no request reaches the provider. Repeat with
+Read permission denied, a queued turn and a project switch.
+
+Send two selections from one file, lines 1–2 and 12–13. Use **Edit and resend**
+and remove only the second marker from the body. Before the Host echoes the
+edit, verify the first chip stays inline and the second follows the text.
+Click the trailing chip and verify the viewer reveals line 12.
+
+Use **Add to chat** for four distinct ranges, then try a fifth. Verify a
+limit warning and an unchanged draft. Reject a 4,001-line selection or an
+out-of-bounds coordinate. A trailing workspace separator must be accepted,
+and a selection from another workspace must still fail.
+Submit five references or a malformed range directly to each boundary.
+Desktop rejects with `FILE_LINE_REFERENCE_INVALID` and the runtime rejects
+with `INVALID_ARGUMENT` before any Read.
 Restore a historical attachment with range metadata and a recorded excerpt;
 verify the excerpt remains a file-lines block without an assistant tool call.
 Repeat a file-reference prompt in a staged Goal run: the current objective is
@@ -68,10 +74,12 @@ into the same draft. Verify both cards can be removed independently and keep
 their saved range. Paste the same clipboard into another draft and verify the
 visible label arrives as plain text without an internal card or hidden path.
 
-Automated installed-package coverage:
-`PI_FILE_MANAGER_QA_DIR=<existing Playwright install> PI_DESKTOP_HOST_BIN=<candidate Host> node scripts/e2e-file-manager-lines.mjs <File Manager .piplug>`.
-Build the candidate Desktop and workspace packages first. The runner installs
-the package through Host with its declared grants, selects the real session,
+Automated coverage includes `node scripts/e2e-file-ref-line-scroll.mjs`
+and `node scripts/e2e-composer-paste.mjs --file-references-only`.
+For bundled integration, set `PI_FILE_MANAGER_QA_DIR` to the Playwright install
+and `PI_DESKTOP_HOST_BIN` to the candidate Host. Build Desktop and its workspace
+dependencies, then run `node scripts/e2e-file-manager-lines.mjs`. The runner
+checks the bundled plugin registration through Host, selects the real session,
 and opens the production view through its public IPC. Context-menu input then
 reaches the real Composer. It verifies unsaved-selection rejection, scoped
 reads of current disk lines at the provider boundary, and range persistence

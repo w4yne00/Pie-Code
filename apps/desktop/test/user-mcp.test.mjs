@@ -1318,7 +1318,7 @@ test("a removed tool still refreshes the recovered HTTP catalog and is not repla
 
 test("failed HTTP session recovery stays failed for assembly but a later tool call can recover", async (t) => {
   const fixture = await startSessionServer(t);
-  const { rt } = sessionHttpRuntime(t, fixture);
+  const { rt, clients } = sessionHttpRuntime(t, fixture);
   await rt.toolsForProject("/repo");
   fixture.expire();
   fixture.initializeStatus = 503;
@@ -1332,7 +1332,9 @@ test("failed HTTP session recovery stays failed for assembly but a later tool ca
   assert.deepEqual((await rt.toolsForProject("/repo")).map((tool) => tool.fullName), ["mcp_expired_echo"]);
   assert.equal(fixture.requests.length, before);
   fixture.initializeStatus = 200;
+  const close = t.mock.method(clients[0], "close");
   await rt.callTool("mcp_expired_echo", {}, "/repo");
+  assert.equal(close.mock.callCount(), 1, "release the failed session once before retrying");
   assert.equal(rt.statusFor("expired").state, "ready");
   assert.equal(fixture.executions.length, 1);
 });

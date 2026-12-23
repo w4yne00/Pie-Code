@@ -1762,8 +1762,9 @@ journeys cover successful reads, saves and directory browsing.
   6. Click a project file path in the conversation. Confirm it opens in this
      view on that file — a chat click now prefers the file view over the host
      `file:` tab.
-  7. Click a conversation reference to `src/example.ts:42`. Confirm the host
-     `file:` tab opens at line 42 even though the File Manager plugin is enabled.
+  7. Click a conversation reference to `src/example.ts:42`. Confirm the bundled
+     File Manager opens at line 42. Repeat with a view lacking
+     `positionedFileManager` and confirm the host `file:` tab reveals line 42.
   8. Disable the File Manager plugin. Confirm the view disappears from the menu
      and the panel. Click a project file path in the conversation; the host
      should enable the bundled plugin and open that file in its view.
@@ -1775,8 +1776,8 @@ journeys cover successful reads, saves and directory browsing.
   writes stay inside the jail of the one project folder it is browsing
   (ADR 0241, ADR 0263). Plain project-file links open in the bundled view,
   bringing it up on demand after a direct click when its scope and permission
-  allow it; a positioned `path:line` reference opens the host file tab and
-  scrolls the requested line even while the plugin view is available.
+  allow it. Positioned references open at the requested line in a capable
+  File Manager view and fall back to the host file tab for older views.
 - **Specs linked**: `07-plugins/03-plugin-api.md` §3,
   `07-plugins/13-plugin-permissions-matrix.md` §2,
   `04-ux/08-component-spec.md` §5, ADR 0104, ADR 0109, ADR 0111,

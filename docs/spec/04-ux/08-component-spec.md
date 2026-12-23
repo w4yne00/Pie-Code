@@ -4965,24 +4965,25 @@ User-initiated file reads, directory listings, reference resolution and file sea
 
 ### File Manager line references
 
-Select a saved range in the local File Manager's source editor. **Add to chat**
-and copying then pasting into the Composer insert the same removable
-`gpt.py (85:86)` chip. A single selected line displays as `gpt.py (85)`.
-Only the file path and inclusive source line numbers enter the draft. Other
-clipboard consumers still receive the original plain text. Unsaved edits allow
-plain-text copy and suppress line references until the file is saved or reloaded.
-At the four-reference limit, another paste shows the limit warning and inserts
-the plain text instead of consuming it without changing the draft.
-Selections longer than 4,000 lines or outside positive signed 32-bit line
-coordinates use plain-text paste. Main applies the same workspace spelling
-normalization as Composer (separators and trailing slash), while retaining
+Select a saved range in the bundled File Manager's source editor. **Add to chat**
+inserts a removable `gpt.py (85:86)` chip. A single selected line displays as
+`gpt.py (85)`. The draft retains the file path, inclusive line numbers and
+revision metadata. Copying source text into the Composer pastes plain text.
+Unsaved edits suppress line references until the file is saved or reloaded.
+Adding a fifth range shows a warning and leaves the draft unchanged.
+Ranges must use positive signed 32-bit coordinates and span at most 4,000 lines.
+Main normalizes workspace separators and trailing slashes like Composer, retaining
 the lexical and real-path project containment checks.
 
 At turn execution the Agent calls the existing Host Read for each distinct
 range and adds its bounded result to the model request. Read uses the saved
 file at execution time, including for queued sends. Source views with no
 project file identity and clipboard data from another project use normal text
-copy/paste. See [File Manager line references ADR](../../adr/file-manager-line-references.md).
+copy/paste. Clicking a sent range opens its first line whether the chip appears
+inline or after the message body. After an edit, each saved selection from the
+same file remains visible and clickable, including while the resend awaits
+the Host echo. Only its own inline marker replaces a trailing range chip.
+See [File Manager line references ADR](../../adr/file-manager-line-references.md).
 
 Line ranges coexist with native disk-file references in one prompt and input
 history. Each attachment has one reference kind: line selections retain their

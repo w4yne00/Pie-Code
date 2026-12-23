@@ -21,7 +21,8 @@ export function getExtraMessageAttachments(
         : null)
       .filter((path): path is string => path !== null),
   );
+  // Only the exact inline marker consumes a saved range. A path can name several.
   return splitInlineContent(content, renderable).trailing.filter(
-    (attachment) => !inline.has(attachment.ref),
+    (attachment) => attachment.lineRange !== undefined || !inline.has(attachment.ref),
   );
 }

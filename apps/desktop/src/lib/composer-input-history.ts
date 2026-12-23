@@ -46,7 +46,6 @@ function readReference(value: unknown): HistoryReference | null {
   const kind = row.kind === "image" || row.kind === "file" || row.kind === "directory" || row.kind === "skill"
     ? row.kind : undefined;
   return {
-    ...(lineRange ? { lineRange } : {}),
     path: row.path,
     name: row.name,
     kind,

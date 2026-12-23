@@ -369,11 +369,6 @@ test("a referenced conversation never reaches the file-attachment resolver", asy
     { path: "/p/notes.md", name: "notes.md", kind: "file", size: 12 },
   ]);
   assert.equal(isRenderableAttachment(referenced), false);
-  assert.match(
-    read("../src/stores/slices/transcript-slice.ts"),
-    /\.filter\(isRenderableAttachment\)/,
-    "the optimistic edit path uses the same narrowing as the prompt path",
-  );
 });
 
 test("the session Copy submenu exposes the link to every reader", () => {

@@ -442,6 +442,36 @@ for (const action of ["retry", "regenerate", "edit during preparation", "compact
   });
 }
 
+test("pending edits keep saved ranges and exclude session references from files", { timeout: 5_000 }, async (t) => {
+  const active = session("edit-saved-lines");
+  const ref = "/project/note.txt";
+  const attachments = [1, 12].map((start) => ({
+    kind: "file", name: "note.txt", ref, inlinePath: `${ref} (${start}:${start + 1})`,
+    lineRange: { start, end: start + 1, size: 240, mtimeMs: 1, selectionSha256: "a".repeat(64) },
+  }));
+  const user = {
+    ...message(active), content: attachments.map((item) => item.inlinePath).join(" "),
+    attachments: [...attachments, { kind: "session", ref: "other", name: "Other chat" }],
+  };
+  const submitted = Promise.withResolvers();
+  const accepted = Promise.withResolvers();
+  setup(t, [active], active, {
+    [IPC.invoke.agentPrompt]: (input) => {
+      submitted.resolve(input);
+      return accepted.promise;
+    },
+  }, { messages: [user] });
+
+  const editing = get().editUserMessage(user.id, attachments[0].inlinePath);
+  const request = await submitted.promise;
+  const pending = get().messages[0];
+  accepted.resolve(ok({}));
+  assert.equal(await editing, true);
+  assert.equal(pending.id, request.messageId);
+  assert.deepEqual(pending.attachments, attachments);
+  assert.deepEqual(request.attachments.map((item) => item.lineRange), attachments.map((item) => item.lineRange));
+});
+
 test("a rejected saved-line retry leaves the original conversation visible", async (t) => {
   const active = session("retry-saved-lines");
   const lineRange = { start: 2, end: 3, size: 18, mtimeMs: 1000, selectionSha256: "a".repeat(64) };
