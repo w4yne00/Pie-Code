@@ -207,6 +207,13 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       else if (event.phase === "restart_failed") log("error", `${event.kind} restart failed`, { attempt: event.attempt, error: String(event.error) });
     },
   });
+  const disposeRuntime = async () => {
+    plans.dispose();
+    agentHost.dispose();
+    await runtime.dispose();
+    await state.sidecar?.dispose();
+    await state.host?.dispose();
+  };
 
   // Claim the owner-only channel before spawning the sole SQLite writer.
   const admin = process.platform === "win32" ? undefined : await startAdminSocket({ dataDir: config.dataDir, getHost, log });
@@ -218,11 +225,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
   } catch (error) {
     state.stopping = true;
     await admin?.close();
-    plans.dispose();
-    agentHost.dispose();
-    await runtime.dispose();
-    await state.sidecar?.dispose();
-    await state.host?.dispose();
+    await disposeRuntime();
     throw error;
   }
 
@@ -270,11 +273,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     await admin?.close();
     server.close();
     await terminal?.closeAll();
-    plans.dispose();
-    agentHost.dispose();
-    await runtime.dispose();
-    await state.sidecar?.dispose();
-    await state.host?.dispose();
+    await disposeRuntime();
     throw error;
   }
   log("info", "pi-host ready", { hostId, host: binding.address.host, port: binding.address.port, version: APP_VERSION, terminal: Boolean(terminal) });
@@ -296,11 +295,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       server.close();
       await binding.close();
       await terminal?.closeAll();
-      plans.dispose();
-      agentHost.dispose();
-      await runtime.dispose();
-      await state.sidecar?.dispose();
-      await state.host?.dispose();
+      await disposeRuntime();
       state.sidecar = null;
       state.host = null;
     },

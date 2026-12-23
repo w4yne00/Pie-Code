@@ -33,14 +33,27 @@ export class IdleRuntimes<R extends ReleasableRuntime> {
   private readonly options: IdleRuntimeOptions<R>;
   private readonly lastUsed = new Map<string, number>();
   private readonly holds = new Map<string, number>();
+  private sweep: ReturnType<typeof setInterval> | null = null;
 
   constructor(runtimes: Map<string, R>, options: IdleRuntimeOptions<R>) {
     this.runtimes = runtimes;
     this.options = options;
   }
 
-  /** Keeps the session's runtime from being released until `operation` settles. */
-  async during<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
+  /** Starts the periodic sweep once and retains its handle for disposal. */
+  start(sweepMs = IDLE_RUNTIME_SWEEP_MS): void {
+    if (this.sweep) return;
+    this.sweep = setInterval(() => void this.release(), sweepMs);
+    this.sweep.unref?.();
+  }
+
+  dispose(): void {
+    if (this.sweep) clearInterval(this.sweep);
+    this.sweep = null;
+  }
+
+  /** Keeps the session's runtime alive until `operation` settles. */
+  async keepAliveDuring<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
     this.holds.set(sessionId, (this.holds.get(sessionId) ?? 0) + 1);
     try {
       return await operation();

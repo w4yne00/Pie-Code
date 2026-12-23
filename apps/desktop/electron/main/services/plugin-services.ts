@@ -80,6 +80,8 @@ export type PluginServicesDependencies = {
   getMainWindow: () => BrowserWindow | null;
   getHost: () => HostProcess | null;
   getSidecar: () => AgentSidecar | null;
+  /** Release Agent Host state after a plugin deletes a session. */
+  onSessionDeleted: (sessionId: string) => void;
   sendToRenderer: (channel: string, payload: unknown) => void;
   safeOpenExternal: (rawUrl: unknown) => Promise<void>;
   stripWinLongPrefix: (path: string) => string;
@@ -122,6 +124,7 @@ export function createPluginServices({
   getMainWindow,
   getHost,
   getSidecar,
+  onSessionDeleted,
   sendToRenderer,
   safeOpenExternal,
   stripWinLongPrefix,
@@ -206,6 +209,7 @@ export function createPluginServices({
       const sessionId = typeof input.sessionId === "string" ? input.sessionId : undefined;
       if (method === "plugin.session.delete" && sessionId) {
         pluginViews.closeFileManagerSession(sessionId);
+        onSessionDeleted(sessionId);
       }
       sendToRenderer(IPC.event.sessionsChanged, {
         reason: method,

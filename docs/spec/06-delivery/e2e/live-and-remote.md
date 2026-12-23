@@ -761,10 +761,16 @@ their separate platform acceptance.
   continues and old cursors report `evicted`; deletion releases the event stream,
   turn records, and indexes while another session is untouched; the reused id
   gets a new epoch and reports `epoch` resynchronization; dispose clears the
-  sweep timer; a refused Desktop delete does not forget state.
+  sweep timer; a refused Desktop delete does not forget state; a successful
+  project cascade passes the Host's exact removed session ids to Desktop for
+  cleanup, and a successful plugin trash/purge releases the same transient
+  Agent Host state.
 - Automated: `event-log.test.ts`, `agent-host.test.ts`, and
   `apps/desktop/test/session-delete-running-guard.test.mjs` via
-  `node --test apps/desktop/test/session-delete-running-guard.test.mjs`.
+  `node --test apps/desktop/test/session-delete-running-guard.test.mjs`;
+  `cargo test -p host-core --locked projects_remove_deletes_project_sessions_and_transcripts`
+  covers the additive project-removal ids, and
+  `project-remove-session-cleanup.test.mjs` covers Desktop's response handling.
 - Specs: `03-runtime/19-remote-agent-control-protocol.md` §8.
 - Acceptance: F / Quality. Milestone: M6+. Status: automated.
 

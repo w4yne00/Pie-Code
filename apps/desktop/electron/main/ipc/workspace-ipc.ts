@@ -63,6 +63,7 @@ import type { Logger } from "../logger";
 import type { ClipboardHistory } from "../clipboard-history";
 import { getModuleDirectory } from "../module-path";
 import type { PluginRuntime } from "../plugin-runtime";
+import { releaseRemovedProjectSessions } from "../session-cleanup";
 import type { IpcRegistrar } from "./types";
 
 type WorkspaceRecord = { path: string; name: string };
@@ -99,6 +100,8 @@ export type WorkspaceIpcDependencies = {
   recordPastedClipboardFiles: (files: ComposerPasteFile[]) => void;
   currentWorkspacePath: () => string | null;
   setCurrentWorkspacePath: (path: string | null) => void;
+  /** Release Agent Host state for one session removed with a project. */
+  onSessionRemoved: (sessionId: string) => void;
   withGitBranch: (workspace: WorkspaceRecord | null) => Promise<unknown>;
   stripWinLongPrefix: (path: string) => string;
 };
@@ -116,6 +119,7 @@ export function registerWorkspaceIpc({
   recordPastedClipboardFiles,
   currentWorkspacePath,
   setCurrentWorkspacePath,
+  onSessionRemoved,
   withGitBranch,
   stripWinLongPrefix,
 }: WorkspaceIpcDependencies): void {
@@ -555,8 +559,9 @@ export function registerWorkspaceIpc({
     const projectPath = requestedPath.startsWith("remote-project:") ? requestedPath : resolve(requestedPath);
     const result = (await host.call("projects.remove", {
       path: projectPath,
-    })) as { removed?: boolean; sessionsRemoved?: number };
+    })) as { removed?: boolean; sessionsRemoved?: number; removedSessionIds?: unknown };
     const removed = Boolean(result?.removed);
+    releaseRemovedProjectSessions(result, onSessionRemoved);
     const workspacePath = currentWorkspacePath();
     if (removed && workspacePath && (workspacePath.startsWith("remote-project:") ? workspacePath : resolve(workspacePath)) === projectPath) {
       // Leaving the host bound to a deleted project would re-create it on boot.

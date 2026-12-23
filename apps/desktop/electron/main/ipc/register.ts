@@ -424,6 +424,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     recordPastedClipboardFiles,
     currentWorkspacePath,
     setCurrentWorkspacePath,
+    onSessionRemoved: (sessionId) => getAgentHostBridge()?.agentHost.forgetSession(sessionId),
     withGitBranch,
     stripWinLongPrefix,
   });

@@ -2956,15 +2956,19 @@ session data is used.
 - Steps: run a two-turn session whose first turn reads a workspace file, then
   run the same first turn in a second session. While the first session has a
   turn in flight, release idle runtimes. Send the released session its next
-  prompt.
+  prompt. Start a third session whose Write tool waits for approval; release
+  idle runtimes again before deciding the approval.
 - Expected: only the idle session is released while its peer stays live; the
+  approval-waiting session is also kept until its decision settles; the
   released session rebuilds from its transcript; its next request extends the
   earlier request byte for byte with the same tool declarations, including
   persisted reasoning; writes remain in the original transcript and the
-  rebuild does not duplicate persisted rows or usage.
+  rebuild does not duplicate persisted rows or usage. Existing compaction,
+  background-Bash, and Stop regressions remain in the full agent-runtime suite.
 - Automated: `scripts/e2e-sidecar-idle-release.mjs`; unit coverage in
-  `idle-runtimes.test.ts` for the controlled TTL, in-flight requests, pins,
-  release races, and failed disposal, and in
+  `idle-runtimes.test.ts` for the controlled TTL, approval-waiting request
+  holds, owned sweep disposal, pins, release races, and failed disposal, and in
   `pi-anthropic-message-threads.test.ts` for kept provider continuation state.
 - Specs: `03-runtime/02-agent-runtime.md` §8.1.
-- Acceptance: C / F / Quality. Milestone: M6+. Status: automated.
+- Acceptance: C / F / Quality. Milestone: M6+. Status: automated candidate
+  harness; Kylin ARM64 offline acceptance is NOT RUN in this PR.

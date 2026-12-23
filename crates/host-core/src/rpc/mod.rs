@@ -2405,12 +2405,14 @@ async fn handle_request(
             crate::scheduled::project::pause(&st.db, &path)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             let mut sessions_removed = 0;
+            let mut removed_session_ids = Vec::new();
             for id in &session_ids {
                 if sessions::delete_session(&st.db, id)
                     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                 {
                     drop_session_side_data(&st, id);
                     sessions_removed += 1;
+                    removed_session_ids.push(id.clone());
                 }
             }
             let removed = st
@@ -2420,7 +2422,11 @@ async fn handle_request(
             st.db
                 .delete_project_memory(&path)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            Ok(json!({ "removed": removed, "sessionsRemoved": sessions_removed }))
+            Ok(json!({
+                "removed": removed,
+                "sessionsRemoved": sessions_removed,
+                "removedSessionIds": removed_session_ids
+            }))
         }
         "project.memory.get" => {
             let path = params
@@ -7173,6 +7179,15 @@ mod tests {
         .unwrap();
         assert_eq!(result["removed"], json!(true));
         assert_eq!(result["sessionsRemoved"], json!(2));
+        let removed_session_ids = result["removedSessionIds"]
+            .as_array()
+            .expect("removed session ids")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>();
+        assert_eq!(removed_session_ids.len(), 2);
+        assert!(removed_session_ids.contains(&first.as_str()));
+        assert!(removed_session_ids.contains(&second.as_str()));
 
         let canonical =
             crate::db::canonical_project_path(&project_path).expect("canonical project path");
@@ -7340,6 +7355,7 @@ mod tests {
         .unwrap();
         assert_eq!(result["removed"], json!(false));
         assert_eq!(result["sessionsRemoved"], json!(0));
+        assert_eq!(result["removedSessionIds"], json!([]));
     }
 
     #[tokio::test]

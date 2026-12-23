@@ -11,7 +11,7 @@ import { visionFromModelConfig } from "./model-capabilities.js";
 import { hydrateAttachmentHistory } from "./attachment-history.js";
 import { classifyAgentError } from "./agent-errors.js";
 import { readLocalRequestErrorDetails } from "./local-request-errors.js";
-import { IDLE_RUNTIME_SWEEP_MS, IdleRuntimes } from "./idle-runtimes.js";
+import { IdleRuntimes } from "./idle-runtimes.js";
 import {
   DesktopAgentRuntime,
   type PluginToolDef,
@@ -79,7 +79,7 @@ const idleRuntimes = new IdleRuntimes(runtimes, {
   isPinned: (_sessionId, runtime) => extensionRuntimes.has(runtime),
   log: (message) => console.error(message),
 });
-setInterval(() => void idleRuntimes.release(), IDLE_RUNTIME_SWEEP_MS).unref();
+idleRuntimes.start();
 const hostProxy = new ParentHostProxy();
 const testRuntimeIds = new WeakMap<DesktopAgentRuntime, string>();
 function testRuntimeIdentity(sessionId: string) {
@@ -489,7 +489,7 @@ async function handle(method: string, params: any): Promise<unknown> {
       return testRuntimeIdentity(String(params.sessionId ?? ""));
     }
     case "agent.testReleaseIdleRuntimes": {
-      if (process.env.PI_DESKTOP_PLAN_UI_PROBE !== "1") {
+      if (process.env.PI_DESKTOP_IDLE_RUNTIME_PROBE !== "1") {
         throw Object.assign(new Error("test runtime release RPC is unavailable"), { rpcCode: -32601 });
       }
       return { released: await idleRuntimes.release(0) };
@@ -514,7 +514,7 @@ async function handle(method: string, params: any): Promise<unknown> {
       // Trusted run context from Electron main; a malformed one rejects the
       // prompt before any runtime is touched (ADR mode-definitions).
       const modeTurn = parseModePromptTurn(params.modeTurn, parseModeLaunchParams(params));
-      const runtime = await idleRuntimes.during(sessionId, () => runtimeFor(params, content, modeTurn));
+      const runtime = await idleRuntimes.keepAliveDuring(sessionId, () => runtimeFor(params, content, modeTurn));
       const userMessageId =
         typeof params.userMessageId === "string" && params.userMessageId
           ? params.userMessageId
@@ -539,7 +539,7 @@ async function handle(method: string, params: any): Promise<unknown> {
         ...(params.sessionMessage ? { sessionMessage: params.sessionMessage as SessionMessageOrigin } : {}),
         ...(modeTurn ? { modeTurn } : {}),
       };
-      void idleRuntimes.during(sessionId, () => runtime.prompt(prompt, userMessageId, turnId)).catch((err) => {
+      void idleRuntimes.keepAliveDuring(sessionId, () => runtime.prompt(prompt, userMessageId, turnId)).catch((err) => {
         // Rejected-prompt path (pre-flight/transport failures). Streamed
         // provider errors surface via stopReason "error" and are classified
         // and emitted by the runtime itself.
@@ -588,7 +588,7 @@ async function handle(method: string, params: any): Promise<unknown> {
           errorCode: "PLAN_EXECUTION_NOT_FOUND",
         });
       }
-      const runtime = await idleRuntimes.during(sessionId, () => runtimeFor({
+      const runtime = await idleRuntimes.keepAliveDuring(sessionId, () => runtimeFor({
         ...params,
         sessionId,
         mode: "agent",
@@ -596,7 +596,7 @@ async function handle(method: string, params: any): Promise<unknown> {
         modeDefinition: undefined,
         turnId,
       }));
-      void idleRuntimes.during(sessionId, () => runtime.executeApprovedPlan(execution, turnId)).catch((err) => {
+      void idleRuntimes.keepAliveDuring(sessionId, () => runtime.executeApprovedPlan(execution, turnId)).catch((err) => {
         notify("agent.event", {
           sessionId,
           turnId,
@@ -610,7 +610,7 @@ async function handle(method: string, params: any): Promise<unknown> {
       return { accepted: true, turnId };
     }
     case "agent.compact": {
-      await idleRuntimes.during(String(params.sessionId), async () => (await runtimeFor(params)).compactManually());
+      await idleRuntimes.keepAliveDuring(String(params.sessionId), async () => (await runtimeFor(params)).compactManually());
       return { accepted: true };
     }
     case "agent.abort": {
@@ -748,6 +748,7 @@ readNdjsonLines(process.stdin, async (line) => {
 // default for `unhandledRejection` is to exit the process. Log and carry on;
 // the affected session surfaces its own error through the normal event path.
 process.on("exit", () => {
+  idleRuntimes.dispose();
   nativePiServiceFactory?.().disposeAll();
 });
 

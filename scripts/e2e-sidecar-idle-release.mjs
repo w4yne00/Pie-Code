@@ -7,7 +7,7 @@
  * main's rules for assistant and tool rows; the UI is not exercised.
  */
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,7 +24,6 @@ import { createSession } from "./e2e/session.mjs";
 const root = await mkdtemp(join(tmpdir(), "pie-idle-release-e2e-"));
 const requests = [];
 const replies = [];
-let holdReply;
 const server = createServer(async (req, res) => {
   let body = "";
   for await (const chunk of req) body += chunk;
@@ -100,7 +99,7 @@ try {
         command: process.execPath,
         args: [fileURLToPath(new URL("../packages/agent-runtime/dist/sidecar.js", import.meta.url))],
         cwd: workspace,
-        env: { ...process.env, NODE_OPTIONS: `--import=${fetchHook}`, PI_DESKTOP_PLAN_UI_PROBE: "1" },
+        env: { ...process.env, NODE_OPTIONS: `--import=${fetchHook}`, PI_DESKTOP_IDLE_RUNTIME_PROBE: "1" },
       },
       onStderr: (chunk) => { stderr += chunk; },
     });
@@ -194,6 +193,13 @@ try {
     const prompt = async (sessionId, id, content) => (await start(sessionId, id, content)).finish();
     const runtimeCount = async () => (await sidecar.call("sidecar.health", {})).runtimes;
     const releaseIdle = async () => (await sidecar.call("agent.testReleaseIdleRuntimes", {})).released;
+    const waitFor = async (predicate, label, timeoutMs = 10_000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (!predicate()) {
+        if (Date.now() >= deadline) throw new Error(`timed out waiting for ${label}\n${stderr}`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
     const readTurn = (callId) => [
       { tool: { id: callId, name: "Read", args: { path: "notes.txt" } }, reasoning: "Read the notes first." },
       { text: "The notes say to release idle runtimes.", reasoning: "Summarize them." },
@@ -260,6 +266,40 @@ try {
       assert.equal(usage.turnCount, 2);
       assert.equal(usage.requestCount, 3);
       console.log("PASS: the released session's next turn extends its earlier request, so prompt caching still applies");
+
+      const waiting = (await createSession(host, workspace, "Waiting for approval")).id;
+      const beforeApproval = host.matchingNotifications("permissions.request").length;
+      replies.push(
+        {
+          tool: {
+            id: "call-waiting-approval",
+            name: "Write",
+            args: { path: "approved.txt", content: "Approved write.\n" },
+          },
+          reasoning: "The write needs approval.",
+        },
+        { text: "Wrote the approved file." },
+      );
+      const pending = await start(waiting, "waiting-1", "Write approved.txt.");
+      await waitFor(
+        () => host.matchingNotifications("permissions.request").length > beforeApproval,
+        "tool approval request",
+      );
+      const approval = host.matchingNotifications("permissions.request")[beforeApproval];
+      const releasedDuringApproval = await releaseIdle();
+      assert.equal(
+        releasedDuringApproval.includes(waiting),
+        false,
+        "a session waiting for tool approval must keep its runtime",
+      );
+      assert.equal(await runtimeCount(), 1);
+      await host.call("permissions.resolve", {
+        requestId: approval.params.requestId,
+        decision: "allow-once",
+      });
+      await pending.finish();
+      assert.equal(await readFile(join(workspace, "approved.txt"), "utf8"), "Approved write.\n");
+      console.log("PASS: a runtime waiting for tool approval is kept until the approval settles");
     } finally {
       await sidecar.dispose();
       await writes;

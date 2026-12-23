@@ -321,6 +321,7 @@ const pluginServices = createPluginServices({
   getMainWindow,
   getHost,
   getSidecar,
+  onSessionDeleted: (sessionId) => mainState.agentHostBridge?.agentHost.forgetSession(sessionId),
   sendToRenderer,
   safeOpenExternal,
   stripWinLongPrefix,

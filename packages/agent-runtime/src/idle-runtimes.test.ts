@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { IDLE_RUNTIME_TTL_MS, IdleRuntimes } from "./idle-runtimes.js";
+
+afterEach(() => vi.useRealTimers());
 
 class FakeRuntime {
   running = false;
@@ -23,7 +25,7 @@ function harness(pinned = new Set<string>()) {
   });
   const open = async (sessionId: string) => {
     const runtime = new FakeRuntime();
-    await idle.during(sessionId, async () => runtimes.set(sessionId, runtime));
+    await idle.keepAliveDuring(sessionId, async () => runtimes.set(sessionId, runtime));
     return runtime;
   };
   return { idle, runtimes, logs, open, advance: (ms: number) => { now += ms; } };
@@ -57,11 +59,13 @@ describe("idle runtime release", () => {
     expect(await h.idle.release()).toEqual(["s1"]);
   });
 
-  it("keeps a session while an in-flight request can still reach it", async () => {
+  it("keeps a session whose prompt awaits tool approval", async () => {
     const h = harness();
     await h.open("s1");
     let finish!: () => void;
-    const request = h.idle.during("s1", () => new Promise<void>((resolve) => { finish = resolve; }));
+    // The prompt is still in flight even before the runtime reports streaming,
+    // so the request hold protects the pre-stream and approval-waiting gaps.
+    const request = h.idle.keepAliveDuring("s1", () => new Promise<void>((resolve) => { finish = resolve; }));
     h.advance(IDLE_RUNTIME_TTL_MS * 2);
     expect(await h.idle.release(0)).toEqual([]);
     finish();
@@ -99,7 +103,7 @@ describe("idle runtime release", () => {
     let reuse!: Promise<unknown>;
     first.dispose = async (options) => {
       first.disposals.push(options);
-      reuse = h.idle.during("s2", async () => undefined);
+      reuse = h.idle.keepAliveDuring("s2", async () => undefined);
     };
     expect(await h.idle.release()).toEqual(["s1"]);
     await reuse;
@@ -113,5 +117,21 @@ describe("idle runtime release", () => {
     expect(await h.idle.release(0)).toEqual(["s1"]);
     expect(h.runtimes.has("s1")).toBe(false);
     expect(h.logs.at(-1)).toBe("[runtime] releasing s1 failed: extension close failed");
+  });
+
+  it("owns its periodic sweep and clears it on dispose", async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    await h.open("s1");
+    h.idle.start(60_000);
+    h.idle.start(60_000);
+    expect(vi.getTimerCount()).toBe(1);
+
+    h.advance(IDLE_RUNTIME_TTL_MS);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.runtimes.has("s1")).toBe(false);
+
+    h.idle.dispose();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
