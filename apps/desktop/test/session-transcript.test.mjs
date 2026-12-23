@@ -69,6 +69,29 @@ test("a completed live tail is not covered until the durable page has it (D324)"
   );
 });
 
+test("a Task row stays live until the durable page has the same unclipped terminal result", () => {
+  const task = (stage, result) => message("same-task", {
+    role: "tool",
+    content: result,
+    toolName: "Task",
+    toolCallId: "call",
+    toolStatus: "success",
+    toolResult: { details: { delegationId: "delegate", status: stage, result } },
+  });
+  const running = task("running", "partial");
+  const finished = task("completed", "final result, including its complete body");
+  const reordered = message("same-task", {
+    ...finished,
+    toolResult: { details: { result: finished.content, status: "completed", delegationId: "delegate" } },
+  });
+
+  assert.equal(durableCoversLiveSessionMessages([running], [finished]), false);
+  assert.equal(mergeLiveSessionMessages([running], [finished])[0], finished);
+  assert.equal(durableCoversLiveSessionMessages([{ ...finished, toolResult: { _truncated: true } }], [finished]), false);
+  assert.equal(durableCoversLiveSessionMessages([reordered], [finished]), true);
+  assert.equal(mergeLiveSessionMessages([reordered], [finished])[0], reordered);
+});
+
 test("repeated transcript rows keep one position and the latest value", () => {
   const first = message("user", { role: "user", content: "first" });
   const replacement = message("user", { role: "user", content: "latest" });

@@ -119,6 +119,27 @@ old read. The caller receives history while the session cache keeps the newer
 snapshot. Coverage: `full-transcript-refresh-race.test.mjs` plus existing
 session-runtime update regressions. No provider execution is required.
 
+## E2E-SESSION-idle-transcript-budget
+
+Open six local sessions whose newest page is 100 replies of 32 KiB each.
+Revisit a retained pane, then the first session. The three retained panes stay
+readable without a reload, and the evicted page reloads its latest reply.
+Delay persistence of a completed reply, including a Task result rewritten under
+the same id, while idle pages exceed the byte budget. The unflushed reply stays.
+After the Host has the matching unclipped result and the retry interval passes,
+pressure may drop that snapshot. Reopening during the check cancels its eviction.
+`apps/desktop/test/session-cache-budget.test.mjs` covers the renderer cache.
+The full application journey with a delayed outbox remains Draft.
+
+## E2E-SESSION-preview-pressure
+
+Visit a session, leave it, then hover other sessions without opening them. The
+visited snapshot survives. A completed preview may paint its last 30 messages
+immediately, and both the in-flight and completed paths still load the regular
+100-message page with that page's history offsets. A late preview cannot undo
+an edit or restore a deleted session. Coverage:
+`apps/desktop/test/session-preview.test.mjs`.
+
 ## E2E-SESSION-metadata-reads-skip-transcript
 
 Seed real host-core with a ~40 MB transcript beside a short session. A

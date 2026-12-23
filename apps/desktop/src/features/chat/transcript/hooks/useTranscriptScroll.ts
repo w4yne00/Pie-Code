@@ -49,6 +49,7 @@ import { useTranscriptReadingPosition, type RestoreTranscriptReading } from "../
 import { useTurnCompletionScroll } from "./useTurnCompletionScroll";
 import { useTranscriptHistoryPaging } from "./useTranscriptHistoryPaging";
 import { useTranscriptLatestNavigation } from "./useTranscriptLatestNavigation";
+import { useFollowedHistoryTrim } from "./useFollowedHistoryTrim";
 
 type UseTranscriptScrollOptions = {
   sessionId: string | undefined;
@@ -102,8 +103,7 @@ export function useTranscriptScroll({
   const followFrameRef = useRef(0);
   const [showJump, setShowJump] = useState(false);
 
-  // Steady-state cap on mounted history rows (D261). Grows when the user
-  // reaches the top of the window; reset per session below.
+  // Per-pane history grows at the top and contracts after returning to latest.
   const [windowSize, setWindowSize] = useState(savedReadingPosition?.windowSize ?? TRANSCRIPT_WINDOW_MIN);
   // Read by `reachTop`, which must stay referentially stable for the scroll
   // listener; the projection it describes is only known later in this render.
@@ -645,6 +645,16 @@ export function useTranscriptScroll({
     historyLength: allHistoryEntries.length,
     windowSize: readingWindow ? allHistoryEntries.length : windowSize,
     initialCommit: hydrationBounded,
+  });
+  useFollowedHistoryTrim({
+    scrollRef,
+    contentRef,
+    mounted: transcriptWindow.mounted,
+    setWindowSize,
+    enabled: paneVisible && !showJump && !isRunning && !readingWindow && !navigationLoading &&
+      !searchTarget && !historyPending && !hydrationBounded && !pendingPermission && !askPending && !approvalPending,
+    isFollowing: () => pinnedRef.current && !latestNavigation.isActive() && !readingPositionPendingRef.current &&
+      !isHistoryPaging() && !isDisclosureAnchorHeld() && getTranscriptReadingPosition(sessionId)?.pinned !== false,
   });
   // Memoized so unrelated re-renders (jump pill, loading row) hand
   // `TranscriptHistory` the same array and it can bail on identity instead of
