@@ -1854,6 +1854,7 @@ export class DesktopAgentRuntime {
   private pendingPlanId?: string;
   private lastApprovedInstructionIndex?: number;
   private currentAssistant?: UiMessage;
+  private pendingRequestRetryUsage?: MessageUsage;
   private liveCommentary?: CommentaryTranscript;
   private pluginTools: PluginToolDef[];
   private pluginSkills: PluginSkillDef[];
@@ -2358,6 +2359,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             headers: () => this.providerRetryHeaders,
             status: () => this.providerResponseStatus,
             failure: () => this.providerFetchFailure,
+            onDiscardedResult: (message) => {
+              if (usageTurnId === this.turnId) {
+                this.pendingRequestRetryUsage = addUsage(this.pendingRequestRetryUsage, usageFromPi(message.usage));
+              }
+            },
             onRetry: ({ error, attempt, delayMs }) => {
               this.setAgentActivity({
                 phase: "retrying",
@@ -6934,6 +6940,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.overflowRecoveryInProgress = false;
     this.suppressOverflowRunEnd = false;
     this.pendingProviderRetry = undefined;
+    this.pendingRequestRetryUsage = undefined;
     this.providerTransientRetryAttempt = 0;
     this.providerRateLimitRetryAttempt = 0;
     this.providerRetryHeaders = undefined;
@@ -8587,6 +8594,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                 ? retryingAssistant?.content ?? ""
                 : content.text;
           this.liveCommentary = initialText === content.text ? content.transcript : undefined;
+          const retryUsage = addUsage(retryingAssistant?.retryUsage, retryingAssistant?.usage);
           this.currentAssistant = {
             id: retryingAssistant?.id ?? randomUUID(),
             role: "assistant",
@@ -8598,6 +8606,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             status: "streaming",
             modelId: this.provider.modelId,
             providerId: this.provider.id,
+            ...(retryUsage ? { retryUsage } : {}),
             ...(retryingAssistant?.modelStreamDurationMs !== undefined
               ? { modelStreamDurationMs: retryingAssistant.modelStreamDurationMs }
               : {}),
@@ -8707,6 +8716,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           break;
         }
         if (this.currentAssistant && event.message.role === "assistant") {
+          const retryUsage = this.takeRequestRetryUsage(this.currentAssistant.retryUsage);
+          if (retryUsage) this.currentAssistant = { ...this.currentAssistant, retryUsage };
           const assistantId = this.currentAssistant.id;
           const content = assistantContent(event.message.content);
           const visibleTranscript = content.hasText ? content.transcript?.text : this.liveCommentary?.text;
@@ -9210,14 +9221,21 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.emit({ type: "error", error });
   }
 
+  private takeRequestRetryUsage(current?: MessageUsage): MessageUsage | undefined {
+    const usage = addUsage(current, this.pendingRequestRetryUsage);
+    this.pendingRequestRetryUsage = undefined;
+    return usage;
+  }
+
   /** Resolve a bubble left in "streaming" when the run dies without a
    * message_end (rejected prompt), so the transcript never sticks mid-stream. */
   private finalizeCurrentAssistant(
     status: "error" | "aborted",
     error?: ReturnType<typeof classifyAgentError>,
   ) {
+    const retryUsage = this.takeRequestRetryUsage(this.currentAssistant?.retryUsage);
     if (!this.currentAssistant) {
-      if (status !== "error" || !error) return;
+      if (!retryUsage && (status !== "error" || !error)) return;
       this.currentAssistant = {
         id: randomUUID(),
         role: "assistant",
@@ -9226,8 +9244,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         status,
         modelId: this.provider.modelId,
         providerId: this.provider.id,
-        error,
-        isError: true,
+        ...(error ? { error, isError: true } : {}),
       };
       this.emit({ type: "message_start", message: this.currentAssistant });
     } else {
@@ -9258,6 +9275,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         ...(error ? { error, isError: true } : {}),
       };
     }
+    if (retryUsage) this.currentAssistant = { ...this.currentAssistant, retryUsage };
     this.emit({ type: "message_end", message: this.currentAssistant });
     // The failure path is where a slow turn matters most: a provider that
     // burns its retries before giving up shows here as a large providerWaitMs.

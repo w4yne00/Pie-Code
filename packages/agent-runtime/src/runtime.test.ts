@@ -479,6 +479,59 @@ describe("Pi 1.4 client identity", () => {
       await runtime.dispose();
     }
   });
+  it.each(["setup", "stream", "stop"])("keeps metered attempts through %s retry handling", async (phase) => {
+    const onEvent = vi.fn();
+    const runtime = createRuntime({ onEvent });
+    let stopping: Promise<void> | undefined;
+    if (phase === "stop") {
+      onEvent.mockImplementation(({ event }) => {
+        if (!stopping && event.type === "status" && event.status.activity?.phase === "retrying") {
+          stopping = runtime.abort();
+        }
+      });
+    }
+    const internal = runtime as unknown as {
+      models: { streamSimple: () => ReturnType<typeof createAssistantMessageEventStream> };
+      providerRetryHeaders: Record<string, string>;
+    };
+    let attempts = 0;
+    internal.models = {
+      streamSimple: () => {
+        const failed = ++attempts === 1;
+        const message = assistantMessage({
+          content: failed && phase !== "stream" ? [] : [{ type: "text", text: failed ? "Partial" : "Ready." }],
+          stopReason: failed ? "error" : "stop",
+        }) as AssistantMessage;
+        if (failed) message.errorMessage = "429 rate limit";
+        message.usage = {
+          input: failed ? 10 : 15, output: 5, cacheRead: 0, cacheWrite: 0,
+          totalTokens: failed ? 15 : 20, cost: { input: 0.01, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.01 },
+        };
+        const stream = createAssistantMessageEventStream();
+        internal.providerRetryHeaders = { "retry-after": "0" };
+        if (!failed || phase === "stream") stream.push({ type: "start", partial: message });
+        if (failed) stream.push({ type: "error", reason: "error", error: message });
+        else stream.push({ type: "done", reason: "stop", message });
+        stream.end(message);
+        return stream;
+      },
+    };
+    try {
+      await runtime.prompt("Say ready.", "retry-user", "retry-turn");
+      await stopping;
+      const events = onEvent.mock.calls.map(([envelope]) => envelope.event);
+      const reports = events.filter(event => event.type === "usage").map(event => event.usage);
+      expect(reports.map(usage => usage.totalTokens)).toEqual(phase === "stop" ? [15] : [15, 20]);
+      const replies = events.filter(event => event.type === "message_end" && event.message.role === "assistant");
+      expect(replies).toHaveLength(1);
+      expect(replies[0].message).toMatchObject(phase === "stop"
+        ? { status: "aborted", retryUsage: reports[0] }
+        : { content: "Ready.", usage: reports[1], retryUsage: reports[0] });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it("forwards the desktop identity through a user prompt to the provider adapter", async () => {
     const runtime = createRuntime();
     const internal = runtime as unknown as {
