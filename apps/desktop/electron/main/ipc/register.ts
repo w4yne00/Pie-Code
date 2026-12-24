@@ -1,3 +1,4 @@
+import { registerSessionModelIpc } from "./session-model-ipc";
 import { join } from "node:path";
 import { desktopChannelEnabled } from "../../../product-features.ts";
 import { dialog, shell, type BrowserWindow, type IpcMain, type IpcMainInvokeEvent } from "electron";
@@ -50,6 +51,8 @@ import type { createTraySessions } from "../tray-sessions";
 import type { createTaskbarUnreadBadge } from "../taskbar-unread-badge";
 
 export type RegisterIpcDependencies = {
+  resolveSessionModel: import("../runtime/session-model-resolution").SessionModelResolver;
+  getTurnFinalization: (id: string, turnId: string) => Promise<void> | undefined;
   isQuitting: () => boolean;
   ipcMain: IpcMain;
   getMainWindow: () => BrowserWindow | null;
@@ -303,6 +306,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     setViewingSessionId: setNotificationViewingSessionId,
     sendToRenderer,
   });
+  registerSessionModelIpc({ registrar, getHost, getSidecar, activeTurns, acquireSessionOperation,
+    enrichSession, plugins, isTurnDispatchable, approvedExecutionIdsBySession,
+    getTurnFinalization: dependencies.getTurnFinalization, resolveSessionModel: dependencies.resolveSessionModel });
   registerSessionIpc({
     registrar,
     getHost,

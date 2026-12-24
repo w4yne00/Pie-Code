@@ -14,8 +14,10 @@ mod review_actions_rpc;
 mod scheduled_rpc;
 mod scheduled_settings;
 mod scheduled_tools;
+mod session_configuration;
 mod session_display;
 mod session_restore;
+mod session_turn_admission;
 mod todos;
 mod window_corner_rpc;
 mod window_owner;
@@ -833,7 +835,8 @@ fn permission_parent_param(params: &Value) -> Result<Option<String>, JsonRpcErro
 /// servers and watchers running, and this is the one place every deletion path
 /// already goes through. The stop is a signal only — the supervisor kills and
 /// reaps — so deletion neither blocks on a task settling nor fails with it.
-fn drop_session_side_data(st: &AppState, id: &str) {
+fn drop_session_side_data(st: &mut AppState, id: &str) {
+    st.model_execution_turns.release_session(id);
     st.background_tasks.stop_session_running(id);
     scratch::remove_session_dir(&st.data_dir, id);
     visualizations::remove_session_dir(&st.data_dir, id);
@@ -2345,7 +2348,7 @@ async fn handle_request(
                 .get("path")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
-            let st = state.lock().await;
+            let mut st = state.lock().await;
             let path = st
                 .db
                 .stored_project_path(path)
@@ -2404,7 +2407,7 @@ async fn handle_request(
                 if sessions::delete_session(&st.db, id)
                     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                 {
-                    drop_session_side_data(&st, id);
+                    drop_session_side_data(&mut st, id);
                     removed_session_ids.push(id.clone());
                 }
             }
@@ -3056,6 +3059,7 @@ async fn handle_request(
             }
             Ok(json!({ "session": session }))
         }
+        "session.configureModel" => session_configuration::configure_model(&state, params).await,
         "session.delete" => {
             let id = params
                 .get("id")
@@ -3064,11 +3068,11 @@ async fn handle_request(
             // Delete = discard for isolated sessions (ADR 0329); a git failure
             // keeps the session.
             worktree_rpc::remove_before_delete(&state, id).await?;
-            let st = state.lock().await;
+            let mut st = state.lock().await;
             let ok = sessions::delete_session(&st.db, id)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             if ok {
-                drop_session_side_data(&st, id);
+                drop_session_side_data(&mut st, id);
             }
             drop(st);
             worktree_rpc::spawn_orphan_cleanup(&state);
@@ -3554,48 +3558,8 @@ async fn handle_request(
         }
 
         "session.beginTurn" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            if let Some(value) = params.get("revisionOfProposalId") {
-                let id = value
-                    .as_str()
-                    .filter(|s| !s.trim().is_empty())
-                    .ok_or_else(|| rpc_err(1002, "proposal id required", "INVALID_PARAMS"))?;
-                if !plans::can_begin_revision(&st.db, session_id, id)
-                    .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?
-                {
-                    return Err(rpc_err(
-                        1008,
-                        "session or Plan proposal changed before revision",
-                        "CONFLICT",
-                    ));
-                }
-            }
-            if let Some(expected) = params.get("expectedProjectPath").and_then(Value::as_str) {
-                let session = sessions::session_summary(&st.db, session_id)
-                    .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
-                if session.is_some_and(|session| session.project_path.as_deref() != Some(expected))
-                {
-                    return Err(rpc_err(
-                        1008,
-                        "session project changed before launch",
-                        "CONFLICT",
-                    ));
-                }
-            }
-            let provider = params.get("providerId").and_then(Value::as_str);
-            let model = params.get("modelId").and_then(Value::as_str);
-            let turn_id = match params.get("sessionMessageId").and_then(Value::as_str) {
-                Some(message_id) => crate::session_collaboration::begin_turn(
-                    &st.db, session_id, message_id, provider, model,
-                ),
-                None => sessions::begin_turn(&st.db, session_id, provider, model),
-            }
-            .map_err(session_collaboration_rpc_err)?;
-            Ok(json!({ "turnId": turn_id }))
+            let mut st = state.lock().await;
+            session_turn_admission::begin_owned(&mut st, &params)
         }
         "session.recordUsage" => {
             let session_id = params
@@ -3615,39 +3579,8 @@ async fn handle_request(
             Ok(json!({ "ok": recorded }))
         }
         "session.endTurn" => {
-            let turn_id = params
-                .get("turnId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "turnId required", "INVALID_PARAMS"))?;
-            let status = params
-                .get("status")
-                .and_then(|v| v.as_str())
-                .unwrap_or("completed");
-            let st = state.lock().await;
-            let result = sessions::end_turn_settling(
-                &st.db,
-                turn_id,
-                status,
-                params.get("errorCode").and_then(|v| v.as_str()),
-                params.get("usage"),
-                params
-                    .get("createNotification")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true),
-                params
-                    .get("recoverInflight")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
-            )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            let mut response = json!({ "ok": result.updated });
-            if let Some(notification) = result.notification {
-                response["notification"] = json!(notification);
-            }
-            if let Some(recovered) = result.recovered {
-                response["recovered"] = json!(recovered);
-            }
-            Ok(response)
+            let mut st = state.lock().await;
+            session_turn_admission::end_owned(&mut st, &params)
         }
 
         // The Host-owned turn queue (D375 / ADR 0213). Entries are durable so
@@ -4138,15 +4071,18 @@ async fn handle_request(
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "status required", "INVALID_PARAMS"))?;
             let execution = {
-                let st = state.lock().await;
-                st.plans
+                let mut st = state.lock().await;
+                let execution = st
+                    .plans
                     .finish_execution(
                         &st.db,
                         execution_id,
                         status,
                         params.get("errorCode").and_then(|v| v.as_str()),
                     )
-                    .map_err(plan_rpc_err)?
+                    .map_err(plan_rpc_err)?;
+                st.model_execution_turns.release_execution(execution_id);
+                execution
             };
             emit_notification(
                 &tx,

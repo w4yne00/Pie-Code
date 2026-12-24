@@ -118,6 +118,12 @@ export class OfflineSidecar {
       else pending.resolve(frame.result);
       return;
     }
+    if (frame.method === "agent.modelBindings") {
+      assert.equal(typeof frame.params.sessionId, "string");
+      assert.equal(typeof frame.params.turnId, "string");
+      assert.ok(Array.isArray(frame.params.providerIds) && frame.params.providerIds.every(id => typeof id === "string"));
+      return;
+    }
     if (frame.method === "agent.diagnostic") {
       this.diagnostics.push(frame.params);
       return;
