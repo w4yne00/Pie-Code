@@ -149,7 +149,7 @@ of the loading veil fade, frame gaps, and session events around the end of the
 fixed stream. Alternate build order over three pairs and keep the raw JSON lines
 with the tested build identifiers.
 
-The [PR #107 samples](../../../project/pie-code-0.25.0-kylin-arm64-baseline/pr-107-long-session.jsonl)
+The [PR #107 samples](https://github.com/w4yne00/Pie-Code/blob/595b6a20c67ccdec5827c8ad3514881b1918ac4f/docs/project/pie-code-0.25.0-kylin-arm64-baseline/pr-107-long-session.jsonl)
 compare the installed 0.24.0 ARM64 DEB with a separate copy of its runtime
 populated with the candidate Desktop, Agent Runtime and ARM64 Host builds.
 The first measurement before the switch fixes showed a median p95 of 148 ms
