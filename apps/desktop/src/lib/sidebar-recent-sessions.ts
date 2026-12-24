@@ -35,15 +35,16 @@ export function selectRecentSessions<T extends RecentSessionLike>(
 export function getVisibleRecentSessions<T>(
   sessions: readonly T[],
   limit: number,
+  pageSize = RECENT_SESSIONS_PAGE_SIZE,
 ): { visibleSessions: T[]; nextPageCount: number } {
   const visibleSessions = sessions.slice(0, Math.max(0, limit));
   const hidden = sessions.length - visibleSessions.length;
   return {
     visibleSessions,
-    nextPageCount: Math.min(hidden, RECENT_SESSIONS_PAGE_SIZE),
+    nextPageCount: Math.min(hidden, pageSize),
   };
 }
 
-export function nextRecentSessionsLimit(limit: number): number {
-  return limit + RECENT_SESSIONS_PAGE_SIZE;
+export function nextRecentSessionsLimit(limit: number, pageSize = RECENT_SESSIONS_PAGE_SIZE): number {
+  return limit + pageSize;
 }

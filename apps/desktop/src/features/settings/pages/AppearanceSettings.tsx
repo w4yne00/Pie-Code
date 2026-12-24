@@ -18,6 +18,12 @@ import { SidebarModulesSettings } from "../../../components/settings/SidebarModu
 import { StartupAnimationRows } from "../../../components/settings/StartupAnimationRows";
 import { ThemeRow } from "../../../components/settings/ThemeRow";
 import { SettingsCard, SettingsRow } from "../primitives";
+import { SettingsMenuSelect } from "../../../components/settings/SettingsMenuSelect";
+import {
+  RECENT_SESSIONS_PAGE_SIZE_CHOICES,
+  resolveRecentSessionsPageSize,
+  resolveRecentSessionsHeight,
+} from "../../../lib/sidebar-recent-sessions-settings.ts";
 
 export function AppearanceSettings({
   settings,
@@ -29,12 +35,17 @@ export function AppearanceSettings({
   platform: ShortcutPlatform;
 }) {
   const { t } = useTranslation();
+  // The list reads the resolved value, so this picker shows the page size the
+  // sidebar will actually use rather than an unusable persisted number.
+  const recentPageSize = resolveRecentSessionsPageSize(settings.recentSessionsPageSize);
   return (
     <div className="settings-stack">
       <SettingsCard title={t("settings.interface")}>
         <ThemeRow settings={settings} saveSettings={saveSettings} />
         <LanguageRow settings={settings} saveSettings={saveSettings} />
-        <FontFamilyRow settings={settings} saveSettings={saveSettings} />
+        <FontFamilyRow field="fontFamily" labelKey="settings.font" settings={settings} saveSettings={saveSettings} />
+        <FontFamilyRow field="replyFontFamily" labelKey="settings.replyFont" settings={settings} saveSettings={saveSettings} />
+        <FontFamilyRow field="codeFontFamily" labelKey="settings.codeFont" settings={settings} saveSettings={saveSettings} />
         <FontSizeRow settings={settings} saveSettings={saveSettings} />
         {platform === "darwin" && (
           <MacosWindowTranslucencyRow settings={settings} saveSettings={saveSettings} />
@@ -85,6 +96,45 @@ export function AppearanceSettings({
             label={t("settings.sidebarSessionTime")}
             onChange={() => void saveSettings({
               sidebarSessionTime: settings.sidebarSessionTime !== true,
+            })}
+          />
+        </SettingsRow>
+        <SettingsRow
+          title={t("settings.sidebarRecentSessionsPageSize")}
+          description={t("settings.sidebarRecentSessionsPageSizeDesc")}
+        >
+          <SettingsMenuSelect
+            label={t("settings.sidebarRecentSessionsPageSize")}
+            value={String(recentPageSize)}
+            options={RECENT_SESSIONS_PAGE_SIZE_CHOICES.map((size) => ({
+              id: String(size),
+              label: String(size),
+            }))}
+            onChange={(id) => {
+              const next = Number(id);
+              if (!Number.isInteger(next)) return;
+              void saveSettings({ recentSessionsPageSize: next });
+            }}
+          />
+        </SettingsRow>
+        <SettingsRow title={t("settings.sidebarRecentSessionsHeight")}>
+          <SettingsMenuSelect
+            label={t("settings.sidebarRecentSessionsHeight")}
+            value={String(resolveRecentSessionsHeight(settings.recentSessionsHeight))}
+            options={[3, 5, 7, 10, 12, 15, 20].map((size) => ({ id: String(size), label: String(size) }))}
+            onChange={(id) => void saveSettings({ recentSessionsHeight: Number(id) })}
+          />
+        </SettingsRow>
+        <SettingsRow
+          title={t("settings.sidebarRecentSessionsCollapsed")}
+          description={t("settings.sidebarRecentSessionsCollapsedDesc")}
+        >
+          <SettingsToggle
+            checked={settings.sidebarRecentSessionsCollapsed === true}
+            label={t("settings.sidebarRecentSessionsCollapsed")}
+            onChange={() => void saveSettings({
+              sidebarRecentSessionsCollapsed:
+                settings.sidebarRecentSessionsCollapsed !== true,
             })}
           />
         </SettingsRow>

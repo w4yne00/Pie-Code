@@ -61,3 +61,23 @@ test("recent sessions show seven rows, then grow by ten per Load more", () => {
 
   assert.deepEqual(getVisibleRecentSessions(ids.slice(0, 12), 7).nextPageCount, 5);
 });
+
+test("a custom page size keeps the first seven sessions and the current browsing order", () => {
+  const sessions = Array.from({ length: 18 }, (_, index) => String(index));
+  let limit = RECENT_SESSIONS_INITIAL_COUNT;
+  for (const [size, count, nextPageCount] of [[5, 7, 5], [5, 12, 5], [10, 17, 1], [10, 18, 0]]) {
+    assert.deepEqual(getVisibleRecentSessions(sessions, limit, size),
+      { visibleSessions: sessions.slice(0, count), nextPageCount });
+    limit = nextRecentSessionsLimit(limit, size);
+  }
+});
+
+test("recent list height, page size and folding normalize independently", async () => {
+  const { normalizeRecentSessionsPreferences: normalize } = await import("../src/lib/sidebar-recent-sessions-settings.ts");
+  const defaults = { recentSessionsPageSize: 10, recentSessionsHeight: 10, sidebarRecentSessionsCollapsed: false };
+  assert.deepEqual(normalize(null), defaults);
+  assert.deepEqual(normalize({ recentSessionsPageSize: Infinity, recentSessionsHeight: 21, sidebarRecentSessionsCollapsed: "true" }), defaults);
+  const saved = { recentSessionsPageSize: 5, recentSessionsHeight: 3, sidebarRecentSessionsCollapsed: true };
+  assert.deepEqual(normalize(saved), saved);
+  assert.deepEqual(normalize({ ...saved, recentSessionsHeight: -1 }), { ...saved, recentSessionsHeight: 10 });
+});

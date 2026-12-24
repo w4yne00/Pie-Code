@@ -1724,6 +1724,13 @@ near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
 
 ### 6.6 MVP constraints
 
+- Appearance stores separate interface, reply and code font stacks.
+  Keep the existing `fontFamily` preference for the interface. Unset replies
+  use the default system sans stack. Unset code uses the built-in monospace stack.
+  Offer installed families and preserve missing selections, with system CJK
+  and fixed-width fallback stacks. Resetting one field leaves the other two
+  untouched.
+
 - Search remains a local title filter; archive visibility and ordering are
   local view controls rather than host queries.
 - Temporary means **not bound to a project**, not ephemeral storage; these
@@ -1733,9 +1740,12 @@ near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
   `updatedAt` first. A project conversation therefore appears both in Recent
   and in its project group, so it stays visible while that project is folded;
   a temporary conversation appears only in Recent. Recent opens with seven
-  rows; a trailing Load more button appends ten more per click. Its body is a
-  291px window over ten compact 28px rows, their 1px row gaps, and the 2px
-  label inset; it scrolls internally when more rows are loaded. The Projects list uses the remaining
+  rows. Load more appends the configured page size (default ten). With
+  Projects visible, the scrollable area defaults to ten compact rows (291px)
+  and is capped at 45% of the window height. Appearance settings control
+  both page size and height. Folding preserves the current selection, loaded
+  rows and scroll position. The folded state survives restart.
+  The Projects list uses the remaining
   sidebar height and scrolls independently; neither region scrolls the footer
   or primary navigation. Both list scrollbars use the same global 6px,
   trackless, transparent-at-rest rule as the conversation and work-panel

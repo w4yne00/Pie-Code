@@ -127,12 +127,10 @@ export type AppSettings = {
   startupAnimation?: StartupAnimationSettings;
   /** UI language; `auto` (and absent) follows the OS locale. */
   language?: "auto" | "en" | "zh-CN" | "zh-TW" | "tr" | "de" | "es" | "fr" | "ko" | "pt-BR";
-  /**
-   * Global UI font stack (CSS `font-family` value). Absent means the built-in
-   * token stack; bundled open-source families and installed system families
-   * are offered by the settings picker.
-   */
+  /** Independent system font stacks. Empty strings restore the corresponding default. */
   fontFamily?: string;
+  replyFontFamily?: string;
+  codeFontFamily?: string;
   /**
    * Global UI type scale (D343). `1` is the product `--text-*` ramp.
    * Absent means 1. Range 0.8–1.5 in 0.025 steps. Window zoom is independent.
@@ -279,6 +277,25 @@ export type AppSettings = {
    * disabled, so a fresh install shows a clean sidebar until the user opts in.
    */
   sidebarSessionTime?: boolean;
+  /**
+   * How many recent sessions the sidebar lists per page (issue #2714).
+   *
+   * Absent means 10, the released page size, so an existing installation keeps
+   * the list it has always shown. The value is an integer in 3..50; a persisted
+   * value that is not a number or falls outside that range reads as 10 rather
+   * than failing the settings read.
+   */
+  recentSessionsPageSize?: number;
+  /** Maximum visible rows before the section scrolls internally. */
+  recentSessionsHeight?: number;
+  /**
+   * Fold the sidebar's Recent sessions section (issues #2706 / #2811).
+   *
+   * Absent and `false` keep the section expanded. The fold only hides the rows:
+   * it never changes which sessions exist, the project groups below, or what
+   * the host has running.
+   */
+  sidebarRecentSessionsCollapsed?: boolean;
   /**
    * Per-module visibility for the left sidebar. Every module is shown unless
    * its key is explicitly `false`, so an absent object keeps the released

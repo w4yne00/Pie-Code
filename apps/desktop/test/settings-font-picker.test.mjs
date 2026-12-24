@@ -21,7 +21,7 @@ test("font picker menu portals out of the settings card so it cannot be clipped"
 });
 
 test("selecting System default persists an empty stack so the override clears", () => {
-  assert.match(rowSource, /saveSettings\(value \? \{ fontFamily: value \} : \{ fontFamily: "" \}\)/);
+  assert.match(rowSource, /saveSettings\(fontFamilyPatch\(field, value\)\)/);
   assert.doesNotMatch(rowSource, /fontFamily: undefined/);
 });
 

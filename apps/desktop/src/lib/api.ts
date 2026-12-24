@@ -1,3 +1,4 @@
+import { normalizeRecentSessionsPreferences } from "./sidebar-recent-sessions-settings.ts";
 import type { ReviewContextLines, ReviewContextResult, ReviewTurnsPage, ReviewChangesPage } from "@pi-desktop/shared";
 type ClipboardDirectoryPaste = {
   items: Array<{ kind: "directory"; path: string; name: string } | { kind: "file"; name: string }>;
@@ -482,7 +483,11 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
     largePasteThreshold: normalizeLargePasteThreshold(
       (settings as { largePasteThreshold?: unknown }).largePasteThreshold,
     ),
+    fontFamily: typeof settings.fontFamily === "string" ? settings.fontFamily : "",
+    replyFontFamily: typeof settings.replyFontFamily === "string" ? settings.replyFontFamily : "",
+    codeFontFamily: typeof settings.codeFontFamily === "string" ? settings.codeFontFamily : "",
     fontScale: resolveFontScale(settings),
+    ...normalizeRecentSessionsPreferences(settings),
     radialMenu: normalizeRadialMenuPreferences(settings.radialMenu),
     sidebarModules: normalizeSidebarModulePreferences(settings.sidebarModules),
     networkProxy: normalizeNetworkProxy(
@@ -541,6 +546,11 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     throw Object.assign(new Error(radialMenuProblem), {
       errorCode: "INVALID_PARAMS",
     });
+  }
+  for (const field of ["fontFamily", "replyFontFamily", "codeFontFamily"] as const) {
+    if (settings[field] !== undefined && typeof settings[field] !== "string") {
+      throw Object.assign(new Error(`${field} is invalid`), { errorCode: "INVALID_PARAMS" });
+    }
   }
   const sidebarModulesProblem = sidebarModulesWriteError(settings.sidebarModules);
   if (sidebarModulesProblem) {
