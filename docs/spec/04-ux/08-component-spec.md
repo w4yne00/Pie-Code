@@ -313,7 +313,9 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
 ### Native tray session menu
 
 The Main-owned native menu contains Open, non-empty Running/Unread/Pinned
-sections, and Quit. Each section has a disabled localized heading, single-line
+sections, Reload interface, and Quit. Reload interface asks for confirmation
+in a native dialog; it does not depend on renderer menu readiness.
+Each section has a disabled localized heading, single-line
 session rows up to the share allocated to that group, and View more only when
 it overflows that share. Session rows are globally deduplicated before
 truncation. View more expands session navigation;
@@ -3535,8 +3537,9 @@ reasoning-level control.
   write, so `--composer-dock-height` is not republished and the document's
   style is not invalidated while typing inside one row. The `height: auto`
   measurement probe is taken only when the box may need to shrink.
-- Draft text and file-reference chips are retained in renderer memory per
-  session (D301). The cache is module-scoped, not instance state, so a remount
+- Draft text and file-reference chips are retained per session (D301).
+  Window session storage carries them across renderer recovery.
+  The cache is module-scoped, not instance state, so a remount
   — empty-home ↔ docked, chat ↔ Settings/Plugins/other pages, or the window
   hiding and showing — restores the same slot. Switching sessions saves the
   source draft and restores the target draft. Restoring a composer in the same

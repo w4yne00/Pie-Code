@@ -75,6 +75,7 @@ for (const outcome of ["success", "exception", "reply_started"]) {
 const { registerSessionIpc } = load("../electron/main/ipc/session-ipc.ts", {
   "../session-cleanup": load("../electron/main/session-cleanup.ts", {}),
   electron: { shell: {} }, "node:fs": fs, "node:path": path, "@pi-desktop/shared": { ErrorCodes, IPC }, "../importers": {}, "../services/session-collaboration": {}, "../bootstrap/remote-hosts.js": {}, "../services/session-search": {},
+  "../session-cleanup": load("../electron/main/session-cleanup.ts", {}),
 });
 function ipcHarness(pending = false, result = { ok: true }) {
   const handlers = new Map(); const events = [];
@@ -169,12 +170,16 @@ test("the real store/API/preload/IPC path uploads bounded ids with more than 64 
   let bridge;
   const shared = { ErrorCodes, IPC, IPC_WHITELIST };
   load("../electron/preload/index.ts", {
-    electron: { contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } }, webUtils: {}, ipcRenderer: { invoke: async (channel, input) => {
+    electron: { contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } }, webUtils: {}, ipcRenderer: { on() {}, invoke: async (channel, input) => {
       wire.push(JSON.stringify({ channel, input }));
       const key = Object.keys(IPC.invoke).find((key) => IPC.invoke[key] === channel);
       assert.ok(["sessionDeleteMessage", "sessionRetractPendingPrompt", "sessionActivateRevision"].includes(key));
       return { ok: true, data: await ipc.invoke(key, input) };
     } } }, "@pi-desktop/shared": shared, "@pi-desktop/shared/protocol": shared,
+    "../shared/renderer-health": {
+      RENDERER_HEALTH_PORT: "pi-desktop/window/event/renderer-health",
+      attachRendererHealthPort() {},
+    },
     // Boot-animation descriptor decoding (D679); no argument, nothing to read.
     "@pi-desktop/shared/startup-animation": { decodeStartupAnimationArgument: () => null },
   });

@@ -359,9 +359,10 @@ test("Windows/Linux explicit minimize paths use the native taskbar", () => {
 });
 
 test("Windows taskbar minimize keeps the taskbar entry", () => {
+  const marker = 'window.on("minimize", () => {';
   const minimizeHandler = mainSource.slice(
-    mainSource.indexOf('window.on("minimize"'),
-    mainSource.indexOf('window.on("minimize"') + 420,
+    mainSource.indexOf(marker),
+    mainSource.indexOf(marker) + 420,
   );
   assert.match(
     minimizeHandler,

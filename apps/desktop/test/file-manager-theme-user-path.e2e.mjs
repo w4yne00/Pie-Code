@@ -274,7 +274,7 @@ test("docked File Manager keeps each editor and saves to its own folder across s
     const { join } = require("node:path");
     app.setPath("userData", join(__dirname, "profile"));
     app.whenReady().then(async () => {
-      const { PluginViewHost, PluginPanelHost, createFileManagerPanelBridge,
+      const { PluginViewHost, PluginPanelHost, detachPluginViewOnRendererReload, createFileManagerPanelBridge,
         createFileManagerWorkspaceResolver, pluginWorkspaceInfo } = await import("./main/host.mjs");
       const first = join(__dirname, "first"), second = join(__dirname, "second"), other = join(__dirname, "other");
       const name = "test.ts";
@@ -322,6 +322,8 @@ test("docked File Manager keeps each editor and saves to its own folder across s
       panels.addSenderResolver((id) => host.pluginIdForSender(id));
       const win = new BrowserWindow({show: false, webPreferences: { backgroundThrottling: false }});
       host.setWindow(win);
+      detachPluginViewOnRendererReload(win.webContents, () => host.hideVisibleView());
+      await win.loadURL("about:blank");
       async function waitFor(check, description) {
         const deadline = Date.now() + 8000;
         while (!(await check())) {
@@ -347,6 +349,9 @@ test("docked File Manager keeps each editor and saves to its own folder across s
       const b = await open("B", join(second, name), "bravo");
       assert.notEqual(b.id, a.id);
       assert.doesNotMatch(await text(b), /UNSAVED_A/);
+      await b.executeJavaScript("document.querySelector('.cm-content').focus()");
+      await b.insertText("UNSAVED_B");
+      await waitFor(async () => (await text(b)).includes("UNSAVED_B"), "second unsaved edit");
       staleInventory(new Set(["A"]));
       assert.equal(host.has("pi.file-manager", "manager", "B"), true);
 
@@ -361,6 +366,14 @@ test("docked File Manager keeps each editor and saves to its own folder across s
       host.setVisible("pi.file-manager", "manager", false, "A");
       const restored = await open("A", undefined, "UNSAVED_A");
       assert.equal(restored.id, a.id);
+      const loaded = once(win.webContents, "did-finish-load");
+      win.webContents.reload();
+      await loaded;
+      assert.equal(win.contentView.children.some(view => view.webContents?.id === a.id), false);
+      assert.equal((await open("B", undefined, "UNSAVED_B")).id, b.id);
+      assert.doesNotMatch(await text(b), /UNSAVED_A/);
+      assert.equal((await open("A", undefined, "UNSAVED_A")).id, a.id);
+      assert.doesNotMatch(await text(a), /UNSAVED_B/);
       assert.equal(await restored.executeJavaScript("document.querySelector('[aria-modal=true]') === null"), true);
       await restored.executeJavaScript("document.querySelector('button[aria-label=Save]:not(:disabled)').click()");
       await waitFor(async () => (await readFile(join(first, name), "utf8")).includes("UNSAVED_A"), "save to first folder");
@@ -377,7 +390,7 @@ test("docked File Manager keeps each editor and saves to its own folder across s
       assert.equal(host.has("pi.file-manager", "manager", "C"), false);
       assert.match(await text(a), /UNSAVED_A/);
       host.hideVisibleView();
-      assert.equal(host.has("pi.file-manager", "manager", "A"), false);
+      assert.equal(host.has("pi.file-manager", "manager", "A"), true);
       await host.dispose();
       await plugin.onUnload();
       console.log('FILE_MANAGER_THEME_PROBE {"ok":true}'); app.exit(0);
@@ -388,6 +401,7 @@ test("docked File Manager keeps each editor and saves to its own folder across s
     await Promise.all([
       build({ ...common, stdin: { resolveDir: join(root, "apps/desktop/electron/main"), contents: `
         export { PluginViewHost } from "./plugin-view-host";
+        export { detachPluginViewOnRendererReload } from "./plugin-view-navigation";
         export { PluginPanelHost } from "./plugin-panel-host";
         export { createFileManagerPanelBridge, createFileManagerWorkspaceResolver } from "./services/plugin-session-project";
         export { pluginWorkspaceInfo } from "./workspace-roots";

@@ -35,6 +35,7 @@ const { registerSessionIpc } = load("../electron/main/ipc/session-ipc.ts", {
   "node:path": path,
   "@pi-desktop/shared": shared,
   "../importers": {},
+  "../session-cleanup": load("../electron/main/session-cleanup.ts", {}),
   "../services/session-collaboration": collaboration,
   "../bootstrap/remote-hosts.js": { getActiveRemoteHostsBoot: () => null },
   "../services/session-search": { searchSessionsAcrossSources: async () => ({ hits: [], nextOffset: null }) },
@@ -83,11 +84,15 @@ function rendererApi(invoke) {
         assert.equal(name, "piDesktop");
         bridge = value;
       } },
-      ipcRenderer: { invoke },
+      ipcRenderer: { invoke, on() {} },
       webUtils: {},
     },
     "@pi-desktop/shared": shared,
     "@pi-desktop/shared/protocol": shared,
+    "../shared/renderer-health": {
+      RENDERER_HEALTH_PORT: "pi-desktop/window/event/renderer-health",
+      attachRendererHealthPort() {},
+    },
     // The preload reads the boot-animation descriptor from its own argv
     // (D679); with no such argument there is nothing to decode.
     "@pi-desktop/shared/startup-animation": {

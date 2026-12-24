@@ -126,6 +126,13 @@ export const zhTW = {
       "退出將停止所有正在進行的會話，未儲存的內容可能會丟失。你確定要退出嗎？",
     confirmQuit: "退出",
   },
+  rendererStall: {
+    title: "Pie Code 沒有回應",
+    confirm: "重新載入介面？",
+    detail: "正在進行的任務會繼續。其他未儲存的變更可能會遺失。",
+    wait: "繼續等待",
+    recover: "重新載入介面",
+  },
   pluginDesktopConsent: {
     message: "{name} 想要執行 {operation}",
     arguments: "參數：{args}",

@@ -91,6 +91,14 @@ The application categories are:
   entry with the Electron exit `reason` and `exitCode`, plus whether the current
   main window was reloaded. Clean exits are informational; unexpected exits are
   warnings.
+  An Electron `unresponsive` signal in the foreground records
+  `rendererUnresponsive` immediately, without forcing a reload.
+  A native recovery prompt records `rendererStall` with the trigger
+  (`event-loop`, `animation-frame`, or manual `tray`), probe age, running
+  turn count, and available renderer/GPU process IDs and working sets.
+  `rendererStallRecovery` records a confirmed request before termination;
+  `rendererStallFailed` identifies the failed operation. These records
+  contain no conversation content, screenshots, URLs, or session IDs.
 
 - `runtime` — host/sidecar lifecycle, uncategorized child output, and
   main-process `uncaughtException` / `unhandledRejection` records

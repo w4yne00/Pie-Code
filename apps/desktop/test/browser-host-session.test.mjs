@@ -277,3 +277,16 @@ test("a failed tab never exposes a sibling page", async () => {
   assert.equal(h.panes.some((pane) => pane.visible), false);
   assert.notEqual(h.host.getState()?.url, "A.html");
 });
+
+test("window recovery keeps each session's browser tab and drops only the closed one", async () => {
+  const h = harness();
+  await open(h, "A", "draft-a", "file:///A/draft-a.txt");
+  await open(h, "B", "draft-b", "file:///B/draft-b.txt");
+  h.host.detachPresentation();
+  assert.deepEqual(h.host.getPages("A").map((page) => page.url), ["file:///A/draft-a.txt"]);
+  assert.deepEqual(h.host.getPages("B").map((page) => page.url), ["file:///B/draft-b.txt"]);
+  h.host.closeTab("A", "draft-a");
+  assert.deepEqual(h.host.getPages("A"), []);
+  assert.equal(h.host.getPages("B")[0].url, "file:///B/draft-b.txt");
+  assert.equal(h.panes.filter((pane) => pane.disposed).length, 1);
+});

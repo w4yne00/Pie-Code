@@ -127,6 +127,13 @@ export const tr = {
       "Çıkmak istediğinizden emin misiniz? Tüm çalışan oturumlar durdurulur ve kaydedilmemiş değişiklikler kaybolabilir.",
     confirmQuit: "Çık",
   },
+  rendererStall: {
+    title: "Pie Code yanıt vermiyor",
+    confirm: "Arayüz yeniden yüklensin mi?",
+    detail: "Çalışan görevler devam eder. Diğer kaydedilmemiş değişiklikler kaybolabilir.",
+    wait: "Beklemeye devam et",
+    recover: "Arayüzü yeniden yükle",
+  },
   /**
    * Native consent dialog for a file access a plugin's manifest did not
    * declare. Lives here rather than in the renderer because the dialog is a

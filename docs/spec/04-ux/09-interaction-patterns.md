@@ -179,8 +179,11 @@ recency only breaks ties between equally relevant matches.
   existing window. If the window was closed, the same action creates a fresh
   window.
 - The tray menu is localized with the active shipped shell locale and
-  exposes Open, bounded session groups, and an explicit Quit action. Quit uses
-  the existing ordered shutdown path. What closing the window does is the
+  exposes Open, bounded session groups, Reload interface, and Quit. Reload
+  interface offers a native confirmation even if the window has stopped
+  repainting. Cancel is the default. Confirmation preserves running tasks
+  and window-scoped drafts. Quit uses the existing ordered shutdown
+  path. What closing the window does is the
   user's own choice on Windows/Linux (ADR 0090) and a Dock-lifecycle close on
   macOS; the tray icon itself is created once at startup either way.
 
@@ -417,10 +420,10 @@ may be retained while exactly one workspace supplies the visible shell context.
   originating session's retained renderer context and do not reveal or resize
   the visible panel. Only an explicit session/notification activation navigates
   and projects the destination session's retained panel context.
-- The composer draft is also session-scoped in renderer memory (D301): the
-  cache outlives any one Composer mount, so switching sessions, empty-home ↔
-  docked, chat ↔ other pages, or OS windows saves/restores the source text and
-  file references. An uncached destination starts empty, and the home composer
+- The composer draft is session-scoped (D301) and survives renderer recovery
+  in the same window. The cache outlives any one Composer mount, so switching
+  sessions, empty-home ↔ docked, or chat ↔ other pages saves and restores the
+  source text and file references. An uncached destination starts empty, and the home composer
   has its own draft slot. Creating a new session does not copy another slot. A
   completed send clears only the draft belonging to the session that submitted
   it, even if the user switches sessions while the request is in flight;
@@ -575,8 +578,9 @@ may be retained while exactly one workspace supplies the visible shell context.
   it reopens File Manager itself; closing the last tab does not reset the
   project default. Switching projects or sessions, or closing the tab, hides
   that session's editor but retains its selected folder, file and unsaved text
-  for manual reopening. Saving uses that editor's own folder. Session deletion,
-  renderer reload, and plugin teardown release the editor.
+  for manual reopening. Saving uses that editor's own folder. Renderer
+  reload detaches the editor and keeps it available. Session deletion,
+  native-window replacement, and plugin teardown release the editor.
 
 - The shell starts without a visible work panel. The viewport-fixed toggle and
   `Cmd/Ctrl + J` both toggle the active session's panel: they reveal the

@@ -126,6 +126,13 @@ export const zhCN = {
       "退出将停止所有正在进行的会话，未保存的内容可能会丢失。你确定要退出吗？",
     confirmQuit: "退出",
   },
+  rendererStall: {
+    title: "Pie Code 没有响应",
+    confirm: "重新加载界面？",
+    detail: "正在进行的任务会继续。其他未保存的更改可能会丢失。",
+    wait: "继续等待",
+    recover: "重新加载界面",
+  },
   pluginDesktopConsent: {
     message: "{name} 想要执行 {operation}",
     arguments: "参数：{args}",

@@ -310,6 +310,10 @@ Panel bridge file channels are permission-gated as follows:
   have no `render-process-gone` handler that automatically closes or reloads a
   crashed page. Initial panel loading is separately bounded at 15s; a load
   timeout rejects with `PANEL_LOAD_TIMEOUT` and destroys the hidden window.
+- When Electron destroys a docked view's page, release its sender registration
+  and drop the cached surface even if the view no longer exposes `webContents`.
+  Explicit close still closes a live page. Session-owned file-manager pages
+  stay keyed by session across close, switch, and window recovery.
 
 **Implemented (2026-07-29, ADR 0008):** the broker lives in
 `apps/desktop/electron/main/plugin-runtime.ts`. Each plugin main module runs in

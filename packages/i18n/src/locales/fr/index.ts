@@ -124,6 +124,13 @@ export const fr = {
     "confirmQuitBody": "Êtes-vous sûr de vouloir arrêter ? Toutes les sessions en cours seront arrêtées et les modifications non enregistrées risquent d'être perdues.",
     "confirmQuit": "Quitter"
   },
+  "rendererStall": {
+    "title": "Pie Code ne répond pas",
+    "confirm": "Recharger l'interface ?",
+    "detail": "Les tâches en cours continuent. D'autres modifications non enregistrées peuvent être perdues.",
+    "wait": "Continuer d'attendre",
+    "recover": "Recharger l'interface"
+  },
   "pluginDesktopConsent": {
     "message": "{name} veut exécuter {operation}",
     "arguments": "Arguments : {args}",
