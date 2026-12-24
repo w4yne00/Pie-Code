@@ -119,26 +119,83 @@ old read. The caller receives history while the session cache keeps the newer
 snapshot. Coverage: `full-transcript-refresh-race.test.mjs` plus existing
 session-runtime update regressions. No provider execution is required.
 
-## E2E-SESSION-idle-transcript-budget
+### E2E-SESSION-idle-transcript-budget: Reclaim durable idle snapshots
 
-Open six local sessions whose newest page is 100 replies of 32 KiB each.
-Revisit a retained pane, then the first session. The three retained panes stay
-readable without a reload, and the evicted page reloads its latest reply.
-Delay persistence of a completed reply, including a Task result rewritten under
-the same id, while idle pages exceed the byte budget. The unflushed reply stays.
-After the Host has the matching unclipped result and the retry interval passes,
-pressure may drop that snapshot. Reopening during the check cancels its eviction.
-`apps/desktop/test/session-cache-budget.test.mjs` covers the renderer cache.
-The full application journey with a delayed outbox remains Draft.
+- **Preconditions**: Six local sessions have 100 replies of 32 KiB each. The
+  fixture can hold the outbox and return a matching or incomplete Task result.
+- **Steps**: Visit all six sessions, revisit a retained pane, and reopen an evicted
+  session. Repeat under pressure while delaying a Task result rewrite and while
+  persisting a Task failure that never started a delegation.
+- **Expected**: Retained panes remain readable and evicted pages reload their
+  history. Unflushed results stay resident. Once the matching unclipped result
+  or failure is durable, pressure can reclaim an idle snapshot. Reopening
+  during the check protects the snapshot.
+- **Specs linked**: [Data storage](../../03-runtime/04-data-storage.md#6-performance-notes),
+  [components](../../04-ux/08-component-spec.md).
+- **Acceptance criterion**: C (conversation and stream), F (persistence).
+- **Milestone**: M6+.
+- **Status**: Partially automated. `session-cache-budget.test.mjs` covers
+  cache pressure and in-flight rewrites. `node scripts/e2e-transcript-cache.mjs`
+  exercises a delayed outbox, real Host persistence, eviction, and reopening.
+  See the Kylin ARM64 comparison below. Release DEB qualification remains pending.
 
-## E2E-SESSION-preview-pressure
+For the offline performance comparison, run
+`node scripts/e2e-kylin-long-session-perf.mjs <app-executable> <label>` inside
+a loopback-only network namespace on Kylin ARM64 with a display. Build
+`packages/shared` and use Node 22 or later. The script creates a fresh profile,
+seeds the same history for both builds, and records process-tree RSS, renderer
+heap after garbage collection, click-to-mounted-tail time, time to the start
+of the loading veil fade, frame gaps, and session events around the end of the
+fixed stream. Alternate build order over three pairs and keep the raw JSON lines
+with the tested build identifiers.
 
-Visit a session, leave it, then hover other sessions without opening them. The
-visited snapshot survives. A completed preview may paint its last 30 messages
-immediately, and both the in-flight and completed paths still load the regular
-100-message page with that page's history offsets. A late preview cannot undo
-an edit or restore a deleted session. Coverage:
-`apps/desktop/test/session-preview.test.mjs`.
+The [PR #107 samples](../../../project/pie-code-0.25.0-kylin-arm64-baseline/pr-107-long-session.jsonl)
+compare the installed 0.24.0 ARM64 DEB with a separate copy of its runtime
+populated with the candidate Desktop, Agent Runtime and ARM64 Host builds.
+The first measurement before the switch fixes showed a median p95 of 148 ms
+against 127 ms for the baseline. The candidate now skips per-character
+direction counting for unambiguous LTR text and mounts fewer history entries
+before expanding a long pane. In the final three pairs, the median p95 across
+21 switches per run went from 134.8 to 99.5 ms for tail mounting and from
+543.1 to 530.1 ms for the veil to start fading. The revisit-only reveal p95
+went from 520.0 to 517.3 ms. Median renderer heap went from 24.6 to 15.0 MiB
+after six hovers and from 53.5 to 40.3 MiB after the revisits. At the latter
+checkpoint, median process-tree RSS went from 1,439 to 1,398 MiB. The stream
+frame-gap p95 stayed around 17 ms. Both builds emitted one catalog event for
+session collaboration after each turn without naming the active transcript.
+
+### E2E-SESSION-preview-pressure: Keep sidebar reads speculative
+
+- **Preconditions**: One visited session and several other local sessions. One
+  evicted session has an unpinned bookmark 45 messages from the tail.
+- **Steps**: Hover and leave a row before the delay, click a row with the pointer,
+  and keyboard-focus another row. Reopen a bookmarked session with a ready
+  preview. Repeat with a preview in flight during an edit or deletion.
+- **Expected**: Leaving cancels the delayed preview. Pointer click requests the
+  normal 100-message page once; keyboard focus requests a 30-message preview.
+  Previews preserve visited cache entries. The bookmarked reader restores
+  directly from the regular page with no extra lookup or forward paging. A
+  late preview cannot undo an edit or restore a deleted session.
+- **Specs linked**: [Components](../../04-ux/08-component-spec.md).
+- **Acceptance criterion**: C (conversation and stream).
+- **Milestone**: M6+.
+- **Status**: Automated in `session-preview.test.mjs` and
+  `node scripts/e2e-transcript-history-loading.mjs --review-paths-only`.
+
+### E2E-CONVERSATION-followed-history-trim: Reclaim and remount expanded history
+
+- **Preconditions**: An idle conversation has enough history to expand beyond
+  60 entries, with no active form, selection, or disclosure in the offscreen prefix.
+- **Steps**: Scroll up to load earlier entries, use Return to latest, then
+  scroll back toward earlier history.
+- **Expected**: Loading preserves the reading anchor. At the bottom, the
+  offscreen prefix is released and follow stays pinned. Scrolling up remounts
+  cached history without another Host read.
+- **Specs linked**: [Interaction patterns](../../04-ux/09-interaction-patterns.md).
+- **Acceptance criterion**: C (conversation and stream).
+- **Milestone**: M6+.
+- **Status**: Automated in
+  `node scripts/e2e-transcript-history-loading.mjs --review-paths-only`.
 
 ## E2E-SESSION-metadata-reads-skip-transcript
 

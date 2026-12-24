@@ -9,7 +9,7 @@ import { createNavigationIntentController } from "../../lib/navigation-intent";
 import {
   dedupeSessionMessages,
   durableCoversLiveSessionMessages,
-  isTaskMessage,
+  isRuntimeTaskResultRow,
   mergeLiveSessionMessages,
   projectMessageEnd,
   removeLiveSessionMessage,
@@ -18,6 +18,7 @@ import {
 } from "../../lib/session-transcript";
 import { getSessionMessageSnapshot, getSessionToolMessagePositions } from "../../lib/session-transcript-updates";
 import { sessionReadLooksEmpty } from "../../lib/session-transcript-read";
+import { getTranscriptReadingPosition } from "../../lib/transcript-reading-position";
 import { isRemoteSession } from "../../lib/remote-session-safety";
 import { isAutomationSession } from "../../lib/session-origin";
 import { sessionIsArchived, type SessionMeta } from "../../lib/sidebar-preferences";
@@ -235,10 +236,13 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
         const messageLimit = Math.max(rows.length, SESSION_TRANSCRIPT_PAGE_SIZE);
         // Keep id-only checks cheap. For Task, give the bounded same-page read
         // room for a final payload, but retain it if that payload is clipped.
-        const contentLimit = rows.some(isTaskMessage)
+        const contentLimit = rows.some(isRuntimeTaskResultRow)
           ? Math.min(TASK_PROOF_MAX_PER_ROW, Math.floor(TASK_PROOF_PAGE_CHAR_BUDGET / messageLimit))
           : 1;
-        const detail = await api.getSession(id, { messageLimit, contentLimit }).catch(() => null);
+        const detail = await api.getSession(id, { messageLimit, contentLimit }).catch(() => {
+          console.warn("Could not read session history to verify idle transcript persistence");
+          return null;
+        });
         if (!trimReloadable()) return;
         if (sessionTranscriptCache.get(id) !== rows || idleLocalSession(id)?.createdAt !== owner.createdAt) continue;
         const durable = detail?.session;
@@ -600,14 +604,15 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
       for (const removed of pendingInventories) removed.add(id);
     },
     beginSessionSelection: (id, intent) => {
-      // Promote just before selection so the first paint has the preview's
-      // own offsets. The normal 100-row read still revalidates this snapshot.
       const preview = sessionPreviews.take(id);
-      if (preview && navigationIntents.isCurrent(intent)) {
-        cacheSessionTranscript(id, preview.messages, preview.window);
-      }
       const selection = { id, intent };
       pendingSessionSelection = selection;
+      // A bookmarked reader needs the canonical page before deciding whether
+      // to fetch around the anchor. A preview could hide an anchor in that page.
+      if (preview && navigationIntents.isCurrent(intent) &&
+        getTranscriptReadingPosition(id)?.pinned !== false) {
+        cacheSessionTranscript(id, preview.messages, preview.window);
+      }
       return selection;
     },
     discardSessionReads: (id) => {

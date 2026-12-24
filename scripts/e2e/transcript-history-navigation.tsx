@@ -6,6 +6,7 @@ import { en } from "@pi-desktop/i18n";
 import { IPC } from "@pi-desktop/shared/protocol";
 import type { Result, SessionSummary, UiMessage } from "@pi-desktop/shared";
 import { SessionPane } from "../../apps/desktop/src/components/SessionPane";
+import { Sidebar } from "../../apps/desktop/src/components/Sidebar";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 import { getTranscriptReadingPosition } from "../../apps/desktop/src/lib/transcript-reading-position";
 
@@ -21,8 +22,12 @@ function assert(value: unknown, label: string): asserts value {
   if (!value) throw new Error(`Real history navigation: ${label}`);
 }
 
-declare global { var transcriptHistoryNavigationProbe: (reducedOnly?: boolean) => Promise<unknown>; }
-globalThis.transcriptHistoryNavigationProbe = async (reducedOnly = false) => {
+declare global {
+  var transcriptHistoryNavigationProbe: (reducedOnly?: boolean, trimOnly?: boolean) => Promise<unknown>;
+  var mountSessionPreviewSidebar: () => Promise<{ x: number; y: number }>;
+  var sessionPreviewSidebarReads: [string, number][];
+}
+globalThis.transcriptHistoryNavigationProbe = async (reducedOnly = false, trimOnly = false) => {
   const i18n = createInstance();
   await i18n.init({ lng: "en", resources: { en: { translation: en } } });
   const originalState = useAppStore.getState();
@@ -135,6 +140,32 @@ globalThis.transcriptHistoryNavigationProbe = async (reducedOnly = false) => {
   const results: unknown[] = [];
   const failures: string[] = [];
   try {
+    if (!reducedOnly) {
+      await reset("followed-history-trim");
+      const mountedRows = () => scroller().querySelectorAll(".thread-content > .message-row").length;
+      const anchor = begin();
+      try {
+        await until(() => pending.length === 1, "expanded history did not request a page");
+        await finish();
+        assert(Math.abs(anchor.measure() - anchor.offset) <= 2, "prepending history moved the reader");
+      } finally { anchor.stop(); }
+      const expand = begin();
+      try {
+        await until(() => mountedRows() > 61 && !busy(), "reading did not expand the mounted history");
+      } finally { expand.stop(); }
+      const readCount = reads.length;
+      const latest = host.querySelector<HTMLButtonElement>(".jump-latest-btn");
+      assert(latest, "return-to-latest button missing");
+      latest.click();
+      await until(() => bottom() && mountedRows() === 61, "latest did not release the offscreen prefix");
+      const trimmed = mountedRows();
+      const reread = begin();
+      reread.stop();
+      await until(() => mountedRows() > trimmed && !busy(), "scrolling up did not remount cached history");
+      assert(reads.length === readCount, "reopening cached rows requested another Host page");
+      results.push({ trimmed, remounted: mountedRows() });
+      if (trimOnly) return { ok: true, cases: results };
+    }
     for (const variant of reducedOnly ? [] : ["collapsed", "expanded", "long"]) {
       const expanded = variant !== "collapsed";
       await reset(`content-window-${variant}`, "mixed", false, true);
@@ -563,4 +594,54 @@ globalThis.transcriptHistoryNavigationProbe = async (reducedOnly = false) => {
     useAppStore.setState(originalState);
     window.piDesktop = originalBridge;
   }
+};
+
+globalThis.mountSessionPreviewSidebar = async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: "en", resources: { en: { translation: en } } });
+  const createdAt = "2026-11-04T00:00:00Z";
+  const sessions: SessionSummary[] = ["pointer", "keyboard"].map(id => ({
+    id, title: id, mode: "agent", permissionMode: "ask", thinkingLevel: "off",
+    providerId: "fixture", modelId: "fixture", createdAt, updatedAt: createdAt, messageCount: 120,
+  }));
+  const reads: [string, number][] = [];
+  globalThis.sessionPreviewSidebarReads = reads;
+  window.piDesktop = { channels: IPC, platform: "darwin", on: () => () => {},
+    invoke: async <T,>(channel: string, ...args: unknown[]): Promise<Result<T>> => {
+      let value: unknown;
+      if (channel === IPC.invoke.sessionGet) {
+        const input = args[0];
+        assert(input && typeof input === "object" && "id" in input && "messageLimit" in input, "missing session page request");
+        const summary = sessions.find(session => session.id === input.id);
+        assert(summary, "unknown sidebar session");
+        const limit = Number(input.messageLimit);
+        reads.push([summary.id, limit]);
+        value = { session: { ...summary, messageStart: 120 - limit, hasMoreBefore: true,
+          messages: Array.from({ length: limit }, (_, index) => ({
+            id: `${summary.id}-${120 - limit + index}`, role: "user", content: `Message ${index}`, createdAt, status: "complete",
+          })),
+        } };
+      } else if (channel === IPC.invoke.sessionList) value = { sessions };
+      else if (channel === IPC.invoke.plansPending) value = { plans: [], state: "inactive" };
+      else if (channel === IPC.invoke.pendingInteractive) value = { permissions: [], asks: [] };
+      else if (channel === IPC.invoke.agentQueueList) value = { entries: [] };
+      else if (channel === IPC.invoke.notificationMarkRead || channel === IPC.invoke.notificationSetViewingSession) value = { ok: true };
+      else return { ok: false, error: { code: "FIXTURE_UNEXPECTED", message: channel } };
+      return { ok: true, data: value as T };
+    },
+  };
+  useAppStore.setState({ activeSessionId: undefined, retainedSessionIds: [], retainedTranscripts: {}, sessions, workspace: undefined });
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;inset:0;display:flex";
+  document.body.append(host);
+  const root = createRoot(host);
+  const noop = () => {};
+  flushSync(() => root.render(<I18nextProvider i18n={i18n}>
+    <Sidebar onToggleSidebar={noop} onNewTask={noop} sidebarToggleShortcut="" sidebarWidth={260}
+      onWidthChange={noop} onWidthCommit={noop} onResizeCollapse={noop} />
+  </I18nextProvider>));
+  const row = () => host.querySelector<HTMLButtonElement>('[data-sidebar-session-row="pointer"] .thread-item-main');
+  await until(() => row()?.getBoundingClientRect().height, "sidebar session row did not mount");
+  const rect = row()!.getBoundingClientRect();
+  return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
 };

@@ -42,3 +42,14 @@ test("majority letters, not the opening word or numbers, set direction", () => {
   assert.equal(detectTextDirection("aپ"), "ltr");
   assert.equal(detectTextDirection(""), "auto");
 });
+
+test("long paragraphs preserve direction across script and neutral boundaries", () => {
+  const ascii = "A long transcript paragraph. ".repeat(1024);
+  const mixed = `OpenAI ${" یک پاسخ بلند فارسی ".repeat(1024)}`;
+  const neutrals = "0123 !? 🙂 \u02b9 ".repeat(1024);
+  assert.equal(directionAttr(ascii), "ltr");
+  assert.equal(directionAttr(`中文 ${ascii}`), "ltr");
+  assert.equal(directionAttr(mixed), "rtl");
+  assert.equal(directionAttr(neutrals), undefined);
+  assert.equal(directionAttr(`${neutrals}Latin ${"𞤀".repeat(10)}`), "rtl");
+});

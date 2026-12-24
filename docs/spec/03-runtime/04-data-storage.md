@@ -1746,9 +1746,11 @@ session at a time using a content-limited Host read. Release only an unchanged,
 still idle snapshot whose settled message ids the same session covers in one
 page. A Task can update its delegation result under the same message id after
 the tool call has returned. For these rows, reclamation and history hydration
-require the matching, untruncated terminal payload, not just outer tool success.
+require the matching, untruncated settled payload. A call that fails before
+creating a delegation qualifies once its untruncated error matches.
 Under pressure the proof read remains bounded; ambiguous or clipped results stay
 live. A failed or incomplete check can retry on new pressure after 30 seconds.
+An IPC failure also emits a diagnostic without transcript content.
 Unconfirmed rows, including live snapshots beyond the Host's 1,000-row page
 limit, may exceed the targets. No cache eviction changes durable history.
 

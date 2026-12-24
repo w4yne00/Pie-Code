@@ -17,6 +17,7 @@
 // Keep the Letter guard: digits, punctuation and marks inside RTL blocks must
 // not vote. Unknown letters follow the JS engine's Unicode property version.
 const LETTER = /\p{Letter}/u;
+const ASCII_LETTER = /[A-Za-z]/;
 const NEUTRAL_LETTER = /[\u02b9\u02ba\u02c6-\u02cf\u02ec\u0374\u2e2f\ua67f\ua717-\ua71f\ua788]/u;
 const RTL_LETTER = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1edff}\u{1ee00}-\u{1eeff}]/u;
 
@@ -39,6 +40,9 @@ export function countStrongCharacters(text: string): { ltr: number; rtl: number 
  * when neither script appears (punctuation-only or other neutral runs).
  */
 export function detectTextDirection(text: string): TextDirection {
+  // One known LTR letter is decisive when no RTL block can vote. Avoid
+  // counting every code point in long Latin paragraphs on the render path.
+  if (ASCII_LETTER.test(text) && !RTL_LETTER.test(text)) return "ltr";
   const { ltr, rtl } = countStrongCharacters(text);
   if (rtl === 0 && ltr === 0) return "auto";
   return rtl > ltr ? "rtl" : "ltr";

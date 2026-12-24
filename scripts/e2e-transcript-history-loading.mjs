@@ -13,12 +13,13 @@ const { electronBinary } = resolveElectronBinary(root);
 const manual = process.argv.includes("--manual");
 const manualSmoke = process.argv.includes("--manual-smoke");
 const anchorOnly = process.argv.includes("--anchor-only");
+const reviewPathsOnly = process.argv.includes("--review-paths-only");
 const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? root, "history-loading-"));
 try {
   await build({ entryPoints: [join(root, "scripts/e2e/transcript-history-loading.tsx")],
     outfile: join(temp, "renderer.js"), bundle: true, platform: "browser", format: "esm", jsx: "automatic",
     define: { "process.env.NODE_ENV": '"production"', "import.meta.env": JSON.stringify({ DEV: false, MODE: "production" }) },
-    loader: { ".css": "empty" }, alias: {
+    loader: { ".css": "empty", ".png": "file" }, alias: {
       "@pi-desktop/i18n": join(root, "packages/i18n/src/index.ts"),
       react: join(root, "apps/desktop/node_modules/react"), "react-dom": join(root, "apps/desktop/node_modules/react-dom") },
     nodePaths: [join(root, "apps/desktop/node_modules")], plugins: [{ name: "assets", setup(b) {
@@ -54,6 +55,43 @@ app.whenReady().then(async () => {
   await js('new Promise((resolve,reject)=>{const end=performance.now()+10000;const check=()=>{if(globalThis.historyLoadingFixture)resolve();else if(performance.now()>end)reject(new Error("fixture did not initialize"));else requestAnimationFrame(check)};check()})');
   console.log('HISTORY_MOTION ' + await js('JSON.stringify({ reduced: matchMedia("(prefers-reduced-motion: reduce)").matches })'));
   if (${manual}) return;
+  if (${reviewPathsOnly}) {
+    const trim = await js('globalThis.transcriptHistoryNavigationProbe(false, true)');
+    assert.equal(trim.ok, true);
+    const point = await js('globalThis.mountSessionPreviewSidebar()');
+    const move = ({x, y}) => win.webContents.sendInputEvent({ type: 'mouseMove', x, y });
+    const reads = () => js('globalThis.sessionPreviewSidebarReads');
+    const waitPastHover = () => js('new Promise(resolve => setTimeout(resolve, 350))');
+    move(point);
+    await call('frames()');
+    move({ x: 600, y: point.y });
+    await waitPastHover();
+    assert.deepEqual(await reads(), [], 'leaving a session row did not cancel its preview');
+    move(point);
+    for (const type of ['mouseDown', 'mouseUp']) {
+      win.webContents.sendInputEvent({ ...point, type, button: 'left', clickCount: 1 });
+    }
+    await waitPastHover();
+    assert.deepEqual(await reads(), [['pointer', 100]], 'pointer focus/click should read only the canonical page');
+    win.webContents.debugger.attach('1.3');
+    try {
+      for (const type of ['rawKeyDown', 'keyUp']) {
+        await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+          type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9,
+        });
+      }
+    } finally { win.webContents.debugger.detach(); }
+    const keyboard = await js(\`(() => {
+      const button = document.querySelector('[data-sidebar-session-row="keyboard"] .thread-item-main');
+      button.focus();
+      return button.matches(":focus-visible");
+    })()\`);
+    assert.equal(keyboard, true, 'expected keyboard focus on the session row');
+    await call('frames()');
+    assert.deepEqual(await reads(), [['pointer', 100], ['keyboard', 30]], 'keyboard focus did not start a preview');
+    console.log('HISTORY_LOADING_PROBE ' + JSON.stringify({ ok: true, trim, sidebar: await reads() }));
+    app.exit(0); return;
+  }
   if (${manualSmoke}) {
     const click = label => { console.log('MANUAL_CLICK ' + label); return js('Array.from(document.querySelectorAll("nav button")).find(button => button.textContent === ' + JSON.stringify(label) + ').click()'); };
     const wait = expression => js('new Promise((resolve,reject)=>{const end=performance.now()+8000;const check=()=>{if(' + expression + ')resolve();else if(performance.now()>end)reject(new Error("manual control did not settle"));else requestAnimationFrame(check)};check()})');

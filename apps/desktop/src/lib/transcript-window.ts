@@ -19,7 +19,10 @@
  * Deliberately far below the steady-state cap: the point is a fast first paint,
  * and the expansion to the full window lands in the next frame.
  */
-export const TRANSCRIPT_INITIAL_MOUNT = 15;
+export const TRANSCRIPT_INITIAL_MOUNT = 6;
+
+/** Short transcripts can still mount in one commit without a loading veil. */
+export const TRANSCRIPT_HYDRATION_THRESHOLD = 15;
 
 /** Steady-state cap on mounted history rows. */
 export const TRANSCRIPT_WINDOW_MIN = 60;

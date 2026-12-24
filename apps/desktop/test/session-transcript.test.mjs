@@ -92,6 +92,15 @@ test("a Task row stays live until the durable page has the same unclipped termin
   assert.equal(mergeLiveSessionMessages([reordered], [finished])[0], reordered);
 });
 
+test("display aliases do not imply an in-place Task result rewrite", () => {
+  for (const toolName of ["Subagent", "plugin.Task"]) {
+    const live = message("tool", { role: "tool", toolName, toolStatus: "success",
+      toolResult: { details: { delegationId: "delegate", status: "running" } } });
+    const stored = { ...live, toolResult: { _truncated: true } };
+    assert.equal(durableCoversLiveSessionMessages([stored], [live]), true);
+  }
+});
+
 test("repeated transcript rows keep one position and the latest value", () => {
   const first = message("user", { role: "user", content: "first" });
   const replacement = message("user", { role: "user", content: "latest" });

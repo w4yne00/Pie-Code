@@ -191,7 +191,9 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
   layout box and its scroll offset — and are `aria-hidden` and non-interactive.
   Eviction releases the DOM, not the renderer-lifetime reading bookmark. On
   return, restore the bookmarked message and its viewport offset, loading a
-  bounded historical range when necessary without search focus/highlighting. If
+  bounded historical range when necessary without search focus/highlighting.
+  When reopening a bookmarked pane from a sidebar preview, use the regular
+  page to decide whether the anchor needs a lookup. If
   the message is already loaded but outside the mounted row window, first restore
   the saved absolute scroll offset; the bounded window can then grow as the user
   scrolls toward the anchor.
@@ -954,9 +956,10 @@ reading surface of the workstation.
   lane at all so its layout is unchanged
 - Destination entry uses one short opacity/translate transition. Streaming
   updates occur inside the mounted surface and never replay this transition.
-- A pane bounds its own first commit to the newest entries and mounts the
-  remaining history on the next frame. Because the first commit belongs to one
-  pane, it happens when that session is first opened, not on every switch back to
+- A pane with more than 15 history entries and no unpinned position to restore
+  bounds its first commit to the newest six history entries plus the tail.
+  It expands to the normal mounted window on the next frame. Because the first
+  commit belongs to one pane, it happens when that session is first opened, not on every switch back to
   it. Both commits must present the transcript at the same position, and the
   expansion re-anchors the bottom during its own layout phase; correcting a
   guessed height after paint is visible as the transcript jumping, so it is not

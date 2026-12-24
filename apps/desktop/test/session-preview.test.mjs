@@ -6,8 +6,11 @@ register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { createSessionSlice } = await import("../src/stores/slices/session-slice.ts");
 const { createSessionCoordination } = await import("../src/stores/runtime/session-coordination.ts");
 const { createSessionRuntime } = await import("../src/stores/runtime/session-runtime.ts");
+const { createTranscriptReadingRuntime } = await import("../src/stores/runtime/transcript-reading-runtime.ts");
 const { createProjectSlice } = await import("../src/stores/slices/project-slice.ts");
 const { api } = await import("../src/lib/api.ts");
+const { transcriptViewMessages } = await import("../src/lib/transcript-reading.ts");
+const { forgetTranscriptReadingState, sessionReadingState } = await import("../src/lib/transcript-reading-position.ts");
 const { withoutRecordKey } = await import("../src/stores/helpers/store-helpers.ts");
 
 function emptyRecords() {
@@ -28,6 +31,7 @@ function emptyRecords() {
     retainedTranscripts: {},
     retainedSessionIds: [],
     sessionHistory: {},
+    transcriptViews: {},
     workPanelContexts: {},
     workPanelTabs: [],
     workPanelOpen: false,
@@ -50,7 +54,7 @@ function previewStore() {
   let state = {
     ...emptyRecords(),
     activeSessionId: undefined,
-    sessions: [{ id: "session", mode: "agent" }],
+    sessions: [{ id: "session", mode: "agent", messageCount: 500 }],
     acknowledgeSessionOutcome: async () => {},
     restorePendingPlan() {},
     restorePendingInteractive() {},
@@ -109,6 +113,42 @@ test("selection can paint a completed preview but still reads the normal page", 
   assert.equal(stateRef().messages.length, 100);
   assert.equal(runtime.sessionTranscriptCache.get("session").length, 100);
   assert.equal(stateRef().sessionHistory.session.messageStart, 400);
+});
+
+test("clicking a prefetched session restores its bookmark from the canonical page without an extra read", async (t) => {
+  const id = "session";
+  const bookmark = { pinned: false, messageId: "455", offset: 20, scrollTop: 600, windowSize: 60 };
+  sessionReadingState(id).position = bookmark;
+  t.after(() => forgetTranscriptReadingState(id));
+  const { slice, stateRef, access } = previewStore();
+  const normal = Promise.withResolvers();
+  const centered = Promise.withResolvers();
+  const limits = [];
+  t.mock.method(api, "getSession", async (id, options) => {
+    limits.push(options.messageLimit);
+    if (options.messageAround) return centered.promise;
+    return options.messageLimit === 30 ? page(id, 30) : normal.promise;
+  });
+  const reading = createTranscriptReadingRuntime(access, api.getSession).actions;
+  const restore = () => reading.restoreTranscriptReading(id, bookmark, new AbortController().signal);
+  await slice.prefetchSession(id);
+  const selecting = slice.selectSession(id);
+  const earlyRestore = stateRef().activeSessionId === id ? restore() : undefined;
+  const normalPage = page(id, 100);
+  normal.resolve(normalPage);
+  await selecting;
+  centered.resolve({
+    session: {
+      ...normalPage.session,
+      messages: normalPage.session.messages.slice(25, 85),
+      messageStart: 425,
+      hasMoreAfter: true,
+    },
+  });
+  assert.equal(await (earlyRestore ?? restore()), true);
+  assert.deepEqual(limits, [30, 100]);
+  const state = stateRef();
+  assert.equal(transcriptViewMessages(state.messages, state.transcriptViews[id]).at(-1).id, "499");
 });
 
 test("selection bypasses an in-flight preview and a late preview cannot replace an edit", async (t) => {

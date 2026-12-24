@@ -304,7 +304,7 @@ export function mergeLiveSessionMessages(
     const live =
       liveIndex === undefined ? undefined : liveNormalized[liveIndex];
     const keepLive = live !== undefined && (isInFlightMessage(live) ||
-      (hasTerminalTaskResult(live) && !sameDurableTaskResult(durableMessage, live)));
+      (hasSettledTaskResult(live) && !sameDurableTaskResult(durableMessage, live)));
     push(preservePlanHistory(keepLive ? live : durableMessage, live));
     // Live-only rows between two durable ids belong in the overlap. Trailing
     // rows after the last shared id wait until the durable page is complete
@@ -334,7 +334,9 @@ function isInFlightMessage(message: UiMessage): boolean {
   return message.status === "streaming" || message.toolStatus === "running";
 }
 
-export function isTaskMessage(message: UiMessage): boolean {
+// The runtime rewrites its native Task result in place. Display aliases do not
+// imply that persistence behavior.
+export function isRuntimeTaskResultRow(message: UiMessage): boolean {
   return message.role === "tool" && message.toolName?.toLowerCase() === "task";
 }
 
@@ -344,13 +346,16 @@ function jsonObject(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function hasTerminalTaskResult(message: UiMessage): boolean {
-  if (!isTaskMessage(message)) return false;
+function hasSettledTaskResult(message: UiMessage): boolean {
+  if (!isRuntimeTaskResultRow(message)) return false;
   const details = jsonObject(jsonObject(message.toolResult)?.details);
   const status = details?.status;
-  return typeof details?.delegationId === "string" && details.delegationId.length > 0 &&
-    (status === "completed" || status === "failed" || status === "aborted" ||
-      status === "timed_out" || status === "stopped");
+  if (typeof details?.delegationId === "string" && details.delegationId.length > 0) {
+    return status === "completed" || status === "failed" || status === "aborted" ||
+      status === "timed_out" || status === "stopped";
+  }
+  return status === undefined && message.toolStatus === "error" &&
+    typeof details?.error === "string";
 }
 
 function isDisplayPreview(text: string): boolean {
@@ -375,9 +380,9 @@ function sameUnclippedJson(stored: unknown, live: unknown): boolean {
 
 function sameDurableTaskResult(stored: UiMessage, live: UiMessage): boolean {
   // Task may settle its tool call while the delegation is still running.
-  // The later result reuses the same id; only the complete unclipped terminal
-  // payload proves this snapshot can be dropped.
-  return hasTerminalTaskResult(stored) && hasTerminalTaskResult(live) &&
+  // The later result reuses the same id. A rejected call never starts a
+  // delegation, so its matching unclipped error also proves durability.
+  return hasSettledTaskResult(stored) && hasSettledTaskResult(live) &&
     stored.toolCallId === live.toolCallId && stored.toolStatus === live.toolStatus &&
     stored.content === live.content && !isDisplayPreview(stored.content) &&
     sameUnclippedJson(stored.toolResult, live.toolResult);
@@ -388,7 +393,7 @@ function sameDurableTaskResult(stored: UiMessage, live: UiMessage): boolean {
  *
  * Live provenance can drop only after this is true. Normal outbox rows are
  * covered by id (D324). Task rewrites its delegation result under the same id,
- * so those rows also need the matching untruncated terminal payload.
+ * so those rows also need the matching untruncated settled payload.
  */
 export function durableCoversLiveSessionMessages(
   durableMessages: UiMessage[],
@@ -398,6 +403,6 @@ export function durableCoversLiveSessionMessages(
   const byId = new Map(durableMessages.map((message) => [message.id, message]));
   return liveMessages.every((message) => {
     const stored = byId.get(message.id);
-    return stored !== undefined && (!isTaskMessage(message) || sameDurableTaskResult(stored, message));
+    return stored !== undefined && (!isRuntimeTaskResultRow(message) || sameDurableTaskResult(stored, message));
   });
 }

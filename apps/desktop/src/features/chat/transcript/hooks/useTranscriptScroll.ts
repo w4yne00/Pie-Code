@@ -23,7 +23,7 @@ import {
 import {
   growTranscriptWindow,
   reduceTranscriptWindow,
-  TRANSCRIPT_INITIAL_MOUNT,
+  TRANSCRIPT_HYDRATION_THRESHOLD,
   TRANSCRIPT_WINDOW_MIN,
 } from "../../../../lib/transcript-window";
 import {
@@ -598,7 +598,7 @@ export function useTranscriptScroll({
   const [hydrationTick, setHydrationTick] = useState(0);
   const hydrationBounded =
     !readingWindow && firstCommit && savedReadingPosition?.pinned !== false &&
-    allHistoryEntries.length > TRANSCRIPT_INITIAL_MOUNT;
+    allHistoryEntries.length > TRANSCRIPT_HYDRATION_THRESHOLD;
   // The bounded commit and the expansion must show the transcript at the same
   // place. A spacer sized from a per-entry guess cannot match the rows it stands
   // in for, so the expansion moved the visible text by the estimate error - the

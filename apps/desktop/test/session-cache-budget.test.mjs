@@ -170,6 +170,7 @@ test("byte pressure below the count cap checks idle turns and retries incomplete
   const { runtime } = fixture({ sessions: [{ id: "live", createdAt }] });
   const messages = [row("prompt"), row("reply", huge)];
   const now = t.mock.method(Date, "now", () => 0);
+  const warning = t.mock.method(console, "warn", () => {});
   let attempts = 0;
   t.mock.method(api, "getSession", async (id, options) => {
     attempts += 1;
@@ -190,6 +191,8 @@ test("byte pressure below the count cap checks idle turns and retries incomplete
   assert.ok(!runtime.sessionTranscriptCache.has("live"));
   assert.ok(!runtime.sessionHistoryCache.has("live"));
   assert.ok(!runtime.liveSessionTranscripts.has("live"));
+  assert.equal(warning.mock.callCount(), 1);
+  assert.match(warning.mock.calls[0].arguments[0], /idle transcript persistence/);
 });
 
 test("durability checks run serially, stop at budget, and cannot evict a reopened session", async (t) => {
@@ -252,6 +255,28 @@ test("a Host reply for an older snapshot cannot release a replacement while its 
   await settle();
   assert.equal(runtime.sessionTranscriptCache.get("live"), replacement);
   assert.equal(runtime.sessionHistoryCache.get("live"), history);
+});
+
+test("an idle snapshot with a rejected Task is reclaimable once the failure is durable", async (t) => {
+  const id = "rejected";
+  const { runtime } = fixture({ sessions: [{ id, createdAt }] });
+  const error = "Unknown subagent";
+  const task = {
+    ...row("rejected-task", error),
+    role: "tool",
+    toolName: "Task",
+    toolCallId: "call",
+    toolStatus: "error",
+    toolResult: { content: [{ type: "text", text: error }], details: { error } },
+  };
+  t.mock.method(api, "getSession", async () => ({
+    session: { id, createdAt, messages: [row("reply"), structuredClone(task)] },
+  }));
+  runtime.liveSessionTranscripts.add(id);
+  runtime.cacheSessionTranscript(id, [row("reply", huge), task], history);
+  await settle();
+  assert.equal(runtime.sessionTranscriptCache.has(id), false);
+  assert.equal(runtime.sessionHistoryCache.has(id), false);
 });
 
 for (const status of ["completed", "failed", "aborted"]) {
