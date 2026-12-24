@@ -163,6 +163,7 @@ function clearLocalSessionState(
   runtime.recordSessionRemoval(id);
   runtime.discardSessionReads(id);
   runtime.pendingSessionConfigurations.delete(id);
+  runtime.sessionPreviews.forget(id);
   runtime.sessionTranscriptCache.delete(id);
   runtime.sessionHistoryCache.delete(id);
   runtime.liveSessionTranscripts.delete(id);

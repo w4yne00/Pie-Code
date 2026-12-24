@@ -310,10 +310,19 @@ may be retained while exactly one workspace supplies the visible shell context.
 
 #### Session isolation across tabs
 
-- Selecting a row immediately marks that destination as selected. A 120ms
-  pointer hover or keyboard focus may prefetch its transcript; duplicate reads
-  share one in-flight request and the renderer retains at most five recent
-  transcript snapshots.
+- Selecting a row immediately marks that destination as selected. A 280 ms
+  pointer hover or keyboard focus may prefetch the latest 30 messages. Pointer
+  focus on the way to a click does not start an extra read. Previews share
+  same-session requests, use at most two concurrent reads, and keep at most
+  four pages within an estimated 2 MiB, separate from visited transcripts.
+- Selection can paint a completed preview with its own history offsets while
+  loading the normal 100-message page. A pending preview cannot delay or
+  replace this read. A write, background event, or deletion invalidates the
+  preview and any outstanding preview response for that session.
+- Visited transcripts stay within 20 entries and an estimated 16 MiB of idle
+  snapshots. Active, retained, running, pending, and not-yet-durable rows are
+  not evicted. Reopening an evicted session reloads its history and reading
+  position from the Host. This is not an idle TTL.
 - A transcript window that reports no messages for a session the sidebar counts
   as having history is read as unreadable, not as empty (**D615**, issue #795):
   the selection asks once more, then keeps the snapshot the user already has,
@@ -1696,8 +1705,9 @@ Project drag/drop follows these patterns:
   visible message node and its viewport offset rather than total scroll-height
   growth or an enclosing answer/minimap group whose first id can change when
   earlier fragments prepend. Existing message, page, mounted-window, snapshot,
-  and retained session-pane data caches remain unchanged, with no idle TTL or
-  session-data reclamation.
+  and retained session-pane data caches remain unchanged by paging itself.
+  Paging has no idle TTL. Separate idle-snapshot pressure may drop a reloadable
+  renderer copy; it does not delete durable history or a retained pane.
 - Assistant prose may release its Markdown renderer outside a five-screen
   retention buffer and restore it inside a three-screen entry buffer, keeping
   measured-height message/prose shells. Measurements must match the current
@@ -1728,7 +1738,9 @@ Project drag/drop follows these patterns:
   source block, exact rendered text version, and visible character rather than
   treating a DOM node as identity. Reconstructed unchanged content is re-resolved,
   including line wrapping within a long paragraph. Changed/missing content falls
-  back to the message anchor without inventing an equivalent sentence. Boundary
+  back to the message anchor without inventing an equivalent sentence. A row
+  with no eligible text blocks skips viewport measurement until a later scroll
+  finds prose. Boundary
   fallback rebases the held target so repeated restores do not repeat writes.
 - All paging paths leave `overflow-y` and input untouched, including the
   `<= 120px` hard edge, explicit earlier-history actions, and the underfilled

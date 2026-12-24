@@ -175,13 +175,13 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
   rather than jumping before the first painted frame.
 - `AppShell` owns low-frequency shell/navigation state only. Streamed
   `messages`, active-turn rendering, inline chat errors, and active permission
-  projection are subscribed inside a memoized `ChatSurface`, so a token update
+-  projection are subscribed inside a memoized `ChatSurface`, so a token update
   cannot rerender Sidebar, WorkPanel, window chrome, global dialogs, or toasts.
-- Session selection exposes the destination row immediately, coalesces hover/
-  focus prefetches, and keeps at most five recently visited transcripts in
-  renderer memory. Transcript IO and required workspace alignment may run in
-  parallel; navigation generations ensure that only the newest selection can
-  project session, workspace, messages, and work-panel context.
+- Session selection exposes the destination row immediately. Hover and keyboard
+  focus prefetch a separate 30-message preview; visited transcripts stay within
+  20 entries and 16 MiB of idle snapshots. Transcript IO and required workspace
+  alignment may run in parallel; navigation generations ensure that only the
+  newest selection can project session, workspace, messages, and work-panel context.
 - `ChatSurface` mounts one `SessionPane` per retained session, keyed by session
   id and bounded to three panes (the visible one plus the two most recent). Each
   pane owns its transcript DOM, scroll position, and mounted-row window for its
@@ -191,7 +191,9 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
   layout box and its scroll offset — and are `aria-hidden` and non-interactive.
   Eviction releases the DOM, not the renderer-lifetime reading bookmark. On
   return, restore the bookmarked message and its viewport offset, loading a
-  bounded historical range when necessary without search focus/highlighting. If
+  bounded historical range when necessary without search focus/highlighting.
+  When reopening a bookmarked pane from a sidebar preview, use the regular
+  page to decide whether the anchor needs a lookup. If
   the message is already loaded but outside the mounted row window, first restore
   the saved absolute scroll offset; the bounded window can then grow as the user
   scrolls toward the anchor.
@@ -588,10 +590,11 @@ visually distinct from list content.
   session settles at its newest turn without flashing the transcript top; a
   revisited pane returns to the position the user left, and a pane still pinned
   re-anchors to the bottom (ADR 0137).
-- Hovering a session row for 120ms or keyboard-focusing it starts one coalesced
-  transcript prefetch. Selection reuses an in-flight or recent cached result,
-  revalidates it in the background, and never waits for an older superseded
-  session read before starting the latest read.
+- Hovering a session row for 280 ms, or keyboard focus, starts one preview of
+  the latest 30 messages. Pointer focus on the way to a click does not. Selection
+  may paint a completed preview, then revalidates the normal 100-message page,
+  and never waits for an older superseded session read before starting the latest
+  read. A pending preview cannot replace that page.
 - On Windows/Linux, click the PI-Desktop brand to return the main pane to the
   chat home while preserving the active conversation and workspace; macOS
   intentionally omits this brand control from the sidebar header
@@ -953,9 +956,10 @@ reading surface of the workstation.
   lane at all so its layout is unchanged
 - Destination entry uses one short opacity/translate transition. Streaming
   updates occur inside the mounted surface and never replay this transition.
-- A pane bounds its own first commit to the newest entries and mounts the
-  remaining history on the next frame. Because the first commit belongs to one
-  pane, it happens when that session is first opened, not on every switch back to
+- A pane with more than 15 history entries and no unpinned position to restore
+  bounds its first commit to the newest six history entries plus the tail.
+  It expands to the normal mounted window on the next frame. Because the first
+  commit belongs to one pane, it happens when that session is first opened, not on every switch back to
   it. Both commits must present the transcript at the same position, and the
   expansion re-anchors the bottom during its own layout phase; correcting a
   guessed height after paint is visible as the transcript jumping, so it is not
@@ -2478,6 +2482,13 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   growth trigger. `content-visibility` alone does not bound this cost — it skips
   layout and paint for offscreen rows while retaining their React trees, Markdown
   ASTs, and highlighting tokens.
+- **Return to latest**: after a completed jump or manual scroll restores follow
+  at the bottom of an idle pane, release offscreen history above the most recent
+  60 history entries and the tail. Keep the expanded window while reading,
+  restoring a bookmark, navigating, paging, streaming, or holding an anchor.
+  Selection, focus, editing, media, and embedded controls in the entries being
+  removed also keep them mounted. The loaded messages and pagination cursor
+  remain available for another ascent.
 - **Minimap describes mounted rows**: the minimap resolves a click by finding the
   marker's `data-minimap-id` node inside the scroller, so its message markers are
   built from the mounted entries. Built from every loaded message while the window

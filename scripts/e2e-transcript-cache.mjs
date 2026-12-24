@@ -2,9 +2,15 @@
 /** Transcript layout cache recovery through an isolated real Host process. */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
+
+register(new URL("../apps/desktop/test/helpers/ts-import-hooks.mjs", import.meta.url));
+const { PersistenceOutbox } = await import("../apps/desktop/electron/main/persistence-outbox.ts");
+const { createSessionRuntime } = await import("../apps/desktop/src/stores/runtime/session-runtime.ts");
+const { api } = await import("../apps/desktop/src/lib/api.ts");
 
 const temp = await mkdtemp(join(tmpdir(), "pi-transcript-layout-"));
 const dataDir = join(temp, "data");
@@ -89,10 +95,63 @@ async function readLatest(sessionId) {
   return session;
 }
 
+async function verifyDelayedOutbox() {
+  const { session } = await host.call("session.create", { title: "Idle snapshot outbox", mode: "agent" });
+  const id = session.id;
+  const reply = { id: "long-reply", role: "assistant", content: "x".repeat(9 * 1024 * 1024),
+    createdAt, status: "complete" };
+  const rejected = { ...taskMessage({
+    content: [{ type: "text", text: "Unknown subagent" }],
+    details: { error: "Unknown subagent" },
+  }), id: "rejected-task", toolCallId: "rejected-call", content: "Unknown subagent", toolStatus: "error" };
+  const errors = [];
+  const outbox = new PersistenceOutbox(dataDir, (...entry) => errors.push(entry));
+  const hostAdapter = { isAvailable: () => true, call: host.call.bind(host) };
+  await host.call("session.appendMessage", { sessionId: id, message: reply });
+  await outbox.enqueue({ key: rejected.id, sessionId: id, message: rejected }, () => null);
+
+  const state = { sessions: [session], retainedTranscripts: {}, runningSessions: {} };
+  const runtime = createSessionRuntime({ get: () => state, set: () => assert.fail("unexpected store write") });
+  const readSession = api.getSession;
+  const realNow = Date.now;
+  let lastRead;
+  try {
+    api.getSession = (id, options) => {
+      lastRead = host.call("session.get", { id, ...options });
+      return lastRead;
+    };
+    const settleRead = async () => {
+      assert(lastRead, "idle snapshot pressure should read the Host");
+      await lastRead;
+      await new Promise(resolve => setImmediate(resolve));
+      lastRead = undefined;
+    };
+    runtime.liveSessionTranscripts.add(id);
+    runtime.cacheSessionTranscript(id, [reply, rejected]);
+    await settleRead();
+    assert.equal(runtime.sessionTranscriptCache.get(id).at(-1).id, rejected.id);
+
+    await outbox.flush(() => hostAdapter);
+    assert.deepEqual(errors, []);
+    Date.now = () => realNow() + 31_000;
+    runtime.cacheSessionTranscript("pressure", []);
+    await settleRead();
+    assert.equal(runtime.sessionTranscriptCache.has(id), false);
+    state.activeSessionId = id;
+    const reopened = await runtime.loadSessionDetail(id, { messageLimit: 100, contentLimit: 64 * 1024 });
+    assert.deepEqual(reopened.session.messages.map(row => row.id), [reply.id, rejected.id]);
+    assert.equal(reopened.session.messages.at(-1).toolResult.details.error, "Unknown subagent");
+  } finally {
+    Date.now = realNow;
+    api.getSession = readSession;
+  }
+}
+
 let sessionId;
 try {
   await mkdir(workspace, { recursive: true });
   await host.start();
+  await verifyDelayedOutbox();
   const created = await host.call("session.create", {
     title: "Transcript layout cache regression",
     mode: "agent",

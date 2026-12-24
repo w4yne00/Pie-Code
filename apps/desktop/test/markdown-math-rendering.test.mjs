@@ -48,6 +48,12 @@ test("TeX math and wrapped HTTP links render through the production Markdown pip
     const inline = (html) =>
       html.includes('class="katex"') && !html.includes("katex-display");
 
+    const longLine = `${"Long paragraph with its reading anchor. ".repeat(768)}**tail**`;
+    const longLineHtml = render(longLine);
+    assert.match(longLineHtml, new RegExp(`<p[^>]*data-source-start="0"[^>]*data-source-end="${longLine.length}"`));
+    assert.match(longLineHtml, /<strong[^>]*>tail<\/strong>/);
+    assert.match(render("1. A single-line list"), /<ol[^>]*>[\s\S]*<li[^>]*>A single-line list<\/li>/);
+
     for (const streaming of [false, true]) {
       for (const [source, body] of [
         ['这是**“重点内容”**，请查看。', '“重点内容”'],

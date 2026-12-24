@@ -59,6 +59,11 @@ function declaresDefinition(node: unknown): boolean {
 
 export function parseMarkdownBlocks(source: string): MarkdownBlockSplit {
   if (!source) return { blocks: [], hasDocumentScopedDefinition: false };
+  // A single physical line needs no split. Without '[' it cannot declare a
+  // link or footnote definition; the renderer still parses the original line.
+  if (!/[\r\n\[]/.test(source)) {
+    return { blocks: [source], hasDocumentScopedDefinition: false };
+  }
   const root = parser.parse(source);
   const blocks: string[] = [];
   let start = 0;

@@ -417,12 +417,9 @@ export function createSessionSlice({
       );
     },
 
-    prefetchSession: async (id) => {
-      if (!id || id.startsWith("native-pi:") || get().deletingSessionIds.has(id) || runtime.sessionTranscriptCache.has(id)) return;
-      await runtime.loadSessionDetail(id, {
-        messageLimit: 100,
-        contentLimit: 64 * 1024,
-      });
+    prefetchSession: (id) => {
+      if (!id || id.startsWith("native-pi:") || get().deletingSessionIds?.has(id)) return Promise.resolve();
+      return runtime.sessionPreviews.prefetch(id);
     },
 
     selectSession: async (id, opts) => {

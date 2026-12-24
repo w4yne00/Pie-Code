@@ -65,6 +65,13 @@ test("the first commit after a session switch mounts the initial budget", () => 
   assert.equal(result.bounded, true);
 });
 
+test("a long transcript paints six history entries before expanding the pane", () => {
+  const first = reduceTranscriptWindow({ historyLength: 100, windowSize: 60, initialCommit: true });
+  const expanded = reduceTranscriptWindow({ historyLength: 100, windowSize: 60, initialCommit: false });
+  assert.equal(first.mounted, 6);
+  assert.equal(expanded.mounted, 60);
+});
+
 test("a short session switch is never bounded", () => {
   const result = window({ historyLength: 3, initialCommit: true });
 
