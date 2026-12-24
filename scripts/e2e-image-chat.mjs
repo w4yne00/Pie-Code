@@ -229,7 +229,11 @@ try {
   );
   await waitFor(() => evaluate(`!!document.querySelector('[data-nav="settings"]') && !document.querySelector('.startup-splash')`),30000,"desktop ready");
   await evaluate(`document.querySelector('[data-nav="settings"]').click()`);
-  await waitFor(() => evaluate(`!!document.querySelector('.settings-nav')`),10000,"settings nav");
+  await waitFor(() => evaluate(`(() => {
+    document.querySelector('[data-surface="startup-guide"] .startup-guide-header button')?.click();
+    document.querySelector('[data-surface="announcement"] .app-announcement-header button')?.click();
+    return !!document.querySelector('.settings-nav');
+  })()`),10000,"settings nav");
   // The settings rail groups destinations ("模型" lives in the 智能体 group);
   // the search box filters the same nav, so locating by query exercises the
   // shipped path instead of a hardcoded button label.
@@ -250,7 +254,7 @@ try {
   await waitFor(() => evaluate(`document.body.innerText.includes('已设为生图模型')`),5000,"settings save success feedback");
   await waitFor(async () => (await invoke("settingsGet")).infiniteProviderRetry === false,5000,"normalized settings save round trip");
   assert.ok(await evaluate(`!document.body.innerText.includes('infiniteProviderRetry is invalid')`));
-  await evaluate(`document.querySelector('[data-nav="back-to-app"]').click()`);
+  await evaluate(`document.querySelector('[data-nav="close-settings"]').click()`);
   await waitFor(() => evaluate(`!!document.querySelector('.composer-model-thinking-chip')`),10000,"composer model chip");
   await evaluate(`document.querySelector('.composer-model-thinking-chip').click()`);
   await waitFor(() => evaluate(`!!document.querySelector('.composer-model-search input')`),5000,"composer model root");

@@ -6,15 +6,12 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
-
-const root = repositoryRoot();
-const { build } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
+import { resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
+import { bundleRendererFixture } from "./helpers/renderer-fixture.mjs";
 
 const fixture = `
 import { createRoot } from "react-dom/client";
@@ -97,6 +94,10 @@ app.whenReady().then(async () => {
   assert.deepEqual(inputs.map((input) => input.checked), [true, false]);
   assert.equal(await evaluate("window.fx.healthy()"), "Healthy sibling");
 
+  const bareCommand = "Usage: tool <path> <output-directory>";
+  await evaluate("window.fx.show(" + JSON.stringify(bareCommand) + ")");
+  assert.equal((await evaluate("window.fx.media()")).text, bareCommand);
+
   const deep = "<changes>\\n" + "<b>".repeat(10_000) + "still readable";
   await evaluate("window.fx.show(" + JSON.stringify(deep) + ")");
   await wait("Boolean(window.fx.fallback())");
@@ -132,24 +133,12 @@ test("malformed Markdown stays local and recovers on the next source", {
 }, async () => {
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "pi-markdown-isolation-"));
   try {
-    await build({
-      stdin: { contents: fixture, resolveDir: join(root, "apps/desktop/src"), loader: "tsx" },
-      bundle: true, jsx: "automatic", format: "esm", outfile: join(temp, "fixture.js"),
-      define: { "process.env.NODE_ENV": '"production"', "import.meta.env": '{"DEV":false,"MODE":"production"}' },
-      loader: { ".css": "empty", ".woff": "dataurl", ".woff2": "dataurl", ".ttf": "dataurl", ".svg": "dataurl" },
-      alias: {
-        "@pi-desktop/i18n": join(root, "packages/i18n/src"),
-        "@pi-desktop/shared": join(root, "packages/shared/src"),
-        react: join(root, "apps/desktop/node_modules/react"),
-        "react-dom": join(root, "apps/desktop/node_modules/react-dom"),
-      },
-      nodePaths: [join(root, "apps/desktop/node_modules")],
-    });
+    await bundleRendererFixture(fixture, join(temp, "fixture.js"));
     await writeFile(join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><title>Markdown render isolation</title><div id="root"></div><script type="module" src="fixture.js"></script>');
     await writeFile(join(temp, "main.cjs"), runner);
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
-    const result = await promisify(execFile)(resolveElectronBinary(root).electronBinary, [join(temp, "main.cjs")], {
+    const result = await promisify(execFile)(resolveElectronBinary().electronBinary, [join(temp, "main.cjs")], {
       env, timeout: 75_000,
     }).catch((error) => error);
     assert.match(result.stdout ?? "", /PASS markdown render isolation/, `${result.stdout ?? ""}\n${result.stderr ?? ""}`);

@@ -44,58 +44,56 @@ const voidTagNames = new Set([
   "wbr",
 ]);
 
-const allowedTagNames = new Set(sanitizeSchema.tagNames);
+// Standard raw-text and foreign markup also stays on the sanitizer path.
+const markupTagNames = new Set([
+  ...sanitizeSchema.tagNames,
+  ...voidTagNames,
+  "iframe", "math", "noembed", "noframes", "noscript", "plaintext",
+  "script", "style", "svg", "template", "textarea", "title", "xmp",
+]);
 
-function restorePlaceholder(
-  node: RawElement,
-  source: string,
-  inPlaceholder: boolean,
-) {
+function restorePlaceholder(node: RawElement, source: string): void {
   const start = node.position?.start.offset;
-  if (start === undefined || source[start] !== "<") return false;
+  if (start === undefined || source[start] !== "<") return;
   const nameEnd = start + 1 + node.tagName.length;
+  if (source.slice(start + 1, nameEnd).toLowerCase() !== node.tagName) return;
   const aliased = source[nameEnd] === "." || source[nameEnd] === "#";
-  if (!aliased && (!inPlaceholder || allowedTagNames.has(node.tagName))) {
-    return false;
-  }
-  if (source.slice(start + 1, nameEnd).toLowerCase() !== node.tagName) {
-    return false;
-  }
+  if (!aliased && markupTagNames.has(node.tagName)) return;
   const opener = /^<([^\s<>/]+)(\/?>)?/.exec(source.slice(start));
-  if (!opener) return false;
+  if (!opener || (!aliased && !opener[2])) return;
+  if (!aliased) {
+    // Keep paired custom markup as a wrapper while retaining bare arguments.
+    const end = node.position?.end.offset ?? 0;
+    const close = end > nameEnd && source[end - 1] === ">" ? source.lastIndexOf("<", end - 1) : -1;
+    if (close > start && source.slice(close + 1, end - 1).trimEnd().toLowerCase() === `/${node.tagName}`) return;
+  }
   if (aliased) node.tagName = opener[1].toLowerCase();
   if (opener[2]) node.children.unshift({ type: "text", value: opener[0] });
-  return aliased;
 }
 
 /*
  * Issue #2936: a pseudo-XML reply such as `<input.json>` or `<video#file>` is
  * parsed by `rehype-raw` as a real element with the suffix turned into a
- * class or id. Restore such names from their source offset, keep bare
- * placeholders inside a recovered block literal, and hoist the children of
- * actual HTML void elements to siblings in order before sanitization. All
- * resulting nodes still pass through the same sanitizer.
+ * class or id. Restore such names and unpaired bare placeholders from their
+ * source offsets. Move children of actual HTML void elements to siblings in
+ * order. All resulting nodes still pass through the same sanitizer.
  */
 function rehypeNormalizeRawElements(): Transformer<RawTree> {
   return (tree, file) => {
     const source = file.toString();
-    const parents: { parent: RawTree | RawElement; inPlaceholder: boolean }[] =
-      [{ parent: tree, inPlaceholder: false }];
+    const parents: (RawTree | RawElement)[] = [tree];
     while (parents.length) {
-      const { parent: { children }, inPlaceholder } = parents.pop()!;
+      const { children } = parents.pop()!;
       for (let index = 0; index < children.length; index++) {
         const node = children[index];
         if (node.type !== "element") continue;
-        const placeholder = restorePlaceholder(node, source, inPlaceholder);
+        restorePlaceholder(node, source);
         if (!node.children.length) continue;
         if (voidTagNames.has(node.tagName)) {
           children.splice(index + 1, 0, ...node.children);
           node.children = [];
         } else {
-          parents.push({
-            parent: node,
-            inPlaceholder: inPlaceholder || placeholder,
-          });
+          parents.push(node);
         }
       }
     }

@@ -49,6 +49,16 @@ test("raw selector-like names stay literal instead of turning into HTML elements
   assert.match(render("<changes>\n<input.json><br.json>readable"), /&lt;input\.json&gt;&lt;br\.json&gt;readable/);
 });
 
+test("bare command placeholders stay literal beside aliases and inside raw blocks", () => {
+  assert.match(render("Usage: tool <input.json> <output-directory> <path>"),
+    /Usage: tool &lt;input\.json&gt; &lt;output-directory&gt; &lt;path&gt;/);
+  assert.match(render("Usage: tool <output-directory> <path>"),
+    /Usage: tool &lt;output-directory&gt; &lt;path&gt;/);
+  const html = render("<changes>\nUsage: tool <path> <input.json> <output-directory>\n</changes>");
+  assert.match(html, /Usage: tool &lt;path&gt; &lt;input\.json&gt; &lt;output-directory&gt;/);
+  assert.doesNotMatch(html, /changes/);
+});
+
 test("nested foreign void elements yield ordered, sanitized siblings", () => {
   const source = '<changes>\n<svg><input>first<source>second<script>hidden</script><a href="javascript:bad" onclick="bad()">third</a></source></input></svg>\n</changes>';
   const html = render(source);

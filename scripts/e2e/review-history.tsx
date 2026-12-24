@@ -8,6 +8,7 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { api } from "../../apps/desktop/src/lib/api";
+import { applyRendererPalette } from "../../apps/desktop/src/lib/renderer-palette";
 import { ReviewHistoryFile } from "../../apps/desktop/src/components/workpanel/ReviewHistoryFile";
 import { groupReviewFiles } from "../../apps/desktop/src/lib/review-history";
 import { ReviewTab } from "../../apps/desktop/src/components/workpanel/ReviewTab";
@@ -113,6 +114,18 @@ async function contextLines(lines: 1 | 3 | 5, expected?: 1 | 3 | 5) {
   document.querySelector<HTMLButtonElement>(`[data-context-menu-item="review-context-${lines}"]`)!.click();
   await frame();
 }
+async function toggleSyntaxHighlighting(expected: boolean) {
+  document.querySelector<HTMLButtonElement>(".review-settings-button")!.click();
+  const selector = '[data-context-menu-item="review-highlight"]';
+  await until(() => !!document.querySelector(selector), "Syntax highlighting menu item opens");
+  const option = document.querySelector<HTMLButtonElement>(selector)!;
+  assert(option.getAttribute("aria-checked") === String(expected), "The menu reflects the current syntax preference");
+  option.click();
+  await until(() => !document.querySelector(selector), "Syntax highlighting menu closes");
+}
+const highlightedTokens = () => document.querySelectorAll<HTMLElement>(
+  ".review-change-diff .diff-line-text > span[style*='color']",
+);
 const headers = () => [...document.querySelectorAll<HTMLButtonElement>(".review-history-file-header")];
 const scroller = () => document.querySelector<HTMLElement>(".review-scroll")!;
 async function ready() { await until(() => document.querySelector(".review-history")?.getAttribute("aria-busy") === "false", "Review read must settle"); assert(!document.querySelector('[role="alert"]'), document.querySelector('[role="alert"]')?.textContent ?? "Review error"); }
@@ -123,9 +136,57 @@ async function mount(session: SessionSummary, wait = true, tools: readonly UiMes
     <div className="fixture-panel"><ReviewTab /></div></main>));
   if (wait) await ready();
 }
+async function checkSyntaxHighlighting(session: SessionSummary, round: string) {
+  const openRecordedFile = async () => {
+    await mount(session);
+    await mode(true);
+    await choose("对话轮次", round);
+    await ready();
+    const file = headers().find(header => header.textContent?.includes("long.ts"));
+    assert(file, "The recorded TypeScript file is available in Review");
+    file.click();
+    await until(() => !!document.querySelector(".review-change-diff") &&
+      !document.querySelector('.review-change-card-body-content [role="status"]'), "Saved TypeScript diff loads");
+  };
+  await openRecordedFile();
+  const copy = document.querySelector<HTMLButtonElement>(".review-change-copy")!;
+  const diffRows = () => [...document.querySelectorAll(".review-change-diff .diff-line")].map(row => [
+    row.querySelector(".review-line-number")?.textContent,
+    row.querySelector(".diff-line-text")?.textContent,
+  ]);
+  const copyDiff = async () => {
+    await action("copy", "");
+    copy.click();
+    await until(async () => !!await action("clipboard"), "Copy action writes to the clipboard");
+    return await action("clipboard") as string;
+  };
+  await until(() => highlightedTokens().length > 0, "The recorded TypeScript file highlights by default");
+  const tokenColors = () => [...highlightedTokens()].map(token => getComputedStyle(token).color).join(",");
+  const colors = tokenColors();
+  const lines = diffRows();
+  const lightCopy = await copyDiff();
+  assert(lightCopy.includes("@@") && lightCopy.includes("+const line_040 = 400;"), "File copy includes the recorded diff");
+  applyRendererPalette("dark");
+  await until(() => highlightedTokens().length > 0 && tokenColors() !== colors, "The visible diff follows the dark palette");
+  assert(JSON.stringify(diffRows()) === JSON.stringify(lines), "Theme switches preserve line numbers and text");
+  assert(await copyDiff() === lightCopy, "Copy returns the same diff in both themes");
+  applyRendererPalette("light");
+  await toggleSyntaxHighlighting(true);
+  await until(() => highlightedTokens().length === 0, "Turning syntax highlighting off removes token styles");
+  assert(JSON.stringify(diffRows()) === JSON.stringify(lines), "Disabling highlighting preserves line numbers and text");
+  flushSync(() => root.render(null));
+  await openRecordedFile();
+  assert(highlightedTokens().length === 0, "Reopening Review preserves the disabled syntax preference");
+  await toggleSyntaxHighlighting(false);
+  await until(() => highlightedTokens().length > 0, "Re-enabling highlighting restores token colors");
+  assert(JSON.stringify(diffRows()) === JSON.stringify(lines), "Reopening preserves the recorded diff");
+  flushSync(() => root.render(null));
+  return ["review-syntax-follows-theme-and-preserves-diff-copy", "review-syntax-preference-survives-panel-reopen"];
+}
+
 window.reviewProbe = async () => {
-  const checks: string[] = [];
   const seed = await action("seed") as { session: SessionSummary; other: SessionSummary; populated: SessionSummary; round: string; latest: string; firstSnapshot: string; late: UiMessage };
+  const checks = await checkSyntaxHighlighting(seed.session, seed.round);
   await mount(seed.session);
   await contextLines(3, 3);
   assert(headers().some(node => node.textContent?.includes("latest.txt")), "Latest ignores the newer no-edit conversation");
@@ -142,6 +203,8 @@ window.reviewProbe = async () => {
     assert(document.elementFromPoint(box.left + box.width / 2, box.top + 12)?.closest('.context-menu'), 'Root menu is not obscured');
   };
   const fileMenu = async (index = 0) => {
+    await until(() => document.querySelectorAll<HTMLButtonElement>('.review-file-menu-button')[index]?.disabled === false,
+      "File menu trigger is available");
     document.querySelectorAll<HTMLButtonElement>('.review-file-menu-button')[index].click();
     await until(() => !!document.querySelector('.context-menu.is-open [data-context-menu-item="review-open-external"]'), "File menu opens");
     assertAnchored(document.querySelectorAll<HTMLElement>('.review-file-menu-button')[index]);
@@ -245,6 +308,7 @@ window.reviewProbe = async () => {
   assert(getComputedStyle(headers()[0].querySelector('.review-file-disclosure svg')!).transform === 'none', 'Closed disclosure faces right');
   headers()[0].click();
   await until(() => document.querySelectorAll(".review-history-record").length === 2, "All same-file change records expand together");
+  await until(() => !document.querySelector('.review-history-file-body [role="status"]'), "Saved diff context finishes loading before streaming");
   const beforeStream = document.querySelector('.review-history-file-body')!.textContent;
   const transcript = useAppStore.getState().messages;
   for (const content of ["Working", "Working on it"]) {
@@ -380,7 +444,7 @@ window.reviewProbe = async () => {
   checks.push('single-file-action-rolls-back-entire-chain');
   // Presentation-only fixture: this does not claim outside-workspace capture.
   const outside = { ...groupReviewFiles([{ message: seed.late }])[0], root: undefined, path: '/outside/deep/review-open-tests-source.mjs' };
-  flushSync(() => root.render(<ReviewHistoryFile file={outside} sessionId={seed.session.id} context={3} disabled={false} onChanged={() => {}} />));
+  flushSync(() => root.render(<ReviewHistoryFile file={outside} sessionId={seed.session.id} context={3} highlightCode={false} disabled={false} onChanged={() => {}} />));
   assert(document.querySelector('.review-change-card-path')?.textContent === '.../review-open-tests-source.mjs', "Absolute file labels hide directory prefixes");
   assert(headers()[0].title === outside.path, "Full source path remains available in title");
   checks.push('outside-path-display-only-basename-and-full-title');

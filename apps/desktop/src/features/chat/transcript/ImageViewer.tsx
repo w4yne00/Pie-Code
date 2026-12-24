@@ -1,8 +1,8 @@
 import { useChatNativeFilesAllowed, useChatSessionCapability } from "../../../hooks/use-chat-session-capability";
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { IconChevronLeft, IconChevronRight, IconClose, IconDownload, IconExternal, IconFolder, IconGlobe, IconMinus, IconPlus } from "../../../components/icons";
-import { Button, TooltipButton } from "../../../components/ui";
+import { Button, OverlayBackdrop, TooltipButton } from "../../../components/ui";
 import { useBlockingOverlay } from "../../../lib/blocking-overlay";
 import { portalToBody } from "../../../lib/portal-visibility";
 import { useImagePreviewPan } from "../composer/hooks/useImagePreviewPan";
@@ -154,10 +154,6 @@ export function ImageViewer({ items, showThumbnails = false, selectedIndex, onSe
     pendingSelection.current = null;
     onClose();
   };
-  // Empty space around the image belongs to the backdrop: a click there closes.
-  const dismiss = (event: MouseEvent<HTMLElement>) => {
-    if (event.target === event.currentTarget) closeViewer();
-  };
   if (!selected) return null;
 
   return portalToBody(
@@ -166,7 +162,6 @@ export function ImageViewer({ items, showThumbnails = false, selectedIndex, onSe
       className="generated-image-viewer"
       aria-label={selected.label}
       onCancel={(event) => { event.preventDefault(); closeViewer(); }}
-      onClick={dismiss}
       // The dialog renders in the top layer, but React still bubbles through
       // the transcript row that opened it; that row's menu would open hidden.
       onContextMenu={(event) => event.stopPropagation()}
@@ -178,10 +173,10 @@ export function ImageViewer({ items, showThumbnails = false, selectedIndex, onSe
         }
       }}
     >
-      <div
+      <OverlayBackdrop
         className="generated-image-viewer-viewport"
         ref={viewportRef}
-        onClick={dismiss}
+        onClick={closeViewer}
         onClickCapture={pan.onClickCapture}
         onPointerDownCapture={pan.onPointerDownCapture}
       >
@@ -208,7 +203,7 @@ export function ImageViewer({ items, showThumbnails = false, selectedIndex, onSe
           }}
           onError={() => setFailedSrc(src)}
         /> : <p className="generated-image-viewer-unavailable" role="status">{t("settings.imagePreviewUnavailable")}</p>}
-      </div>
+      </OverlayBackdrop>
       <div className="generated-image-viewer-toolbar">
         <div className="generated-image-viewer-actions">
           {selected.kind === "remote" ? (

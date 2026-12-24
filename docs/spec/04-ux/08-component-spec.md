@@ -2079,16 +2079,18 @@ Single message render — either user (plaintext) or assistant (markdown streami
   the dimmed and blurred conversation; its actions and close button float at
   the top right, previous/next at the side edges, and the caption (name and
   position) with the zoom controls at the bottom. A click anywhere outside
-  the image and the controls closes the viewer; a click on the image does
-  not. The image is a `role="button"` with its alt text (else its file name)
-  as the accessible name; Enter or Space opens the viewer, Escape closes it,
-  and focus returns to the image or attachment chip that opened it.
+  the image and the controls closes the viewer when the press and release
+  both land on the backdrop. Dragging between the image and the backdrop keeps
+  the viewer open. The image is a `role="button"` with its alt text or filename
+  as the accessible name. Enter or Space opens the viewer. Escape closes it and
+  returns focus to the image or attachment chip that opened it.
   Previous/next and the arrow keys cover the images of the same message in
   document order. A click on an image wrapped in a Markdown link opens the
   viewer without following that link. The gallery includes the inline images
   of one assistant message or the image attachments of one user message.
   A local image keeps every viewer action — Preview in the side panel (the
-  previous click target), Show in folder, and Download. A remote image is
+  previous click target), Show in folder, and Download. Downloading a user
+  attachment preserves its original filename. A remote image is
   displayed only: its toolbar offers Open in browser, which follows the
   configured link target exactly as the old click did, and no download or
   reveal, because the renderer CSP cannot fetch remote bytes and the main
@@ -2386,7 +2388,8 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   CSP directive.
 - **Malformed HTML and rendering failures**: A raw name such as `<input.json>`
   or `<video#file>` is not a native control or media element. Recover the name
-  from its parser offset, preserve bare placeholders as text, and move any
+  from its parser offset, preserve unpaired bare placeholders as text even
+  without a dotted or hash-suffixed name nearby, and move any
   children of actual HTML void elements immediately after them, in order.
   All resulting nodes still pass through the same sanitizer. Real GFM task
   checkboxes remain disabled and retain their checked state. If parsing or

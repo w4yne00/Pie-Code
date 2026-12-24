@@ -1790,7 +1790,10 @@ journeys cover successful reads, saves and directory browsing.
 - **Status**: `pnpm test:e2e:file-manager-theme` loads the shipped plugin view
   in Electron, opens a text file through a fixture public bridge, invokes
   `Ctrl/Cmd+F`, and checks the rendered find/replace fields and actions in dark
-  and light appearances. `apps/desktop/test/bundled-plugins.test.mjs` also
+  and light appearances. `work-panel-file-preview-wrap.test.mjs` clicks a
+  chat file reference in Electron and checks the host preview's scroll target,
+  source indentation, and wrapping in a narrow panel.
+  `apps/desktop/test/bundled-plugins.test.mjs` also
   covers the manifest contract, public-bridge-only page, vendored checksums,
   and themed CodeMirror controls. `apps/desktop/test/plugin-fs-scope.test.mjs`
   covers `fs.openDefault`, `fs.openInBrowser`, and `fs.reveal` guards;

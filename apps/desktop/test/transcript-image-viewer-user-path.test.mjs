@@ -7,16 +7,15 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { crc32, deflateSync } from "node:zlib";
 import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
+import { bundleRendererFixture } from "./helpers/renderer-fixture.mjs";
 
 const root = repositoryRoot();
-const { build } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
 
 function pngBase64(width, height) {
   const chunk = (type, data) => {
@@ -244,7 +243,23 @@ app.whenReady().then(async () => {
   await click("document.querySelector('.generated-image-viewer-viewport img')");
   await evaluate("window.fx.frames()");
   assert.equal((await state()).heading, "First chart");
-  await click("document.querySelector('.generated-image-viewer-viewport')");
+  const points = await evaluate("(() => {" +
+    " const image = document.querySelector('.generated-image-viewer-viewport img');" +
+    " const r = image.getBoundingClientRect();" +
+    " return { image: { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }," +
+    " backdrop: { x: 30, y: 130 } };" +
+    " })()");
+  const sendPointer = (type, point) =>
+    win.webContents.sendInputEvent({ type, ...point, button: "left", clickCount: 1 });
+  for (const [from, to] of [[points.image, points.backdrop], [points.backdrop, points.image]]) {
+    sendPointer("mouseDown", from);
+    sendPointer("mouseMove", to);
+    sendPointer("mouseUp", to);
+    await evaluate("window.fx.frames()");
+    assert.equal((await state())?.heading, "First chart", "Dragging across the backdrop keeps the viewer open");
+  }
+  sendPointer("mouseDown", points.backdrop);
+  sendPointer("mouseUp", points.backdrop);
   await wait("!window.fx.viewer()");
   assert.equal(await evaluate("window.fx.focused()"), "First chart");
 
@@ -297,6 +312,7 @@ app.whenReady().then(async () => {
   await wait("window.fx.viewer()?.position === '2 of 2'");
   viewer = await state();
   assert.equal(viewer.heading, "after.png");
+  assert.equal(viewer.download, "after.png", "Download preserves the attachment's original filename");
   assert.deepEqual(viewer.steps, [true, false]);
   assert.deepEqual(viewer.actions, ["Preview in the side panel", "Show in folder", "Download"]);
   await click(action("Preview in the side panel"));
@@ -371,19 +387,7 @@ test("transcript images open the zoom viewer over their message's images", {
     const styles = await Promise.all(["tokens", "base", "generated-images"].map((name) =>
       readFile(join(root, `apps/desktop/src/styles/${name}.css`), "utf8")));
     await writeFile(join(temp, "fixture.css"), styles.join("\n"));
-    await build({
-      stdin: { contents: fixture, resolveDir: join(root, "apps/desktop/src"), loader: "tsx" },
-      bundle: true, jsx: "automatic", format: "esm", outfile: join(temp, "fixture.js"),
-      define: { "process.env.NODE_ENV": '"production"', "import.meta.env": '{"DEV":false,"MODE":"production"}' },
-      loader: { ".css": "empty", ".woff": "dataurl", ".woff2": "dataurl", ".ttf": "dataurl", ".svg": "dataurl" },
-      alias: {
-        "@pi-desktop/i18n": join(root, "packages/i18n/src"),
-        "@pi-desktop/shared": join(root, "packages/shared/src"),
-        react: join(root, "apps/desktop/node_modules/react"),
-        "react-dom": join(root, "apps/desktop/node_modules/react-dom"),
-      },
-      nodePaths: [join(root, "apps/desktop/node_modules")],
-    });
+    await bundleRendererFixture(fixture, join(temp, "fixture.js"));
     await writeFile(join(temp, "index.html"), `<!doctype html>
       <meta charset="utf-8">
       <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: https:">

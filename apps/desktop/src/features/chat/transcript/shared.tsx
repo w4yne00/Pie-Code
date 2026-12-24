@@ -612,7 +612,7 @@ export function MessageAttachmentImage({
   const chipRef = useRef<HTMLSpanElement>(null);
   const openViewer = useTranscriptImageEntry(
     dataUrl
-      ? { kind: "file", path: attachment.ref, mimeType: attachment.mimeType, alt: attachment.name }
+      ? { kind: "file", path: attachment.ref, mimeType: attachment.mimeType, alt: attachment.name, fileName: attachment.name }
       : null,
     chipRef,
   );

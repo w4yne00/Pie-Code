@@ -1,6 +1,6 @@
 # E2E Scenarios: Conversation and Sessions
 
-## E2E-1177: Malformed Markdown stays local
+## E2E-CHAT-malformed-markdown-stays-local
 
 - **Preconditions**: A session contains a reply whose Markdown includes
   pseudo-XML blocks.
@@ -9,7 +9,8 @@
   checked task. Replace the reply with deeply nested raw HTML that exceeds the
   parser stack, then with valid bold Markdown. Also render a checkpoint-style
   block containing `<video.mp4>`, `<audio#file>`, `<img.jpg>` and `<source.wav>`
-  followed by text.
+  followed by text. Include bare arguments such as `<path>` and
+  `<output-directory>` before or without a dotted placeholder.
 - **Expected**: The command retains its arguments and only the real task has a
   disabled checkbox. A failed reply shows the full source as text and a
   localized notice without losing its neighbouring messages or the panel. Rich
@@ -4229,8 +4230,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      other attachment, continuing the body text instead of heading it, and that
      hovering or focusing it reveals its preview card.
   2. Click the chip. Confirm the image viewer opens on that attachment, with
-     previous/next over the message's other image attachments. Choose Preview in
-     the side panel and confirm the host files viewer opens on that
+     previous/next over the message's other image attachments. Check that the
+     download uses the original filename and extension. Choose Preview in the
+     side panel and confirm the host files viewer opens on that
      attachment ref and shows the image.
   3. Send a turn whose assistant markdown includes `![](docs/pixel.png)` and
      `![](/etc/passwd)`. Confirm the workspace image renders inline and the
@@ -4238,7 +4240,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   4. Confirm `fs/readImageDataUrl` with `ref: "/etc/passwd"` and
      `mimeType: "image/png"` returns `missing`, not a data URL.
   5. Click the inline workspace image, zoom in, drag the image, then choose
-     Fit. Click the image in the viewer, then click the dimmed area beside it.
+     Fit. Drag from the fitted image to the backdrop, then back from the backdrop
+     to the image. Click the image in the viewer, then click beside it.
      Press Enter on the image and Escape. In the same reply add
      `![cat](https://example.com/cat.png)`; click it and choose Open in browser.
      Click a loaded image wrapped in a Markdown link.
@@ -4249,8 +4252,8 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
     that message's images instead of the side panel; Preview in the side
     panel opens the host `file:` tab, not the OS handler. A chip whose image
     did not load still opens the file directly.
-  - The viewer floats over the dimmed conversation. Clicking the image keeps
-    it open; clicking beside it or pressing Escape closes it, and focus
+  - The viewer floats over the dimmed conversation. Clicking the image or
+    dragging between it and the backdrop keeps it open; clicking beside it or pressing Escape closes it, and focus
     returns to the image. The remote image shows in the viewer with Open in
     browser only (no download or reveal), and Open in browser follows the Link
     open destination. A click on a linked image opens the viewer without
@@ -5165,7 +5168,12 @@ Scenario: E2E-REVIEW-ROUNDS (local desktop, implemented)
   late delegate result, restart Host and switch sessions. Choose one context line,
   reopen Review, switch conversations and reload the renderer from the same
   isolated profile; verify both the checked menu option and actual diff context
-  retain that choice. Missing/invalid/blocked storage is unit-covered by
+  retain that choice. With a recorded TypeScript file expanded, switch from
+  light to dark and copy the diff in both themes. Toggle Syntax highlighting
+  off from the Review settings, reopen Review and the file, then toggle it on.
+  Token colors follow the theme and the setting. The copied diff matches
+  across both themes, and visible line numbers and source text stay accurate.
+  Missing/invalid/blocked storage is unit-covered by
   `apps/desktop/test/review-preferences.test.mjs`.
 - With two populated sessions, visit B, then click a file in A's real transcript
   turn-summary card and return to B. The retained focus request must belong to A;

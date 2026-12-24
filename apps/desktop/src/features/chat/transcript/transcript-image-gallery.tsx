@@ -22,7 +22,7 @@ import type { ImageViewerItem } from "./ImageViewerThumbnail";
  * reference the host image reader already loaded, or a remote URL.
  */
 export type TranscriptImage =
-  | { kind: "file"; path: string; baseDir?: string; mimeType?: string; alt?: string }
+  | { kind: "file"; path: string; baseDir?: string; mimeType?: string; alt?: string; fileName?: string }
   | { kind: "url"; url: string; alt?: string };
 
 type GalleryEntry = {
@@ -105,7 +105,7 @@ export function TranscriptImageGallery({ children }: { children: ReactNode }) {
       kind: "local",
       path: image.path,
       mimeType: image.mimeType,
-      downloadName: () => imageDownloadName(image.path),
+      downloadName: () => image.fileName || imageDownloadName(image.path),
       openInSidePanel: () => openFileRef(image.path, image.baseDir, image.mimeType),
       reveal: () => revealFileRef(image.path, image.baseDir),
     };
