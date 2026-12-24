@@ -12,13 +12,39 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
+import { crc32, deflateSync } from "node:zlib";
 import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
 
 const root = repositoryRoot();
 const { build } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
 
-const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
-const SECOND_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DA8J8BAAf/Af8Bf4mnAAAAAElFTkSuQmCC";
+function pngBase64(width, height) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body) >>> 0, body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 2;
+  const row = Buffer.alloc(1 + width * 3, 160);
+  row[0] = 0;
+  const pixels = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(pixels)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]).toString("base64");
+}
+
+const PNG_BASE64 = pngBase64(500, 500);
+const SECOND_PNG_BASE64 = pngBase64(2, 1);
 
 const fixture = `
 import { createRoot } from "react-dom/client";
@@ -225,6 +251,29 @@ app.whenReady().then(async () => {
   // The side panel and the file manager stay one action away.
   await click(image("First chart"));
   await wait("Boolean(window.fx.viewer())");
+  // Zoom in until the image exceeds the room, then drag it, then fit it back.
+  await wait("window.fx.viewer()?.loaded");
+  const zoomIn = "document.querySelector('dialog[open] [aria-label=\\"Zoom In\\"]')";
+  await click(zoomIn);
+  await click(zoomIn);
+  await wait("document.querySelector('dialog[open] .generated-image-viewer-zoom output')?.textContent === '156%'");
+  await wait("document.querySelector('dialog[open] .generated-image-viewer-viewport img')?.hasAttribute('data-pannable')");
+  await evaluate("(() => {" +
+    " const img = document.querySelector('dialog[open] .generated-image-viewer-viewport img');" +
+    " img.setPointerCapture = () => {};" +
+    " img.hasPointerCapture = () => false;" +
+    " img.releasePointerCapture = () => {};" +
+    " const fire = (type, x, y) => img.dispatchEvent(new PointerEvent(type, {" +
+    "   bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, button: 0, clientX: x, clientY: y," +
+    " }));" +
+    " fire('pointerdown', 100, 100);" +
+    " fire('pointermove', 140, 120);" +
+    " fire('pointerup', 140, 120);" +
+    " })()");
+  await wait("document.querySelector('dialog[open] .generated-image-viewer-viewport img')?.style.transform.includes('translate(40px, 20px)')");
+  await click("[...document.querySelectorAll('dialog[open] .generated-image-viewer-zoom button')].find((b) => b.textContent === 'Fit')");
+  await wait("document.querySelector('dialog[open] .generated-image-viewer-zoom output')?.textContent === '100%'");
+  assert.equal(await evaluate("document.querySelector('dialog[open] .generated-image-viewer-viewport img')?.style.transform"), "translate(-50%, -50%) translate(0px, 0px)");
   await click(action("Show in folder"));
   await wait("window.fx.ipc('fsReveal').length === 1");
   assert.equal(await evaluate("window.fx.ipc('fsReveal')[0].path"), "/fixture/out/first.png");

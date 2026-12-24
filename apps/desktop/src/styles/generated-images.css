@@ -167,7 +167,7 @@
 .generated-image-viewer a:hover { background: var(--ds-bg-hover); }
 .generated-image-viewer button:disabled { opacity: 0.38; cursor: default; }
 .generated-image-viewer button:focus-visible,
-.generated-image-viewer a:focus-visible { outline: 2px solid var(--ds-text-primary); outline-offset: 2px; }
+.generated-image-viewer a:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: 2px; }
 /* Floating pills keep the theme so the controls read on any image. */
 .generated-image-viewer-toolbar,
 .generated-image-viewer-caption,

@@ -4237,10 +4237,11 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      outside-root path does not load file bytes.
   4. Confirm `fs/readImageDataUrl` with `ref: "/etc/passwd"` and
      `mimeType: "image/png"` returns `missing`, not a data URL.
-  5. Click the inline workspace image, click the image in the viewer, then
-     click the dimmed area beside it. Press Enter on the image and Escape.
-     In the same reply add `![cat](https://example.com/cat.png)`; click it
-     and choose Open in browser. Click a loaded image wrapped in a Markdown link.
+  5. Click the inline workspace image, zoom in, drag the image, then choose
+     Fit. Click the image in the viewer, then click the dimmed area beside it.
+     Press Enter on the image and Escape. In the same reply add
+     `![cat](https://example.com/cat.png)`; click it and choose Open in browser.
+     Click a loaded image wrapped in a Markdown link.
 - **Expected**:
   - Contained image refs display inline within the 5MB cap.
   - Outside-root paths and mime spoofing of non-image extensions stay closed.
