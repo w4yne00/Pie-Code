@@ -127,7 +127,7 @@ export const fr = {
   "rendererStall": {
     "title": "Pie Code ne répond pas",
     "confirm": "Recharger l'interface ?",
-    "detail": "Les tâches en cours continuent. Les brouillons non envoyés et les autres modifications non enregistrées peuvent être perdus.",
+    "detail": "Les tâches en cours continuent. D'autres modifications non enregistrées peuvent être perdues.",
     "wait": "Continuer d'attendre",
     "recover": "Recharger l'interface"
   },

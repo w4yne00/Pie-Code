@@ -128,7 +128,7 @@ export const en = {
   rendererStall: {
     title: "Pie Code isn't responding",
     confirm: "Reload the interface?",
-    detail: "Running tasks will continue. Unsent drafts and other unsaved changes may be lost.",
+    detail: "Running tasks will continue. Other unsaved changes may be lost.",
     wait: "Keep waiting",
     recover: "Reload interface",
   },

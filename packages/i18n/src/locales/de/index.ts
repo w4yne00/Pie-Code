@@ -127,7 +127,7 @@ export const de = {
   "rendererStall": {
     "title": "Pie Code reagiert nicht",
     "confirm": "Oberfläche neu laden?",
-    "detail": "Laufende Aufgaben werden fortgesetzt. Nicht gesendete Entwürfe und andere ungespeicherte Änderungen können verloren gehen.",
+    "detail": "Laufende Aufgaben werden fortgesetzt. Andere ungespeicherte Änderungen können verloren gehen.",
     "wait": "Weiter warten",
     "recover": "Oberfläche neu laden"
   },

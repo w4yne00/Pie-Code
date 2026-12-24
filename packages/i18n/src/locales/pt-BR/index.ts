@@ -127,7 +127,7 @@ export const ptBR = {
   rendererStall: {
     title: "O Pie Code não está respondendo",
     confirm: "Recarregar a interface?",
-    detail: "As tarefas em andamento continuarão. Rascunhos não enviados e outras alterações não salvas podem ser perdidos.",
+    detail: "As tarefas em andamento continuarão. Outras alterações não salvas podem ser perdidas.",
     wait: "Continuar esperando",
     recover: "Recarregar interface",
   },

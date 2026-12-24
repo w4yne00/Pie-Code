@@ -549,16 +549,15 @@ export class PluginViewHost {
    * The native view would keep compositing above the fresh renderer as an
    * orphan layer nothing can hide or close — its owning tab is gone and the
    * new tree starts with an empty panel. Main therefore detaches on every
-   * main-frame navigation. Session-owned pages are released with their tab
-   * contexts; the ordinary plugin cache can be reattached by the new renderer.
+   * main-frame navigation. A session-owned page remains available to that
+   * session because it holds the unsaved editor buffer.
    */
   hideVisibleView(): void {
     this.detachVisible();
-    this.releaseSessionPages();
   }
 
   private releaseSessionPages(): void {
-    // A replacement renderer no longer owns the old session tab contexts.
+    // The native window owns the lifetime of the retained pages.
     for (const entry of this.views.values()) {
       if (entry.sessionId) this.destroy(entry.key);
     }

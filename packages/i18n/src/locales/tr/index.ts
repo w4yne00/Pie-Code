@@ -130,7 +130,7 @@ export const tr = {
   rendererStall: {
     title: "Pie Code yanıt vermiyor",
     confirm: "Arayüz yeniden yüklensin mi?",
-    detail: "Çalışan görevler devam eder. Gönderilmemiş taslaklar ve diğer kaydedilmemiş değişiklikler kaybolabilir.",
+    detail: "Çalışan görevler devam eder. Diğer kaydedilmemiş değişiklikler kaybolabilir.",
     wait: "Beklemeye devam et",
     recover: "Arayüzü yeniden yükle",
   },

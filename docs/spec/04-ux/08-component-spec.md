@@ -3502,8 +3502,9 @@ reasoning-level control.
   write, so `--composer-dock-height` is not republished and the document's
   style is not invalidated while typing inside one row. The `height: auto`
   measurement probe is taken only when the box may need to shrink.
-- Draft text and file-reference chips are retained in renderer memory per
-  session (D301). The cache is module-scoped, not instance state, so a remount
+- Draft text and file-reference chips are retained per session (D301).
+  Window session storage carries them across renderer recovery.
+  The cache is module-scoped, not instance state, so a remount
   — empty-home ↔ docked, chat ↔ Settings/Plugins/other pages, or the window
   hiding and showing — restores the same slot. Switching sessions saves the
   source draft and restores the target draft. Restoring a composer in the same

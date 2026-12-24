@@ -507,18 +507,18 @@ export function useComposerDraft({
       setCursor(nextDraftState.text.length);
       return;
     }
-    // Current drafts are serialized lazily on switch, unmount, blur, or a
-    // snapshot request; plain typing does not serialize on every keystroke.
   }, [draftKey, referenceSessionId, workspacePath]);
 
-  useEffect(() => {
+  // The stalled document cannot flush an edit during recovery. Use the
+  // already-serialized editor value while the document is responsive.
+  useLayoutEffect(() => {
     captureComposerDraft(
       draftKey,
       valueRef.current,
       fileReferencesRef.current,
       workspacePath,
     );
-  }, [draftKey, fileReferences, referenceSessionId, workspacePath]);
+  }, [draftKey, value, fileReferences, workspacePath]);
 
   useEffect(() => {
     pruneComposerDrafts([

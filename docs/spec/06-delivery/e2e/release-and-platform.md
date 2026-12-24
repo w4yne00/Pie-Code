@@ -1312,19 +1312,24 @@
 - **Preconditions**: A main window with one running turn, one pending tool
   approval, and one background bash job. The fixture supplies the stall and
   the dialog response; it does not require a physical GPU failure.
-- **Steps**: Stall the loaded renderer, confirm the native reload, then check
-  the same turn. Separately close, switch, and recover docked file-manager
-  pages and browser tabs for two sessions.
+- **Steps**: Stall the loaded renderer, confirm the native reload, then
+  approve the pending tool and stop the original turn from the recovered UI.
+  Verify the existing Bash job finishes on release and check the two sessions'
+  Composer drafts and Browser tabs. Separately switch and recover docked File
+  Manager pages containing distinct unsaved edits.
 - **Expected**: Waiting is the default and does not reload. Confirmation
   replaces only the renderer. The original turn, its pending approval, and
   the background bash job remain, and the tool execution is not recorded
-  again. File drafts and browser tabs stay with their own sessions. The host
+  again. Composer drafts, file edits, and browser tabs stay with their own sessions. The host
   does not keep a destroyed docked page. Diagnostics name the stall without
   conversation content or session IDs.
-- **Automation**: `apps/desktop/test/renderer-stall.test.mjs`,
-  `apps/desktop/test/plugin-view-destroyed-cleanup.test.mjs`, and
-  `apps/desktop/test/browser-host-session.test.mjs`. Kylin ARM64 still needs
-  the offline checklist on a real window.
+- **Automation**: `pnpm test:e2e:renderer-stall` (built Desktop, Host,
+  and a loopback model) and `pnpm test:e2e:file-manager-theme` (bundled plugin
+  with real Electron views). `renderer-stall.test.mjs` covers timeout,
+  waiting, stale probes, and teardown. Run the offline checklist on Kylin
+  ARM64 to verify platform-specific native dialog and window behavior.
+- **Acceptance**: A, H, Quality
+- **Milestone**: 0.25.0
 - **Specs linked**: `03-runtime/07-process-model.md`,
   `03-runtime/09-logging-and-observability.md`.
 

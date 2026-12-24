@@ -129,7 +129,7 @@ export const zhTW = {
   rendererStall: {
     title: "Pie Code 沒有回應",
     confirm: "重新載入介面？",
-    detail: "正在進行的任務會繼續。未傳送的草稿和其他未儲存的變更可能會遺失。",
+    detail: "正在進行的任務會繼續。其他未儲存的變更可能會遺失。",
     wait: "繼續等待",
     recover: "重新載入介面",
   },

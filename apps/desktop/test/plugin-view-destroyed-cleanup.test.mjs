@@ -130,15 +130,19 @@ test("close, switch, and window recovery keep file drafts on their own sessions"
   assert.equal(notes.isDestroyed(), false);
 
   host.hideVisibleView();
-  assert.equal(pageB.isDestroyed(), true);
-  assert.equal(host.pluginIdForSender(pageB.id), null);
+  assert.equal(pageB.isDestroyed(), false);
+  assert.equal(host.isFileManagerPageVisible(pageB.id), false);
   assert.equal(notes.isDestroyed(), false);
   assert.equal(host.pluginIdForSender(notes.id), "pi.notes");
 
-  host.open(request("session-b", "draft-b.txt"));
-  const restored = WebContentsView.instances.at(-1).webContents;
-  assert.notEqual(restored.id, pageB.id);
-  assert.match(restored.loads.at(-1), /draft-b\.txt/);
-  assert.doesNotMatch(restored.loads.at(-1), /draft-a\.txt/);
-  assert.equal(host.fileManagerPageForSender(restored.id)?.sessionId, "session-b");
+  const count = WebContentsView.instances.length;
+  host.open(request("session-b"));
+  host.setVisible("pi.file-manager", "manager", true, "session-b");
+  assert.equal(WebContentsView.instances.length, count);
+  assert.equal(host.isFileManagerPageVisible(pageB.id), true);
+  assert.equal(host.isFileManagerPageVisible(pageA.id), false);
+
+  host.setWindow(null);
+  assert.equal(pageB.isDestroyed(), true);
+  assert.equal(host.pluginIdForSender(pageB.id), null);
 });

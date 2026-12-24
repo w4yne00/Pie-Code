@@ -129,7 +129,7 @@ export const zhCN = {
   rendererStall: {
     title: "Pie Code 没有响应",
     confirm: "重新加载界面？",
-    detail: "正在进行的任务会继续。未发送的草稿和其他未保存的更改可能会丢失。",
+    detail: "正在进行的任务会继续。其他未保存的更改可能会丢失。",
     wait: "继续等待",
     recover: "重新加载界面",
   },
