@@ -4,6 +4,7 @@ import * as path from "node:path";
 import test from "node:test";
 import ts from "typescript";
 import { IPC } from "../../../packages/shared/src/protocol.ts";
+import * as sessionCleanup from "../electron/main/session-cleanup.ts";
 import { localNativeProjectPaths } from "../electron/main/services/session-search.ts";
 
 const source = fs.readFileSync(new URL("../electron/main/ipc/session-ipc.ts", import.meta.url), "utf8");
@@ -16,6 +17,7 @@ const imports = {
   "node:path": path,
   "@pi-desktop/shared": { IPC },
   "../importers": {},
+  "../session-cleanup": sessionCleanup,
   "../services/session-collaboration": {},
   "../services/session-search": { localNativeProjectPaths },
   "../bootstrap/remote-hosts.js": { getActiveRemoteHostsBoot: () => null },

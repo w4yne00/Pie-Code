@@ -27,6 +27,10 @@
 - **Milestone**: M6+
 - **Status**: Automated
 - **Command:** `PI_DESKTOP_HOST_BIN=<built-host> node scripts/e2e-model-hot-switch.mjs`.
+  Repeat with `--reload-renderer` to reload the renderer while the Bash tool
+  is waiting. Reopen the running session from the sidebar and verify that
+  Queued reappears for the original turn before releasing the tool. Both
+  runs must produce the same tool count, request sequence and usage.
   `PI_SCRATCH_DIR` isolates temporary state; optional
   `PI_MODEL_SWITCH_EVIDENCE_DIR` retains the receipt and Desktop log.
 - **Boundary coverage:** Runtime integration tests cover B→C, inner/outer retry

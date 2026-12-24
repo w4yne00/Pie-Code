@@ -4075,6 +4075,10 @@ there is no separate top-bar model selector.
   the menu begins hydration before the Model submenu is entered, and a
   background refresh updates the list without clearing it first
 - Select: switches model for current session
+- When a renderer reopens during a Desktop turn, restore the pending model
+  indicator from the running turn's status. Keep the Composer available
+  while that read is pending. Live status changes, completion and replacement
+  turns take precedence over a delayed reply.
 - On the home/new-session draft, selecting a model also updates the Composer's
   Thinking capability and level from that exact catalog model before the first
   message creates the session.

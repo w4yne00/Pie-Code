@@ -135,7 +135,8 @@ try {
     providerId: provider.id, modelId: "model-a", projectPath: workspace, permissionMode: "auto" });
   receipt.sessionId = session.id;
   await page.evaluate(`window.__PI_DESKTOP__.refreshProviders().then(() => window.__PI_DESKTOP__.selectSession(${JSON.stringify(session.id)}))`);
-  await page.evaluate("window.__hotSwitchEvents = []; window.__hotSwitchUnsubscribe = piDesktop.on(piDesktop.channels.event.agentMessage, e => window.__hotSwitchEvents.push(e));");
+  const listen = () => page.evaluate("window.__hotSwitchEvents = []; window.__hotSwitchUnsubscribe = piDesktop.on(piDesktop.channels.event.agentMessage, e => window.__hotSwitchEvents.push(e));");
+  await listen();
   await until(() => page.evaluate("!!document.querySelector('.composer-input[contenteditable=true]')"), "Composer input");
   await page.evaluate("document.querySelector('.composer-input').focus()");
   await page.call("Input.insertText", { text: "hot-switch-original-prompt: run the fixture tool once, then finish." });
@@ -147,16 +148,35 @@ try {
   await page.evaluate("document.querySelector('.composer-model-rail-item[title=\"Hot switch local fixture\"]').click()");
   await until(() => page.evaluate("!!document.querySelector('.composer-model-list [role=menuitemradio][title=\"model-b\"]')"), "model B menu item");
   await page.evaluate("document.querySelector('.composer-model-list [role=menuitemradio][title=\"model-b\"]').click()");
-  await until(() => page.evaluate("Array.from(document.querySelectorAll('[role=status]')).some(e => e.textContent === 'Queued')"), "queued model indicator");
+  const queued = () => page.evaluate("Array.from(document.querySelectorAll('[role=status]')).some(e => e.textContent === 'Queued')");
+  await until(queued, "queued model indicator");
   const pending = await invoke("agentGetStatus", session.id);
   assert.equal(pending.status.modelSwitch.state, "queued");
   receipt.turnId = pending.status.currentTurnId;
   assert.equal(requests.length, 1);
+  const earlierEvents = [];
+  if (process.argv.includes("--reload-renderer")) {
+    earlierEvents.push(...await page.evaluate("window.__hotSwitchEvents"));
+    await page.call("Page.reload", {});
+    const row = JSON.stringify(`[data-sidebar-session-row="${session.id}"] .thread-item-main`);
+    await until(() => page.evaluate(`!window.__hotSwitchEvents && !!window.__PI_DESKTOP__ &&
+      !!document.querySelector(${row}) && !!document.querySelector('.composer-input')`).catch(() => false), "replacement renderer");
+    await page.evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
+    await listen();
+    await page.evaluate(`document.querySelector(${row}).click()`);
+    await until(queued, "restored queued model indicator");
+    const restored = (await invoke("agentGetStatus", session.id)).status;
+    assert.equal(restored.currentTurnId, receipt.turnId);
+    assert.equal(restored.isRunning, true);
+    assert.equal(restored.modelSwitch?.state, "queued");
+    assert.equal(requests.length, 1);
+    receipt.restoredIndicator = true;
+  }
   toolResponse.end("hot-switch-tool-result-42");
   // Pi may emit turn_end for the tool round before the follow-up response.
   await until(() => page.evaluate("window.__hotSwitchEvents.some(({event}) => event.type === 'agent_end')"), "agent completed");
   await until(async () => !(await invoke("agentGetStatus", session.id)).status.isRunning, "task finalized");
-  const events = await page.evaluate("window.__hotSwitchEvents");
+  const events = earlierEvents.concat(await page.evaluate("window.__hotSwitchEvents"));
   assert.ok(events.some(({ event }) => event.type === "status" && event.status.modelSwitch?.state === "applied"));
   const usage = events.flatMap(({ event }) => event.type === "usage" ? [event.usage] : []);
   assert.deepEqual(usage.map(value => value.modelId), ["model-a", "model-b"]);
