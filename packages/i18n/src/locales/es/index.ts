@@ -124,6 +124,13 @@ export const es = {
     "confirmQuitBody": "¿Está seguro de que desea salir? Se detendrán todas las sesiones en ejecución y es posible que se pierdan los cambios no guardados.",
     "confirmQuit": "Salir"
   },
+  "rendererStall": {
+    "title": "Pie Code no responde",
+    "confirm": "¿Recargar la interfaz?",
+    "detail": "Las tareas en curso continuarán. Los borradores no enviados y otros cambios sin guardar pueden perderse.",
+    "wait": "Seguir esperando",
+    "recover": "Recargar interfaz"
+  },
   "pluginDesktopConsent": {
     "message": "{name} quiere ejecutar {operation}",
     "arguments": "Argumentos: {args}",

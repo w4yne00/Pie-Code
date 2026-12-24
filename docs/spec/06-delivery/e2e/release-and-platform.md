@@ -1307,6 +1307,27 @@
 - **Status**: source-contract covered by
   `apps/desktop/test/host-boot-diagnostics.test.mjs`
 
+## E2E-RUNTIME-renderer-stall
+
+- **Preconditions**: A main window with one running turn, one pending tool
+  approval, and one background bash job. The fixture supplies the stall and
+  the dialog response; it does not require a physical GPU failure.
+- **Steps**: Stall the loaded renderer, confirm the native reload, then check
+  the same turn. Separately close, switch, and recover docked file-manager
+  pages and browser tabs for two sessions.
+- **Expected**: Waiting is the default and does not reload. Confirmation
+  replaces only the renderer. The original turn, its pending approval, and
+  the background bash job remain, and the tool execution is not recorded
+  again. File drafts and browser tabs stay with their own sessions. The host
+  does not keep a destroyed docked page. Diagnostics name the stall without
+  conversation content or session IDs.
+- **Automation**: `apps/desktop/test/renderer-stall.test.mjs`,
+  `apps/desktop/test/plugin-view-destroyed-cleanup.test.mjs`, and
+  `apps/desktop/test/browser-host-session.test.mjs`. Kylin ARM64 still needs
+  the offline checklist on a real window.
+- **Specs linked**: `03-runtime/07-process-model.md`,
+  `03-runtime/09-logging-and-observability.md`.
+
 ## E2E-RUNTIME-renderer-crash-recovery
 
 - **Preconditions**: Built desktop with an isolated profile, the main window

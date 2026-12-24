@@ -22,6 +22,7 @@ import { installApplicationMenu } from "../application-menu";
 import { isWindowFullScreen, setWindowFullScreen } from "../window-fullscreen";
 import { planMaximizeToggle, windowedRestoreBounds } from "../window-maximize";
 import { createTraySessions } from "../tray-sessions";
+import { createRendererStallRecovery } from "./renderer-stall";
 import { createTaskbarUnreadBadge } from "../taskbar-unread-badge";
 import { createWindow, type WindowLifecycleState } from "./window";
 import { windowToggleAction } from "./window-visibility";
@@ -113,6 +114,8 @@ export function createApplicationLifecycle({
   getHost,
   getRunningSessionIds,
 }: ApplicationLifecycleDependencies) {
+  const getLocale = () => appearanceState.updaterLocale || app.getLocale();
+  const recovery = createRendererStallRecovery(logger, getLocale, getRunningSessionIds);
   const traySessions = createTraySessions({
     getHost,
     getRunningSessionIds,
@@ -221,7 +224,7 @@ export function createApplicationLifecycle({
     restoreMainWindow();
   }
 
-  function updateTrayMenu(locale = appearanceState.updaterLocale || app.getLocale()) {
+  function updateTrayMenu(locale = getLocale()) {
     if (!state.tray) return;
     const catalog = catalogs[resolveLocale(locale)];
     const labels = catalog.tray;
@@ -241,13 +244,12 @@ export function createApplicationLifecycle({
         template.push({ label: labels.viewMore, click: () => dispatchTrayActivation(null) });
       }
     }
-    state.tray.setContextMenu(
-      Menu.buildFromTemplate([
-        ...template,
-        { type: "separator" },
-        { label: labels.quit, click: () => app.quit() },
-      ]),
+    template.push(
+      { type: "separator" },
+      recovery.trayItem(catalog.rendererStall.recover, restoreMainWindow),
+      { label: labels.quit, click: () => app.quit() },
     );
+    state.tray.setContextMenu(Menu.buildFromTemplate(template));
   }
 
   function createTray() {
@@ -330,7 +332,7 @@ export function createApplicationLifecycle({
 
   function createWindowForLifecycle(): Promise<void> {
     return createWindow({
-      state: state,
+      state, installRendererMonitor: recovery.install,
       dataDir,
       windowMinWidth,
       windowMinHeight,

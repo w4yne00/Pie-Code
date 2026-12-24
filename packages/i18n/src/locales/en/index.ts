@@ -125,6 +125,13 @@ export const en = {
       "Are you sure you want to quit? All running sessions will be stopped and unsaved changes may be lost.",
     confirmQuit: "Quit",
   },
+  rendererStall: {
+    title: "Pie Code isn't responding",
+    confirm: "Reload the interface?",
+    detail: "Running tasks will continue. Unsent drafts and other unsaved changes may be lost.",
+    wait: "Keep waiting",
+    recover: "Reload interface",
+  },
   /**
    * Native consent dialog for a file access a plugin's manifest did not
    * declare. Lives here rather than in the renderer because the dialog is a

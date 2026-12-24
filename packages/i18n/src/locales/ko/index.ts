@@ -127,6 +127,13 @@ export const ko = {
       "정말 종료할까요? 실행 중인 모든 세션이 중지되며 저장하지 않은 변경 사항을 잃을 수 있습니다.",
     confirmQuit: "종료",
   },
+  rendererStall: {
+    title: "Pie Code이(가) 응답하지 않습니다",
+    confirm: "인터페이스를 다시 불러올까요?",
+    detail: "실행 중인 작업은 계속됩니다. 보내지 않은 초안과 저장하지 않은 변경 사항은 사라질 수 있습니다.",
+    wait: "계속 대기",
+    recover: "인터페이스 다시 불러오기",
+  },
   /**
    * Native consent dialog for a file access a plugin's manifest did not
    * declare. Lives here rather than in the renderer because the dialog is a

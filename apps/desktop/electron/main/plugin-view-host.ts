@@ -521,9 +521,10 @@ export class PluginViewHost {
     await Promise.allSettled(
       [...this.views.values()].map(async (entry) => {
         // Captured while the view is alive; `destroy` closes the page below.
+        // Electron clears the getter before emitting "destroyed".
         const page = entry.view.webContents;
         this.destroy(entry.key);
-        await pageGoneWithin(page);
+        if (page) await pageGoneWithin(page);
       }),
     );
   }
@@ -534,7 +535,7 @@ export class PluginViewHost {
     if (this.visibleKey === key) this.detachVisible();
     this.views.delete(key);
     const contents = entry.view.webContents;
-    if (!contents.isDestroyed()) {
+    if (contents && !contents.isDestroyed()) {
       const page = this.sessionPages.get(contents.id);
       if (page) page.retired = true;
       contents.close();

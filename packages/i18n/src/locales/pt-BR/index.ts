@@ -124,6 +124,13 @@ export const ptBR = {
     confirmQuitBody: "Tem certeza de que deseja sair? Todas as sessões em execução serão interrompidas e as alterações não salvas poderão ser perdidas.",
     confirmQuit: "Sair"
   },
+  rendererStall: {
+    title: "O Pie Code não está respondendo",
+    confirm: "Recarregar a interface?",
+    detail: "As tarefas em andamento continuarão. Rascunhos não enviados e outras alterações não salvas podem ser perdidos.",
+    wait: "Continuar esperando",
+    recover: "Recarregar interface",
+  },
   pluginDesktopConsent: {
     message: "{name} deseja executar {operation}",
     arguments: "Argumentos: {args}",
