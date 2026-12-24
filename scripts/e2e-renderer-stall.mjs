@@ -234,7 +234,7 @@ try {
   const before = await browserPages();
   assert.deepEqual(before.map(pages => pages.map(item => item.url)), browserFiles.map(file => [pathToFileURL(file).href]));
 
-  await main.evaluate(({ app, BrowserWindow, dialog }, id) => {
+  await main.evaluate(({ BrowserWindow, dialog }, id) => {
     const win = BrowserWindow.fromId(id);
     const original = dialog.showMessageBox;
     let prompts = 0;
@@ -247,22 +247,11 @@ try {
       }
       return { response: prompts++ === 0 ? 1 : 0 };
     };
-    if (process.platform === "darwin") app.focus({ steal: true });
-    win.show();
-    win.focus();
   }, windowId);
 
   const diagnostics = join(dataDir, "logs", "app", "diagnostics.log");
   const recoveryEvents = async () => (await readFile(diagnostics, "utf8").catch(() => "")).trim()
     .split("\n").filter(Boolean).map(line => JSON.parse(line).event);
-  await waitFor(() => main.evaluate(({ BrowserWindow }, id) => {
-    const win = BrowserWindow.fromId(id);
-    return win?.isFocused() && win.isEnabled() && win.isVisible() && !win.isMinimized();
-  }, windowId), "a foreground window eligible for automatic recovery", 5_000);
-  await page(() => {
-    window.recoveryFixtureDocument = true;
-    setTimeout(() => { while (true) {} }, 500);
-  });
   const windowStates = new Set();
   const sampleWindow = () => main.evaluate(({ app, BrowserWindow }, id) => {
     const win = BrowserWindow.fromId(id);
@@ -270,12 +259,30 @@ try {
     const pid = contents.getOSProcessId();
     return {
       focused: win.isFocused(), enabled: win.isEnabled(), visible: win.isVisible(),
+      minimized: win.isMinimized(), focusable: win.isFocusable(), modal: Boolean(win.getChildWindows().length),
       loading: contents.isLoadingMainFrame(), devtools: contents.isDevToolsOpened(),
       pid, cpu: Math.round(app.getAppMetrics().find(metric => metric.pid === pid)?.cpu.percentCPUUsage ?? 0),
     };
   }, windowId);
   let sampleAt = 0;
   try {
+    await waitFor(async () => {
+      const state = await sampleWindow();
+      windowStates.add(JSON.stringify(state));
+      if (state.focused && state.enabled && state.visible && !state.minimized) return true;
+      await main.evaluate(({ app, BrowserWindow }, id) => {
+        const win = BrowserWindow.fromId(id);
+        if (win.isMinimized()) win.restore();
+        if (!win.isVisible()) win.show();
+        if (process.platform === "darwin") app.focus({ steal: true });
+        win.focus();
+      }, windowId);
+      return false;
+    }, "a foreground window eligible for automatic recovery", 5_000);
+    await page(() => {
+      window.recoveryFixtureDocument = true;
+      setTimeout(() => { while (true) {} }, 500);
+    });
     await waitFor(async () => {
       if (Date.now() >= sampleAt) {
         sampleAt = Date.now() + 1_000;
