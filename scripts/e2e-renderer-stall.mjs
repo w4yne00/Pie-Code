@@ -263,11 +263,28 @@ try {
     window.recoveryFixtureDocument = true;
     setTimeout(() => { while (true) {} }, 500);
   });
+  const windowStates = new Set();
+  const sampleWindow = () => main.evaluate(({ app, BrowserWindow }, id) => {
+    const win = BrowserWindow.fromId(id);
+    const contents = win.webContents;
+    const pid = contents.getOSProcessId();
+    return {
+      focused: win.isFocused(), enabled: win.isEnabled(), visible: win.isVisible(),
+      loading: contents.isLoadingMainFrame(), devtools: contents.isDevToolsOpened(),
+      pid, cpu: Math.round(app.getAppMetrics().find(metric => metric.pid === pid)?.cpu.percentCPUUsage ?? 0),
+    };
+  }, windowId);
+  let sampleAt = 0;
   try {
-    await waitFor(async () => (await recoveryEvents()).includes("renderer.stall.recovery"),
-      "confirmed automatic recovery", 25_000);
+    await waitFor(async () => {
+      if (Date.now() >= sampleAt) {
+        sampleAt = Date.now() + 1_000;
+        windowStates.add(JSON.stringify(await sampleWindow()));
+      }
+      return (await recoveryEvents()).includes("renderer.stall.recovery");
+    }, "confirmed automatic recovery", 25_000);
   } catch (error) {
-    throw new Error(`${error.message}. Diagnostic events: ${(await recoveryEvents()).join(", ")}`, { cause: error });
+    throw new Error(`${error.message}. Diagnostic events: ${(await recoveryEvents()).join(", ")}. Window states: ${[...windowStates].join(", ")}`, { cause: error });
   }
   await waitFor(async () => (await recoveryEvents()).includes("renderer.process.gone"), "the old renderer to exit");
   await waitFor(() => page(() => !window.recoveryFixtureDocument &&
