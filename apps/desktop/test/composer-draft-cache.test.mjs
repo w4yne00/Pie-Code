@@ -32,6 +32,41 @@ test.afterEach(() => {
   resetComposerDraftCache();
 });
 
+test("a new renderer document restores the window's drafts without mixing sessions", async () => {
+  const data = new Map();
+  const sessionStorage = {
+    get length() { return data.size; },
+    key: (index) => Array.from(data.keys())[index] ?? null,
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value),
+    removeItem: (key) => data.delete(key),
+  };
+  globalThis.window = { sessionStorage };
+  try {
+    const before = await import("../src/lib/composer-draft-cache.ts?before-reload");
+    const attachment = { path: "notes.txt", name: "notes.txt", kind: "file" };
+    before.bindRevisionDraft("session-a", "draft A", "proposal-a");
+    before.writeComposerDraft("session-a", { text: "draft A", fileReferences: [attachment] }, "/a");
+    before.captureComposerDraft("session-b", "draft B", [], "/b");
+    before.captureComposerDraft("removed", "cleared on send", []);
+    before.deleteComposerDraft("removed");
+
+    const after = await import("../src/lib/composer-draft-cache.ts?after-reload");
+    assert.deepEqual(after.readComposerDraft("session-a"), {
+      text: "draft A", fileReferences: [attachment], workspacePath: "/a",
+    });
+    assert.equal(after.draftProposalId("session-a"), "proposal-a");
+    assert.equal(after.readComposerDraft("session-b")?.text, "draft B");
+    assert.equal(after.readComposerDraft("removed"), undefined);
+    after.pruneComposerDrafts(["session-b"]);
+    const next = await import("../src/lib/composer-draft-cache.ts?second-reload");
+    assert.equal(next.readComposerDraft("session-a"), undefined);
+    assert.equal(next.readComposerDraft("session-b")?.text, "draft B");
+  } finally {
+    delete globalThis.window;
+  }
+});
+
 test("draft keys isolate the home slot from a session id", () => {
   assert.equal(draftKeyForSession(null), HOME_DRAFT_KEY);
   assert.equal(draftKeyForSession(undefined), HOME_DRAFT_KEY);

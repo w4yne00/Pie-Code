@@ -31,8 +31,8 @@ adopts only the home draft from that session's scope.
   still invalidates relative references when its workspace changes.
 - A first send during a pending project switch keeps its original session and
   project. Ordinary navigation makes no session-ownership mutation.
-- Recent keeps its updated-time ordering. Draft content keeps the existing
-  renderer-memory lifetime and the host retains ownership of sessions.
+- Recent keeps its updated-time ordering. The window's session storage keeps
+  drafts across renderer recovery. The host retains ownership of sessions.
 
 ## Alternatives considered
 

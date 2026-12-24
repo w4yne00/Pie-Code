@@ -15,8 +15,9 @@ Keep a native page for each session that actually opens the bundled manager.
 Switching sessions or closing the tab detaches the page without dropping the
 editor buffer. Reopening it in the same session restores that buffer. The page
 is released when its session is deleted, including deletion through a plugin
-or removal of its project. Renderer reload, window replacement, plugin
-teardown, and app shutdown also release it.
+or removal of its project. Reloading the main renderer detaches the page for
+reopening by the same session. Native-window replacement, plugin teardown,
+and app shutdown release it.
 
 Main resolves workspace metadata from the native page's owning session, not
 the window selection. A folder choice can seed newly opened editors, but each

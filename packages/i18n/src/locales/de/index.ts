@@ -124,6 +124,13 @@ export const de = {
     "confirmQuitBody": "Sind Sie sicher, dass Sie beenden möchten? Alle laufenden Sitzungen werden gestoppt und nicht gespeicherte Änderungen gehen möglicherweise verloren.",
     "confirmQuit": "Beenden"
   },
+  "rendererStall": {
+    "title": "Pie Code reagiert nicht",
+    "confirm": "Oberfläche neu laden?",
+    "detail": "Laufende Aufgaben werden fortgesetzt. Andere ungespeicherte Änderungen können verloren gehen.",
+    "wait": "Weiter warten",
+    "recover": "Oberfläche neu laden"
+  },
   "pluginDesktopConsent": {
     "message": "{name} möchte {operation} ausführen",
     "arguments": "Argumente: {args}",

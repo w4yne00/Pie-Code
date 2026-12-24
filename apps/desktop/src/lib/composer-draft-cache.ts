@@ -11,13 +11,12 @@ type CachedComposerDraft = ComposerDraftSnapshot & {
 };
 
 /**
- * Renderer-memory composer drafts (D301).
+ * Window-scoped composer drafts (D301).
  *
  * The cache is module-scoped rather than a Composer `useRef` so a remount —
  * empty-home ↔ docked, chat ↔ Settings/Plugins, or the window hiding and
  * showing — restores the same session slot instead of starting empty.
- * Nothing here is written to disk; a full renderer reload still starts blank,
- * matching the in-memory contract in the component spec.
+ * A window's session storage carries the slots across renderer recovery.
  */
 export const HOME_DRAFT_KEY = "__home__";
 
@@ -96,8 +95,55 @@ export function sameDraftFileReference(
 }
 
 const cache = new Map<string, CachedComposerDraft>();
-// Draft text is serialized lazily, but its proposal owner is captured on edit.
 const proposalOwners = new Map<string, string>();
+const storagePrefix = "pi.desktop.composerDraft:";
+const storage = (() => {
+  try {
+    return globalThis.window?.sessionStorage;
+  } catch {
+    console.warn("Composer draft recovery storage is unavailable");
+    return undefined;
+  }
+})();
+
+if (storage) {
+  for (let index = 0; index < storage.length; index++) {
+    const entry = storage.key(index);
+    if (!entry?.startsWith(storagePrefix)) continue;
+    try {
+      const saved = JSON.parse(storage.getItem(entry) ?? "null") as {
+        draft?: CachedComposerDraft;
+        proposalId?: string;
+      } | null;
+      const draft = saved?.draft;
+      if (typeof draft?.text !== "string" || !Array.isArray(draft.fileReferences) ||
+        (draft.workspacePath !== undefined && typeof draft.workspacePath !== "string") ||
+        draft.fileReferences.some(ref => typeof ref?.path !== "string" || typeof ref.name !== "string")) continue;
+      const key = entry.slice(storagePrefix.length);
+      cache.set(key, draft);
+      if (typeof saved?.proposalId === "string") proposalOwners.set(key, saved.proposalId);
+    } catch {
+      console.warn("Could not read a composer draft recovery record");
+    }
+  }
+}
+
+let reportedWriteFailure = false;
+function saveDraft(key: string, draft?: CachedComposerDraft): void {
+  const entry = storagePrefix + key;
+  try {
+    if (draft && (draft.text || draft.fileReferences.length)) {
+      storage?.setItem(entry, JSON.stringify({ draft, proposalId: proposalOwners.get(key) }));
+    } else {
+      storage?.removeItem(entry);
+    }
+  } catch {
+    if (!reportedWriteFailure) {
+      reportedWriteFailure = true;
+      console.warn("Could not save composer drafts for renderer recovery");
+    }
+  }
+}
 
 export function draftProposalId(key: string): string | undefined {
   return proposalOwners.get(key);
@@ -183,6 +229,7 @@ export function writeComposerDraft(
     next.workspacePath = existing.workspacePath;
   }
   cache.set(key, next);
+  saveDraft(key, next);
 }
 
 export function captureComposerDraft(
@@ -193,12 +240,14 @@ export function captureComposerDraft(
 ): CachedComposerDraft {
   const snapshot = snapshotComposerDraft(text, fileReferences, key, workspacePath);
   cache.set(key, snapshot);
+  saveDraft(key, snapshot);
   return snapshot;
 }
 
 export function deleteComposerDraft(key: string): void {
   cache.delete(key);
   proposalOwners.delete(key);
+  saveDraft(key);
 }
 
 /**
@@ -222,7 +271,7 @@ let scheduledHomeAdopt: { sessionId: string; homeKey: string } | null = null;
 export function adoptHomeDraftForSession(sessionId: string, homeKey = HOME_DRAFT_KEY): void {
   if (!sessionId) return;
   const home = cache.get(homeKey);
-  cache.delete(homeKey);
+  deleteComposerDraft(homeKey);
   if (!home) return;
   if (!home.text && home.fileReferences.length === 0) return;
   writeComposerDraft(sessionId, home);
@@ -244,7 +293,7 @@ export function flushScheduledHomeDraftAdopt(sessionId: string, homeKey = HOME_D
 export function pruneComposerDrafts(keep: Iterable<string>): void {
   const retain = new Set(keep);
   for (const key of cache.keys()) {
-    if (!retain.has(key) && !isHomeDraftKey(key)) cache.delete(key);
+    if (!retain.has(key) && !isHomeDraftKey(key)) deleteComposerDraft(key);
   }
   for (const key of proposalOwners.keys()) {
     if (!retain.has(key)) proposalOwners.delete(key);
@@ -256,7 +305,7 @@ export function pruneComposerDrafts(keep: Iterable<string>): void {
 
 /** Test-only: drop every slot so cases cannot leak into one another. */
 export function resetComposerDraftCache(): void {
-  cache.clear();
+  for (const key of cache.keys()) deleteComposerDraft(key);
   revisions.clear();
   proposalOwners.clear();
   scheduledHomeAdopt = null;

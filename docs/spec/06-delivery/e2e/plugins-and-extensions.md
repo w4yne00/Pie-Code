@@ -1225,6 +1225,10 @@ window; opening a normal panel afterward must still work.
      Manager).
   9. Re-enable, reopen, then edit the plugin's HTML on disk to trigger a
      development reload. Confirm the view reloads rather than going blank.
+  10. Close a docked view, switch to another session's file manager and
+      browser tabs, then recover the window. Confirm the host no longer
+      references a destroyed page, and each session keeps its own file draft
+      and browser tab.
 - **Expected**: A plugin view is reachable, isolated, correctly positioned, and
   bounded by the plugin's lifecycle and activation scope. The panel remains an
   in-flow internal column; its renderer-owned divider resizes the panel and
@@ -1239,7 +1243,10 @@ window; opening a normal panel afterward must still work.
   `apps/desktop/test/plugin-work-panel-views.test.mjs` (addressing, launcher
   grouping, isolation parity, scope filtering, lifecycle teardown),
   `packages/plugin-sdk` and host-core manifest validation; the desktop journey
-  is Draft (run only in a capable environment when this surface changes)
+  is Draft (run only in a capable environment when this surface changes).
+  Native page destruction ordering and session isolation are covered by
+  `apps/desktop/test/plugin-view-destroyed-cleanup.test.mjs` and
+  `apps/desktop/test/browser-host-session.test.mjs`.
 
 ## E2E-PLUGIN-file-view-collapse-persists
 
