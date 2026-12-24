@@ -76,6 +76,9 @@ const origin = loadComponent("SessionMessageOrigin");
 const { MessageRow } = loadComponent("MessageRow", {
   "./SessionMessageOrigin": origin,
   "./extra-attachments": { getExtraMessageAttachments },
+  "./transcript-image-gallery": {
+    TranscriptImageGallery: ({ children }) => React.createElement(React.Fragment, null, children),
+  },
 });
 const userMessage = {
   id: "incoming-row",

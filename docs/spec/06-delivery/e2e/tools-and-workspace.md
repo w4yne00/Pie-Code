@@ -1765,6 +1765,9 @@ journeys cover successful reads, saves and directory browsing.
   7. Click a conversation reference to `src/example.ts:42`. Confirm the bundled
      File Manager opens at line 42. Repeat with a view lacking
      `positionedFileManager` and confirm the host `file:` tab reveals line 42.
+     Repeat with `sample.txt:2` containing a long sentence and an unbroken token
+     on line 2. Narrow the Work panel. Verify the preview lands on source line 2,
+     wraps both kinds of text without horizontal scrolling, and preserves indentation.
   8. Disable the File Manager plugin. Confirm the view disappears from the menu
      and the panel. Click a project file path in the conversation; the host
      should enable the bundled plugin and open that file in its view.
@@ -1787,7 +1790,10 @@ journeys cover successful reads, saves and directory browsing.
 - **Status**: `pnpm test:e2e:file-manager-theme` loads the shipped plugin view
   in Electron, opens a text file through a fixture public bridge, invokes
   `Ctrl/Cmd+F`, and checks the rendered find/replace fields and actions in dark
-  and light appearances. `apps/desktop/test/bundled-plugins.test.mjs` also
+  and light appearances. `work-panel-file-preview-wrap.test.mjs` clicks a
+  chat file reference in Electron and checks the host preview's scroll target,
+  source indentation, and wrapping in a narrow panel.
+  `apps/desktop/test/bundled-plugins.test.mjs` also
   covers the manifest contract, public-bridge-only page, vendored checksums,
   and themed CodeMirror controls. `apps/desktop/test/plugin-fs-scope.test.mjs`
   covers `fs.openDefault`, `fs.openInBrowser`, and `fs.reveal` guards;
