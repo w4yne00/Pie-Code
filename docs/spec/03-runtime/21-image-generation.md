@@ -90,9 +90,12 @@ attachment store after realpath containment. Each edit input set is capped at
 Successful results appear in one rounded image card. A batch with multiple
 successful images has a thumbnail strip beside the selected image; selecting a
 thumbnail updates the card and its download target without hiding failed-result
-messages. The strip remains reachable in narrow windows. Opening the card shows a
-full-window viewer with batch thumbnails, keyboard previous/next navigation,
-zoom and fit controls, and a way back to the existing file panel. Switching
+messages. The strip remains reachable in narrow windows. Opening the card shows
+the shared lightbox viewer — the image floats over the dimmed conversation with
+batch thumbnails, keyboard previous/next navigation, zoom, drag/pinch pan, and
+fit controls — and keeps a way back to the existing file panel. The same
+viewer opens for loaded transcript Markdown images and user-message image
+attachments. Switching
 images never displays the previous image under the newly selected thumbnail.
 Switching between loaded images keeps the card and viewer image visible without a
 blank placeholder frame. The viewer keeps fitted dimensions stable while the

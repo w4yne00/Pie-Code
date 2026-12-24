@@ -29,6 +29,7 @@ import { disclosureKey, useAutomaticDisclosure } from "./disclosure";
 export { useAutomaticDisclosure } from "./disclosure";
 import { messageThinking as thinkingText } from "../../../lib/assistant-turns";
 import { useReferencedImageDataUrl } from "../../../lib/use-referenced-image-data-url";
+import { useTranscriptImageEntry } from "./transcript-image-gallery";
 import { useVerifiedChatText } from "../../../hooks/use-verified-chat-text";
 import { isHtmlFilePath } from "../../../lib/chat-links";
 import { localFileLabel } from "../../../lib/local-file-label";
@@ -609,6 +610,12 @@ export function MessageAttachmentImage({
   const dataUrl = useReferencedImageDataUrl(attachment.ref, attachment.mimeType);
   const [anchor, setAnchor] = useState<ImageHoverAnchor | null>(null);
   const chipRef = useRef<HTMLSpanElement>(null);
+  const openViewer = useTranscriptImageEntry(
+    dataUrl
+      ? { kind: "file", path: attachment.ref, mimeType: attachment.mimeType, alt: attachment.name }
+      : null,
+    chipRef,
+  );
   const reveal = () => {
     const element = chipRef.current;
     if (!element) return;
@@ -632,7 +639,7 @@ export function MessageAttachmentImage({
           path={attachment.ref}
           kind="image"
           mimeType={attachment.mimeType}
-          onOpen={onOpenFile}
+          onOpen={openViewer ?? onOpenFile}
         />
       </span>
       <ImageHoverCard src={dataUrl} anchor={anchor} onDismiss={dismiss} />

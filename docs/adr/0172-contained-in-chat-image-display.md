@@ -24,8 +24,9 @@ contents.
    or `missing` / `notImage` / `tooLarge` and never non-image bytes.
 3. A known image extension always wins over a client-supplied `mimeType`, and
    extension-less blobs accept only the `IMAGE_MIME` allowlist.
-4. Chat thumbnails and local Markdown images load through that channel, and clicking
-   a resolved image opens the host files viewer.
+4. Chat thumbnails, local Markdown images, and loaded user-message image attachments
+   load through that channel, and clicking a loaded image opens the shared in-chat
+   lightbox viewer. The host files viewer stays one action away in the viewer.
 
 ## Consequences
 

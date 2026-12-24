@@ -1221,6 +1221,10 @@ overflows, even before hover; short lists have no scrollbar. Long labels stay
 ellipsized without horizontal scrolling, and wheel input at either end does
 not chain into the surrounding shell.
 
+The Work panel's read-only file viewer wraps source text to the available
+width, including long tokens without spaces. Original line breaks,
+indentation, and line-link targets are preserved.
+
 ### 5.2.1 Light-theme surface
 
 - Panel body uses quiet inset paper (`#fafafa`); the 46px header band and tool
@@ -2046,8 +2050,10 @@ Single message render — either user (plaintext) or assistant (markdown streami
    an external `.html`/`.htm` page as source, and a `.html`/`.htm` page of the
    primary folder in the side browser. A primary-folder file is addressed to the
    view as a project-relative path and a sibling-folder file as an absolute one,
-   which is also how scratch and attachment files are addressed. A resolved
-   image chip resolves and opens the same way. A chip whose reference
+   which is also how scratch and attachment files are addressed. An image
+   attachment chip whose preview did not load resolves and opens the same
+   way; a loaded one opens the transcript image viewer, whose Preview in the
+   side panel action opens it as above. A chip whose reference
    matches nothing opens nothing and reports itself. The OS default application
    is no longer what this click does.
   HTTP(S) URLs remain inline text links. Bare URLs preserve balanced parentheses
@@ -2066,6 +2072,31 @@ Single message render — either user (plaintext) or assistant (markdown streami
   text: a drag across the plate selects the URL with its surrounding prose,
   and copying that selection keeps the URL, even though the link is a button
   and chrome buttons are otherwise unselectable.
+- Transcript image viewer: clicking a loaded local Markdown image, a remote
+  `http(s)` Markdown image, or a loaded image attachment of a user message
+  opens the same modal zoom viewer used for generated images (`ImageViewer`).
+  The viewer is a lightbox: the image floats, fitted without upscaling, over
+  the dimmed and blurred conversation; its actions and close button float at
+  the top right, previous/next at the side edges, and the caption (name and
+  position) with the zoom controls at the bottom. A click anywhere outside
+  the image and the controls closes the viewer; a click on the image does
+  not. The image is a `role="button"` with its alt text (else its file name)
+  as the accessible name; Enter or Space opens the viewer, Escape closes it,
+  and focus returns to the image or attachment chip that opened it.
+  Previous/next and the arrow keys cover the images of the same message in
+  document order. A click on an image wrapped in a Markdown link opens the
+  viewer without following that link. The gallery includes the inline images
+  of one assistant message or the image attachments of one user message.
+  A local image keeps every viewer action — Preview in the side panel (the
+  previous click target), Show in folder, and Download. A remote image is
+  displayed only: its toolbar offers Open in browser, which follows the
+  configured link target exactly as the old click did, and no download or
+  reveal, because the renderer CSP cannot fetch remote bytes and the main
+  process does not fetch them either. A remote image is clickable only while
+  the session may use local tools, as before. An image that did not load
+  keeps its file chip, which still opens the file. Markdown outside a
+  transcript message (file previews, plan history, delegate answers) keeps
+  the direct open behavior.
 - Assistant: transparent surface, left-aligned, markdown rendered at full
   content width. Workspace file paths in that markdown are previewable:
   inline code, markdown links, and bare path tokens (with a known
@@ -2347,11 +2378,21 @@ Renderer: `apps/desktop/src/components/Markdown.tsx` + `apps/desktop/src/lib/shi
   changing literal code/escaped markers; shared by splitting and rendering),
   `remark-math` + `rehype-katex` (inline `$…$` or `\(…\)`, display `$$…$$`
   or `\[…\]`). Raw HTML is
-  parsed by `rehype-raw` and immediately constrained by the extended
-  `rehype-sanitize` default schema; only the renderer-owned audio/video/source
-  additions and the `math-inline`/`math-display` classes on `code` (which keep
-  TeX `\[…\]` in display layout) are admitted. KaTeX's Vite-inlined WOFF2 fonts
-  are allowed by the renderer's `font-src 'self' data:` CSP directive.
+  parsed by `rehype-raw`, normalized as described below and constrained by the
+  extended `rehype-sanitize` default schema; only the renderer-owned
+  audio/video/source additions and the `math-inline`/`math-display` classes on
+  `code` (which keep TeX `\[…\]` in display layout) are admitted. KaTeX's
+  Vite-inlined WOFF2 fonts are allowed by the renderer's `font-src 'self' data:`
+  CSP directive.
+- **Malformed HTML and rendering failures**: A raw name such as `<input.json>`
+  or `<video#file>` is not a native control or media element. Recover the name
+  from its parser offset, preserve bare placeholders as text, and move any
+  children of actual HTML void elements immediately after them, in order.
+  All resulting nodes still pass through the same sanitizer. Real GFM task
+  checkboxes remain disabled and retain their checked state. If parsing or
+  rendering still throws, only that Markdown instance shows a localized notice
+  and the full, inert source with its original offsets. A changed source retries
+  rich rendering without remounting healthy messages on each streaming update.
 - **Copying a formula (D619)**: a selection that covers rendered math reaches
   the clipboard as the TeX it was written in — `$…$` inline, `$$…$$` on its own
   lines, each run widened past any run inside the formula the way a code span's
@@ -4894,7 +4935,7 @@ Expanded file content has no fixed-height inner viewport or vertical scrollbar.
 The outer Review scroll reserves its vertical scrollbar gutter before overflow
 and owns vertical travel; the current file header sticks
 below the toolbar within its file section. It is not reordered. A borderless ellipsis button after the summary totals opens a menu containing
-only Word wrap and Context lines. Hovering Context lines opens a secondary
+Word wrap, Syntax highlighting, and Context lines. Hovering Context lines opens a secondary
 menu with 1/3/5 (first-use default 3); the choice is profile-wide, remembered
 across sessions, panel reopening and application restarts. Invalid or missing
 preferences use 3, and unavailable storage never blocks the current selection.
@@ -4949,8 +4990,16 @@ Diff rows have one line-number gutter: deletions use old coordinates, additions
 and context use new coordinates; EOF markers have no number. Numbered Review
 rows omit the separate add/delete sign column but retain change backgrounds and
 summary signs; chat inline rows are unchanged. Word wrap toggles wrapping without
-introducing nested vertical scrolling. Unsupported
-historical context has an explicit explanation and retains recorded evidence.
+introducing nested vertical scrolling. Syntax highlighting is on by default and
+remembered profile-wide with the other review display preferences (same failure
+behavior as context lines). Expanded recorded hunks tokenize old and new sides
+independently with the existing offline Shiki themes so multiline syntax does
+not bleed across sides; token colors are adjusted toward black or white only
+when contrast against the row's sampled theme background falls below 4.5:1,
+and re-measured when the theme or a plugin palette changes. Line numbers,
+change backgrounds, the plain-text Copy output, and rollback stay unchanged.
+Unsupported languages and over-budget snippets remain escaped plain text.
+Unsupported historical context has an explicit explanation and retains recorded evidence.
 Remote Review retains its existing presentation. Chat inline review rows retain
 their default layout and hash-guarded rollback; no Git or model behavior changes.
 

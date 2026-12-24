@@ -1,5 +1,25 @@
 # E2E Scenarios: Conversation and Sessions
 
+## E2E-1177: Malformed Markdown stays local
+
+- **Preconditions**: A session contains a reply whose Markdown includes
+  pseudo-XML blocks.
+- **Steps**: Render a reply containing `<summary>` and `<changes>` lines, a
+  backtick-wrapped command with `<input.json>` and `<output-directory>`, and a
+  checked task. Replace the reply with deeply nested raw HTML that exceeds the
+  parser stack, then with valid bold Markdown. Also render a checkpoint-style
+  block containing `<video.mp4>`, `<audio#file>`, `<img.jpg>` and `<source.wav>`
+  followed by text.
+- **Expected**: The command retains its arguments and only the real task has a
+  disabled checkbox. A failed reply shows the full source as text and a
+  localized notice without losing its neighbouring messages or the panel. Rich
+  formatting returns on the next source change. Suppressed media does not
+  swallow the text that follows it.
+- **Specs linked**: `04-ux/08-component-spec.md` §8.7, `05-security/01-security.md`.
+- **Acceptance criterion**: C / Quality. **Milestone**: M6+.
+- **Status**: Automated in `apps/desktop/test/markdown-void-elements.test.mjs`
+  and `apps/desktop/test/markdown-render-isolation-user-path.test.mjs`.
+
 ## E2E-stop-navigation-running-state
 
 Hold the history read after a successful local Stop, switch to another running session, then resolve the older session's history. Verify only the stopped session is settled, the new transcript remains and its toolbar still offers Stop. Also navigate synchronously during the hydration commit to exercise the final state writer. Coverage: `stop-navigation-running-state.test.mjs`, related smart-stop/terminal regressions, and `scripts/e2e-stop-navigation-running-state.mjs` using the production store and ComposerToolbar in Electron.
@@ -4208,24 +4228,40 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   1. Reopen the session. Confirm the pasted image renders as a chip like any
      other attachment, continuing the body text instead of heading it, and that
      hovering or focusing it reveals its preview card.
-  2. Click the chip. Confirm the host files viewer opens on that
+  2. Click the chip. Confirm the image viewer opens on that attachment, with
+     previous/next over the message's other image attachments. Choose Preview in
+     the side panel and confirm the host files viewer opens on that
      attachment ref and shows the image.
   3. Send a turn whose assistant markdown includes `![](docs/pixel.png)` and
      `![](/etc/passwd)`. Confirm the workspace image renders inline and the
      outside-root path does not load file bytes.
   4. Confirm `fs/readImageDataUrl` with `ref: "/etc/passwd"` and
      `mimeType: "image/png"` returns `missing`, not a data URL.
+  5. Click the inline workspace image, click the image in the viewer, then
+     click the dimmed area beside it. Press Enter on the image and Escape.
+     In the same reply add `![cat](https://example.com/cat.png)`; click it
+     and choose Open in browser. Click a loaded image wrapped in a Markdown link.
 - **Expected**:
   - Contained image refs display inline within the 5MB cap.
   - Outside-root paths and mime spoofing of non-image extensions stay closed.
-  - Clicking a resolved image chip opens the host `file:` tab, not the OS
-    handler.
+  - Clicking a loaded image chip or inline image opens the zoom viewer over
+    that message's images instead of the side panel; Preview in the side
+    panel opens the host `file:` tab, not the OS handler. A chip whose image
+    did not load still opens the file directly.
+  - The viewer floats over the dimmed conversation. Clicking the image keeps
+    it open; clicking beside it or pressing Escape closes it, and focus
+    returns to the image. The remote image shows in the viewer with Open in
+    browser only (no download or reveal), and Open in browser follows the Link
+    open destination. A click on a linked image opens the viewer without
+    following the wrapping link.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md`,
   `04-ux/08-component-spec.md` §8.3, ADR 0172, `08-meta/decisions-log.md` (D334)
 - **Acceptance**: C (conversation & stream), D (workspace), Security, Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (`fs-panel-guard.test.mjs`,
-  `message-image-display.test.mjs`); full UI journey Draft (run only in a capable environment when this surface changes)
+  `message-image-display.test.mjs`); the viewer steps run against the real
+  transcript rows in Electron with an IPC-boundary fixture
+  (`transcript-image-viewer-user-path.test.mjs`); full UI journey Draft (run only in a capable environment when this surface changes)
 
 ## E2E-218: An installed Composer transform preserves inline attachment chips
 
