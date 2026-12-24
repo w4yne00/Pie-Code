@@ -331,6 +331,7 @@ function forkHarness({ host, sidecar, activeTurns = new Map() }) {
   const hostCalls = [];
   const sidecarCalls = [];
   const { registerSessionIpc } = loadSessionIpc({
+    "../session-cleanup": {},
     electron: { shell: {} },
     "node:path": nodePath,
     "node:fs": { mkdirSync() {} },

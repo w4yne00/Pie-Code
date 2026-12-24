@@ -406,6 +406,60 @@ describe("NativePiSessionService", () => {
     service.disposeAll();
   });
 
+  it("cold-starts a large native JSONL at the last checkpoint with one ordered tool pair", async () => {
+    const f = fixture();
+    const entries = f.text.trim().split("\n").map(line => JSON.parse(line));
+    const append = (entry: Record<string, unknown>) => entries.push({
+      timestamp: "2026-09-14T00:01:00.000Z", parentId: entries.at(-1).id, ...entry,
+    });
+    for (let index = 0; index < 64; index++) {
+      append({ type: "message", id: `old-${index}`, message: {
+        role: "user", timestamp: index + 10, content: "discarded-history-" + "x".repeat(128 * 1024),
+      } });
+    }
+    append({ type: "message", id: "kept", message: { role: "user", content: "retained-query", timestamp: 100 } });
+    append({ type: "compaction", id: "latest", summary: "latest-checkpoint", firstKeptEntryId: "kept", tokensBefore: 900000 });
+    append({ type: "message", id: "call", message: {
+      ...entries.find(entry => entry.id === "a1").message, api: "openai-completions", stopReason: "toolUse",
+      content: [{ type: "toolCall", id: "fixture-call", name: "read", arguments: { path: "fixture-path" } }], timestamp: 101,
+    } });
+    append({ type: "message", id: "result", message: {
+      role: "toolResult", toolName: "read", toolCallId: "fixture-call", isError: false,
+      content: [{ type: "text", text: "fixture-result" }], timestamp: 102,
+    } });
+    const before = entries.map(entry => JSON.stringify(entry)).join("\n") + "\n";
+    writeFileSync(f.file, before);
+    const requests: string[] = [];
+    const runtime = fauxModelRuntime();
+    const service = new NativePiSessionService({
+      agentDir: f.agentDir, sessionRoot: f.sessionRoot,
+      modelRuntimeFactory: async () => ({
+        ...runtime,
+        streamSimple: (_model: unknown, context: { messages: unknown[] }) => {
+          requests.push(JSON.stringify(context.messages));
+          return runtime.streamSimple();
+        },
+      }) as any,
+    });
+    try {
+      const [summary] = await service.list();
+      await service.prompt(summary.id, "resume-after-restart", () => undefined);
+      await expect.poll(() => readFileSync(f.file, "utf8").includes("fixture response")).toBe(true);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).not.toContain("discarded-history-");
+      let previous = -1;
+      for (const token of ["latest-checkpoint", "retained-query", "fixture-path", "fixture-result", "resume-after-restart"]) {
+        expect(requests[0].split(token)).toHaveLength(2);
+        const pos = requests[0].indexOf(token);
+        expect(pos).toBeGreaterThan(previous);
+        previous = pos;
+      }
+      expect(readFileSync(f.file, "utf8").startsWith(before)).toBe(true);
+    } finally {
+      service.disposeAll();
+    }
+  }, 30_000);
+
   it("reclaims a stale dead-owner lease only when the file stayed append-only", () => {
     const f = fixture();
     const first = acquireNativePiSessionLease(f.file);

@@ -99,6 +99,11 @@ export class OfflineSidecar {
         const result = await this.host(method, params);
         this.send({ id: frame.id, result: result ?? null });
       } catch (error) {
+        // A pre-paging Host negotiates the existing full-session fallback.
+        if (method === "session.restoreContext" && error.rpc?.code === -32601) {
+          this.send({ id: frame.id, error: error.rpc });
+          return;
+        }
         // Best-effort production RPCs may swallow an error; fail this harness too.
         this.send({ id: frame.id, error: { code: -32601, message: error.message } });
         throw error;
@@ -166,11 +171,13 @@ export class OfflineSidecar {
   async prompt(params, content, turnId = `${params.sessionId}-turn-${Date.now()}-${++this.sequence}`) {
     const start = this.events.length;
     const userMessageId = `${turnId}-user`;
-    // Electron/host normally persist the user row before agent.prompt. The
-    // sidecar emits assistant/tool rows, not a duplicate user message_end.
-    this.messages.set(userMessageId, {
+    // The real caller persists the user row before dispatch. Task can look up
+    // this row by ID even though context restoration excludes it.
+    const message = {
       id: userMessageId, role: "user", content, status: "complete", createdAt: new Date().toISOString(),
-    });
+    };
+    await this.host("session.appendMessage", { sessionId: params.sessionId, turnId, message });
+    this.messages.set(userMessageId, message);
     const result = await this.call("agent.prompt", { ...params, turnId, userMessageId, content });
     assert.equal(result.accepted, true);
     await this.waitFor(() => this.events.slice(start).some((envelope) =>
@@ -202,10 +209,32 @@ export class OfflineSidecar {
   }
 }
 
+export function fixtureRestoreContext({ messages, compaction }, params) {
+  const excluded = new Set(params.excludeMessageIds ?? []);
+  const retained = messages.filter(({ id }) => !excluded.has(id));
+  return { session: {
+    messages: retained, compaction, overflow: false, omittedMessages: 0,
+    readBytes: Buffer.byteLength(JSON.stringify({ messages: retained, compaction })),
+  } };
+}
+
 export function fixtureHost({ history = [], instructions = false } = {}) {
   return async (method, params) => {
     switch (method) {
-      case "session.get": return { session: { id: params.id, messages: history } };
+      case "session.restoreContext": return fixtureRestoreContext({ messages: history }, params);
+      case "session.get": {
+        if (params.messageLimit === undefined) return { session: { id: params.id, messages: history } };
+        const position = params.messageAround === undefined
+          ? undefined
+          : history.findIndex(({ id }) => id === params.messageAround);
+        if (position === -1) return { session: null };
+        const before = position === undefined
+          ? params.messageBefore ?? history.length
+          : position + Math.floor(params.messageLimit / 2) + 1;
+        const messageEnd = Math.min(before, history.length);
+        const messageStart = Math.max(0, messageEnd - params.messageLimit);
+        return { session: { id: params.id, messages: history.slice(messageStart, messageEnd), messageStart, messageEnd, hasMoreBefore: messageStart > 0 } };
+      }
       case "session.appendMessage": {
         const message = params?.message;
         assert.ok(message && typeof message.id === "string", "session.appendMessage requires a message id");

@@ -435,3 +435,5 @@ git history.
 | session-owned-file-manager-pages | [Keep an open File Manager editor with its session](session-owned-file-manager-pages.md) | Accepted (issue #57) |
 | browser-deployment-origins | [Scope the embedded browser by deployment](browser-deployment-origins.md) | Accepted |
 | file-manager-positions | [Positioned references in Pie Code File Manager](file-manager-positions.md) | Accepted |
+
+| bounded-session-context-restoration | [Bounded session context restoration](bounded-session-context-restoration.md) | Accepted |
