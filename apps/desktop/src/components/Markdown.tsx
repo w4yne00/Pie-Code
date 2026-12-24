@@ -19,14 +19,12 @@ import {
   type ReactNode,
 } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
-import rehypeKatex from "rehype-katex";
-import rehypeRaw from "rehype-raw";
-import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import {
   advanceMarkdownBlocks,
   emptyMarkdownBlockCache,
   markdownRemarkPlugins,
 } from "../lib/markdown-blocks";
+import { rehypePlugins } from "../lib/markdown-rehype";
 import {
   MAX_STREAMING_MARKDOWN_TAIL_CODE_UNITS,
   MAX_SYNC_MARKDOWN_CODE_UNITS,
@@ -51,6 +49,7 @@ import {
 import { TooltipButton } from "./ui";
 import { ContextMenu, useContextMenu } from "./ContextMenu";
 import { MarkdownTable } from "./MarkdownTable";
+import { MarkdownBoundary, MarkdownPlainText } from "./MarkdownFallback";
 import { MermaidSvgActions } from "./MermaidSvgActions";
 import { markdownTableData } from "../lib/markdown-table";
 import { PluginBlockRenderer } from "./PluginBlockRenderer";
@@ -72,6 +71,7 @@ import { useReferencedImageDataUrl } from "../lib/use-referenced-image-data-url"
 import { absoluteImagePath, remarkLocalImagePaths } from "../lib/markdown-image-paths";
 import { remarkNormalizeWrappedMarkdownLinkDestinations } from "../lib/markdown-link-destinations";
 import { useOpenChatFileRef } from "../hooks/use-preview-target";
+import { useTranscriptImageButton } from "../features/chat/transcript/transcript-image-gallery";
 import { directionAttr } from "../lib/text-direction";
 import {
   useChatFileMenuItems,
@@ -170,7 +170,7 @@ function tokenStyle(token: ThemedToken): CSSProperties | undefined {
 }
 
 /* Rows are cached by reference in the line cache, so settled lines memo-skip. */
-const TokenLine = memo(function TokenLine({ line }: { line: ThemedToken[] }) {
+export const TokenLine = memo(function TokenLine({ line }: { line: ThemedToken[] }) {
   return (
     <>
       {line.map((token, i) => (
@@ -182,7 +182,7 @@ const TokenLine = memo(function TokenLine({ line }: { line: ThemedToken[] }) {
   );
 });
 
-function useHighlightedTokens(
+export function useHighlightedTokens(
   code: string,
   lang: string,
 ): ThemedToken[][] | null {
@@ -733,6 +733,15 @@ function MarkdownImage({
   // Always run the hook before any branch so hook order stays stable when a
   // streaming src flips between remote and local. Remote images pass null.
   const dataUrl = useReferencedImageDataUrl(isRemote ? null : localRef);
+  const viewerTrigger = useTranscriptImageButton(
+    isRemote
+      ? localToolsAllowed ? { kind: "url", url: source, alt } : null
+      : dataUrl && localRef ? { kind: "file", path: localRef, baseDir, alt } : null,
+    () => {
+      if (isRemote) openHttpUrl(source);
+      else if (localRef) openFileRef(localRef, baseDir);
+    },
+  );
 
   /*
     A file the renderer can already show is still a file whose folder the user
@@ -751,7 +760,7 @@ function MarkdownImage({
         alt={alt ?? ""}
         className="chat-image-remote"
         title={urlTitle}
-        onClick={localToolsAllowed ? () => openHttpUrl(source) : undefined}
+        {...viewerTrigger}
       />
     );
   }
@@ -763,7 +772,7 @@ function MarkdownImage({
         alt={alt ?? ""}
         className="chat-image-local"
         title={rel ? fileTitle : source}
-        onClick={localRef ? () => openFileRef(localRef, baseDir) : undefined}
+        {...viewerTrigger}
         onContextMenu={onLocalContextMenu}
       />
     );
@@ -883,30 +892,6 @@ const staticRemarkPlugins = [
   remarkLocalImagePaths,
 ];
 
-// Extend the default schema only for the media elements rendered above, plus
-// `remark-math`'s math classes on `<code>`: the default `language-*` allow list
-// drops `math-display`, which leaves `rehype-katex` rendering TeX `\[ … \]`
-// (single-line or mid-paragraph) as inline math instead of display math.
-const sanitizeSchema = {
-  ...defaultSchema,
-  attributes: {
-    ...defaultSchema.attributes,
-    code: [["className", /^language-./, "math-inline", "math-display"]],
-    img: [...(defaultSchema.attributes?.img || []), "src", "alt", "title", "className"],
-    audio: ["src", "controls", "preload", "className"],
-    video: ["src", "controls", "preload", "className", "poster"],
-    source: ["src", "type"],
-  },
-  tagNames: [
-    ...(defaultSchema.tagNames || []),
-    "audio",
-    "video",
-    "source",
-  ],
-};
-
-const rehypePlugins = [rehypeRaw, [rehypeSanitize, sanitizeSchema], rehypeKatex] as Options["rehypePlugins"];
-
 /* ---------- block splitting ---------- */
 
 /*
@@ -990,19 +975,29 @@ const Block = memo(function MarkdownBlock({
   );
 });
 
-export const Markdown = memo(function Markdown({
-  source,
-  renderDiagrams = true,
-  baseDir,
-  streaming = false,
-}: {
+type MarkdownProps = {
   source: string;
   renderDiagrams?: boolean;
   /** True only while an assistant message is still receiving text. */
   streaming?: boolean;
   /** Workspace-relative directory of the source file, for `./` / `../` links. */
   baseDir?: string;
-}) {
+};
+
+export const Markdown = memo(function Markdown(props: MarkdownProps) {
+  return (
+    <MarkdownBoundary source={props.source}>
+      <MarkdownContent {...props} />
+    </MarkdownBoundary>
+  );
+});
+
+function MarkdownContent({
+  source,
+  renderDiagrams = true,
+  baseDir,
+  streaming = false,
+}: MarkdownProps) {
   const workspaceRoot = useAppStore((s) => s.workspace?.path);
 
   /*
@@ -1021,7 +1016,6 @@ export const Markdown = memo(function Markdown({
     (event, target) => openFileMenu(event, { items: fileMenuItems(target) }),
     [fileMenuItems, openFileMenu],
   );
-  const { t } = useTranslation();
   const fullSourceTooLarge = source.length > MAX_SYNC_MARKDOWN_CODE_UNITS;
   const markdownTailLimit = streaming
     ? MAX_STREAMING_MARKDOWN_TAIL_CODE_UNITS
@@ -1053,14 +1047,7 @@ export const Markdown = memo(function Markdown({
     <MarkdownFileMenuContext.Provider value={openMarkdownFileMenu}>
       <MarkdownBaseDirContext.Provider value={baseDir ?? ""}>
         {fullSourceTooLarge ? (
-          <div
-            className="markdown-plain-fallback"
-            data-source-start={0}
-            data-source-end={source.length}
-          >
-            <div role="status">{t("chat.markdownPlainTextFallback")}</div>
-            <pre>{source}</pre>
-          </div>
+          <MarkdownPlainText source={source} reason="size" />
         ) : blocks.map((raw, i) => {
           const start = sourceOffset;
           sourceOffset = start + raw.length;
@@ -1068,15 +1055,12 @@ export const Markdown = memo(function Markdown({
           const tailTooLarge = streaming && raw.length > markdownTailLimit;
           if (tailTooLarge) {
             return (
-              <div
-                className="markdown-plain-fallback"
+              <MarkdownPlainText
                 key={i}
-                data-source-start={start}
-                data-source-end={start + raw.length}
-              >
-                <div role="status">{t("chat.markdownPlainTextFallback")}</div>
-                <pre>{originalRaw}</pre>
-              </div>
+                source={originalRaw}
+                offset={start}
+                reason="size"
+              />
             );
           }
           return (
@@ -1095,4 +1079,4 @@ export const Markdown = memo(function Markdown({
       <ContextMenu state={fileMenu} onClose={closeFileMenu} />
     </MarkdownFileMenuContext.Provider>
   );
-});
+}

@@ -41,6 +41,7 @@ import {
   useTranscriptMenu,
 } from "./TranscriptMenu";
 import { getExtraMessageAttachments } from "./extra-attachments";
+import { TranscriptImageGallery } from "./transcript-image-gallery";
 import { directionAttr } from "../../../lib/text-direction";
 
 /**
@@ -422,7 +423,7 @@ export const MessageRow = memo(function MessageRow({
                 </div>
               </form>
             ) : isUser ? (
-              <>
+              <TranscriptImageGallery>
                 {directories.paths.length ? (
                   <div className="directory-reference-list">
                     {directories.paths.map((path, index) => (
@@ -461,10 +462,10 @@ export const MessageRow = memo(function MessageRow({
                     {attachmentChips}
                   </div>
                 ) : attachmentChips}
-              </>
+              </TranscriptImageGallery>
             ) : (
               <div className="prose-chat">
-                <Markdown source={displayed} />
+                <TranscriptImageGallery><Markdown source={displayed} /></TranscriptImageGallery>
               </div>
             )}
           </div>

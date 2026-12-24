@@ -13,7 +13,7 @@ import { resolveHostBinary } from "./e2e/host.mjs";
 const root = repositoryRoot(), hostBinary = resolveHostBinary();
 const { build } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
 const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR || tmpdir(), "review-e2e-"));
-const screenshots = join(root, "docs/public/screenshots/review-history");
+const screenshots = process.env.PI_REVIEW_SCREENSHOTS_DIR ?? join(root, "docs/public/screenshots/review-history");
 await mkdir(screenshots, { recursive: true });
 try {
   await build({ entryPoints: [join(root, "scripts/e2e/review-history.tsx")], outfile: join(temp, "renderer.js"), bundle: true,

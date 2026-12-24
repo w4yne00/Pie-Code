@@ -229,7 +229,11 @@ try {
   );
   await waitFor(() => evaluate(`!!document.querySelector('[data-nav="settings"]') && !document.querySelector('.startup-splash')`),30000,"desktop ready");
   await evaluate(`document.querySelector('[data-nav="settings"]').click()`);
-  await waitFor(() => evaluate(`!!document.querySelector('.settings-nav')`),10000,"settings nav");
+  await waitFor(() => evaluate(`(() => {
+    document.querySelector('[data-surface="startup-guide"] .startup-guide-header button')?.click();
+    document.querySelector('[data-surface="announcement"] .app-announcement-header button')?.click();
+    return !!document.querySelector('.settings-nav');
+  })()`),10000,"settings nav");
   // The settings rail groups destinations ("模型" lives in the 智能体 group);
   // the search box filters the same nav, so locating by query exercises the
   // shipped path instead of a hardcoded button label.
@@ -250,7 +254,7 @@ try {
   await waitFor(() => evaluate(`document.body.innerText.includes('已设为生图模型')`),5000,"settings save success feedback");
   await waitFor(async () => (await invoke("settingsGet")).infiniteProviderRetry === false,5000,"normalized settings save round trip");
   assert.ok(await evaluate(`!document.body.innerText.includes('infiniteProviderRetry is invalid')`));
-  await evaluate(`document.querySelector('[data-nav="back-to-app"]').click()`);
+  await evaluate(`document.querySelector('[data-nav="close-settings"]').click()`);
   await waitFor(() => evaluate(`!!document.querySelector('.composer-model-thinking-chip')`),10000,"composer model chip");
   await evaluate(`document.querySelector('.composer-model-thinking-chip').click()`);
   await waitFor(() => evaluate(`!!document.querySelector('.composer-model-search input')`),5000,"composer model root");
@@ -317,7 +321,7 @@ try {
   await waitFor(() => evaluate(`!!document.querySelector('.generated-image-viewer[open]')`),5000,"image viewer opens");
   assert.equal(await evaluate(`document.querySelectorAll('.generated-image-viewer-thumb').length`),2);
   assert.ok(await evaluate(`document.querySelectorAll('.generated-image-viewer-thumb')[1]?.getAttribute('aria-current') === 'true'`));
-  assert.ok(await evaluate(`!!document.querySelector('.generated-image-viewer-header-actions button[aria-label="在文件夹中显示"]')`));
+  assert.ok(await evaluate(`!!document.querySelector('.generated-image-viewer-actions button[aria-label="在文件夹中显示"]')`));
   await waitFor(() => evaluate(`document.querySelector('.generated-image-viewer-viewport img')?.dataset.sized === 'true'`),5000,"viewer image sized");
   await evaluate(`(() => {
     const target = document.querySelectorAll('.generated-image-viewer-thumb img')[0];
@@ -336,13 +340,13 @@ try {
   assert.ok(await evaluate(`document.querySelectorAll('.generated-image-viewer-thumb')[1].getAttribute('aria-current') === 'true'`), "reselecting the current image cancels a pending decode");
   assert.ok(await watchImageContinuity('.generated-image-viewer-viewport', 'img'));
   assert.ok(await watchViewerSizing());
-  await click("上一张图片", ".generated-image-viewer-navigation button", true);
+  await click("上一张图片", ".generated-image-viewer-step", true);
   await waitFor(() => evaluate(`document.querySelectorAll('.generated-image-viewer-thumb')[0]?.getAttribute('aria-current') === 'true'`),5000,"first thumbnail selected");
   const viewerContinuity = await imageStayedVisible();
   assert.ok(viewerContinuity.every(Boolean), `viewer image remains painted while switching selection: ${JSON.stringify(viewerContinuity)}`);
   const viewerSizing = await viewerStayedSized();
   assert.ok(viewerSizing.length > 0 && viewerSizing.every(Boolean), `viewer image stays fitted while switching selection: ${JSON.stringify(viewerSizing)}`);
-  await evaluate(`document.querySelector('.generated-image-viewer-header button').focus()`);
+  await evaluate(`document.querySelector('.generated-image-viewer-toolbar button').focus()`);
   await key("ArrowRight",39);
   await waitFor(() => evaluate(`document.querySelectorAll('.generated-image-viewer-thumb')[1]?.getAttribute('aria-current') === 'true'`),5000,"second thumbnail selected");
   assert.ok(await evaluate(`(() => {const image=document.querySelector('.generated-image-viewer-viewport img');const thumb=document.querySelectorAll('.generated-image-viewer-thumb')[1]?.querySelector('img');return !image || image.src === thumb?.src})()`),"viewer never shows a stale selected image");
@@ -352,7 +356,7 @@ try {
   await screenshot("image-viewer.png");
   await send("Emulation.setDeviceMetricsOverride", {width:600,height:700,deviceScaleFactor:1,mobile:false});
   await waitFor(() => evaluate(`getComputedStyle(document.querySelector('.generated-image-viewer-thumbs')).flexDirection === 'row'`),5000,"narrow viewer thumbnail layout");
-  assert.ok(await evaluate(`document.querySelector('.generated-image-viewer-header-actions a')?.getBoundingClientRect().right <= innerWidth`),"download stays reachable in narrow viewer");
+  assert.ok(await evaluate(`document.querySelector('.generated-image-viewer-actions a')?.getBoundingClientRect().right <= innerWidth`),"download stays reachable in narrow viewer");
   await screenshot("image-viewer-narrow.png");
   await send("Emulation.setDeviceMetricsOverride", { ...desktopViewport, deviceScaleFactor: 1, mobile: false });
   await key("Escape",27);
