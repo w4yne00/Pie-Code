@@ -14,6 +14,10 @@ const inspectorSource = await readFile(
   new URL("../src/components/ContextUsageInspector.tsx", import.meta.url),
   "utf8",
 );
+const statisticsSource = await readFile(
+  new URL("../src/features/chat/context-usage/ContextStatistics.tsx", import.meta.url),
+  "utf8",
+);
 const composerSource = await readComposerSource();
 const minimapSource = await readFile(
   new URL("../src/components/ConversationMinimap.tsx", import.meta.url),
@@ -590,7 +594,7 @@ test("assistant context inspector keeps a compact summary and retry action wired
   assert.match(inspectorSource, /chat\.usageThroughput/);
   assert.match(inspectorSource, /contextOccupancyTokens\(turnUsage\)/);
   assert.match(inspectorSource, /<ContextStatistics/);
-  assert.match(inspectorSource, /<UsageDetails/);
+  assert.match(statisticsSource, /<UsageDetails/);
   assert.doesNotMatch(inspectorSource, /turnUsage\.cacheReadTokens/);
   assert.match(inspectorSource, /portalToBody\(popover\)/);
   assert.match(inspectorSource, /getBoundingClientRect\(\)/);

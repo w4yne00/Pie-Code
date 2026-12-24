@@ -253,7 +253,7 @@ describe("fixed-metering provider fixtures", () => {
       });
       const session = summarizeMessageUsage([asMessage(received[0])]);
       expect(session?.costStatus).toBe("reported");
-      expect(summarizeModelCalls(session!).average).toBeCloseTo((40 * 1000) / 350, 5);
+      expect(summarizeModelCalls(session!)?.average).toBeCloseTo((40 * 1000) / 350, 5);
     } finally {
       clockSpy.mockRestore();
     }

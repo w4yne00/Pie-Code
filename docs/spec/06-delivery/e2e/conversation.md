@@ -2682,8 +2682,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   filtered-out assistant replies carrying usage or timing and no prose still
   shows the meta row: its model badge and usage capsule follow any rendered
   rows. The
-  capsule's speed is summed output tokens over summed
-  response duration, and its total sums input/output/cache read/cache write
+  capsule's speed is the complete observed model-call average (output divided
+  by request time including wait), falling back to summed output tokens over
+  summed response duration when call measurements are incomplete, and its total sums input/output/cache read/cache write
   across the visual turn's assistant messages, including reasoning-only
   intermediate replies rendered as activity rows and filtered-out assistant
   replies carrying usage or timing (each message counted

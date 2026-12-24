@@ -15,8 +15,8 @@ import {
 } from "@pi-desktop/shared";
 import { useAppStore } from "../stores/app-store";
 import { formatToolDuration } from "../lib/tool-display";
-import { SegmentedControl, TooltipButton } from "./ui";
-import { UsageDetails } from "../features/chat/context-usage/UsageDetails";
+import { TooltipButton } from "./ui";
+import { ContextStatistics } from "../features/chat/context-usage/ContextStatistics";
 import {
   aggregateToolTokenUsage,
   composerContextUsage,
@@ -56,7 +56,7 @@ export function ContextUsageInspector({
   responseOutputEstimated?: boolean;
   compactedContextTokens?: number;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const panelId = useId();
   // The transcript shows one row per compaction; the inspector adds what those
   // rows cannot — how much of the model context the newest summary occupies.
@@ -146,6 +146,10 @@ export function ContextUsageInspector({
   // rows below carry percentages that close it.
   const timingCovered =
     sessionTiming.historyStatus === "ready" && timingBreakdown?.otherPercent !== undefined;
+  const completeShare = new Intl.NumberFormat(i18n.language, {
+    style: "percent",
+    maximumFractionDigits: 0,
+  }).format(1);
   const toolRows = aggregateToolTokenUsage(tools);
   const toolTotal = toolRows.reduce(
     (total, row) => total + row.totalTokens,
@@ -387,7 +391,7 @@ export function ContextUsageInspector({
           <div className="context-inspector-summary-row">
             <strong>{t("chat.usageSessionTime")}</strong>
             <span className="context-inspector-summary-values">
-              {formatToolDuration(sessionTiming.timing.elapsedMs / 1_000)}{timingCovered ? " · 100%" : ""}
+              {formatToolDuration(sessionTiming.timing.elapsedMs / 1_000)}{timingCovered ? ` · ${completeShare}` : ""}
             </span>
           </div>
           <div className="context-inspector-summary-row">
@@ -497,32 +501,6 @@ export function ContextUsageInspector({
       {popover && typeof document !== "undefined"
         ? portalToBody(popover)
         : null}
-    </div>
-  );
-}
-
-function ContextStatistics({ request, turn, session, loading }: {
-  request: MessageUsage;
-  turn: MessageUsage;
-  session?: MessageUsage;
-  loading: boolean;
-}) {
-  const { t } = useTranslation();
-  const [scope, setScope] = useState<"request" | "turn" | "session">("session");
-  const selected = { request, turn, session }[scope];
-  return (
-    <div className="context-statistics">
-      <SegmentedControl value={scope} onChange={setScope} label={t("chat.usageProviderUsage")}
-        options={[
-          { value: "request", label: t("chat.usageLastRequest") },
-          { value: "turn", label: t("chat.usageTurn") },
-          { value: "session", label: t("chat.usageSession") },
-        ]} />
-      {selected ? <UsageDetails key={scope} usage={selected} /> : (
-        <div role="status" aria-busy={loading}>
-          {t(loading ? "common.loading" : "chat.usageTimingUnavailable")}
-        </div>
-      )}
     </div>
   );
 }

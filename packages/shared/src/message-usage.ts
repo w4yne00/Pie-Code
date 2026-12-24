@@ -98,6 +98,7 @@ export function aggregateUsage(rows: readonly MessageUsage[]): MessageUsage | un
         operations.set(record.operationId, record);
         continue;
       }
+      // A late partial snapshot must not replace an already-complete report.
       const replace = record.totalTokens > previous.totalTokens ||
         (record.totalTokens === previous.totalTokens && (
           !hasKnownCost(previous) || (hasKnownCost(record) && record.costStatus === "reported")

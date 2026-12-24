@@ -48,16 +48,16 @@ export function accountModelStream(
   const elapsed = () => Math.max(0, Math.round(performance.now() - startedAt));
   const stream = createStream();
   let firstTokenMs: number | undefined;
-  let reported = false;
+  let settled = false;
   const account = (message: AssistantMessage): AssistantMessage => {
-    if (reported) return message;
+    if (settled) return message;
+    settled = true;
     const modelCall = {
       durationMs: elapsed(),
       ...(firstTokenMs !== undefined ? { firstTokenMs } : {}),
       ...(message.stopReason !== "pending" ? { stopReason: message.stopReason } : {}),
     };
     return accountModelResult(message, { ...identity, modelCall }, (usage) => {
-      reported = true;
       options.onUsage?.(usage);
     });
   };

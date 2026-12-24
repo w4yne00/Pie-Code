@@ -129,6 +129,10 @@ fn merge_operation(previous: &mut Value, incoming: &Value) {
                     previous["modelCall"] = model_call;
                 }
             }
+        } else if previous.get("modelCall").is_none() {
+            if let Some(model_call) = incoming.get("modelCall").cloned() {
+                previous["modelCall"] = model_call;
+            }
         }
         return;
     }
@@ -636,6 +640,15 @@ mod tests {
             assert_eq!(total["operations"][0]["modelCall"], measured["modelCall"]);
             assert_eq!(total["costStatus"], "reported");
         }
+        // A later partial snapshot must not drop an earlier measurement.
+        let mut partial = measured.clone();
+        partial["totalTokens"] = json!(10);
+        partial["outputTokens"] = json!(1);
+        partial["inputTokens"] = json!(9);
+        assert_eq!(
+            merge_usage(Some(&priced), &partial)["operations"][0]["modelCall"],
+            measured["modelCall"]
+        );
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.sqlite");

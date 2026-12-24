@@ -69,15 +69,22 @@ describe("physical request accounting", () => {
     const missing: MessageUsage[] = [];
     const missingMessage = response();
     Reflect.deleteProperty(missingMessage, "usage");
-    const missingStream = accountModelStream({ id: "physical", provider: "openai" }, () => {
-      const inner = createAssistantMessageEventStream();
-      inner.push({ type: "done", reason: "stop", message: missingMessage });
-      inner.end();
-      return inner;
-    }, { onUsage: (usage) => missing.push(usage) });
-    await missingStream.result();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+    try {
+      const missingStream = accountModelStream({ id: "physical", provider: "openai" }, () => {
+        const inner = createAssistantMessageEventStream();
+        inner.push({ type: "done", reason: "stop", message: missingMessage });
+        inner.end();
+        return inner;
+      }, { onUsage: (usage) => missing.push(usage) });
+      for await (const _event of missingStream) { /* Consume the completed stream. */ }
+      const readsAfterIteration = clock.mock.calls.length;
+      expect(usageFromPi((await missingStream.result()).usage)).toBeUndefined();
+      expect(clock.mock.calls.length).toBe(readsAfterIteration);
+    } finally {
+      clock.mockRestore();
+    }
     expect(missing).toHaveLength(0);
-    expect(usageFromPi((await missingStream.result()).usage)).toBeUndefined();
   });
 
   it.each([[0, 0], [0, 4], [9, 0]])("retains cache read/write %j/%j through accounting and replay", async (cacheRead, cacheWrite) => {
