@@ -932,9 +932,11 @@ loss.
 The window is an upper bound on what the Host keeps, not only on what it
 replays. A started Host expires events that left the age window on a periodic
 sweep (at most every ten minutes), so an idle session does not keep a full
-window until its next event. Deleting a session releases its stream and turn
-records; if the same session id is used again, its stream starts a new epoch,
-so an old cursor resynchronizes instead of replaying.
+window until its next event. Deleting a session releases its stream, turn
+records, and in-memory queue. Existing subscribers receive `resync.required`
+and their subscriptions close with `CURSOR_EXPIRED`. If the session id is used
+again, its stream starts a new epoch and cursors from the old epoch require
+resynchronization.
 
 WebSocket clients SHOULD send `events/ack` with the highest applied durable
 sequence. The Host MAY use the acknowledgment to release transport buffers, but

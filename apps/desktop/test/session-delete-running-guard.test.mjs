@@ -51,12 +51,14 @@ function buildHarness({ hostCall, sidecarCall }) {
   const sidecar = sidecarCall
     ? { call: (method, input) => sidecarCall(method, input), clearProjectInstructionRoot() {}, clearVendorAuthBindings() {} }
     : null;
+  const cleanup = load("../electron/main/session-cleanup.ts", {});
   const { registerSessionIpc } = load("../electron/main/ipc/session-ipc.ts", {
     electron: { shell: {} },
     "node:fs": fs,
     "node:path": path,
     "@pi-desktop/shared": { ErrorCodes, IPC },
     "../importers": {},
+    "../session-cleanup": cleanup,
     "../services/session-collaboration": {},
     "../bootstrap/remote-hosts.js": { getActiveRemoteHostsBoot: () => null },
     "../services/session-search": {

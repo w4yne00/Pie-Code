@@ -64,6 +64,7 @@ import type { ClipboardHistory } from "../clipboard-history";
 import type { TurnEndedPayload } from "../runtime/session-coordination";
 import type { HostProcess } from "../host-process";
 import type { AgentSidecar } from "../agent-sidecar";
+import { createPluginSessionDelete } from "./plugin-session-delete";
 import { createPluginSessionContext } from "./plugin-session-context";
 import { createPluginProjectLister } from "./plugin-projects";
 import { createFileManagerPanelBridge, createFileManagerWorkspaceResolver, createPluginSessionProjectResolver } from "./plugin-session-project";
@@ -81,7 +82,8 @@ export type PluginServicesDependencies = {
   getHost: () => HostProcess | null;
   getSidecar: () => AgentSidecar | null;
   /** Release Agent Host state after a plugin deletes a session. */
-  onSessionDeleted: (sessionId: string) => void;
+  onSessionDeleted: (sessionId: string) => Promise<void>;
+  acquireSessionOperation: (sessionId: string) => Promise<() => void>;
   sendToRenderer: (channel: string, payload: unknown) => void;
   safeOpenExternal: (rawUrl: unknown) => Promise<void>;
   stripWinLongPrefix: (path: string) => string;
@@ -125,6 +127,7 @@ export function createPluginServices({
   getHost,
   getSidecar,
   onSessionDeleted,
+  acquireSessionOperation,
   sendToRenderer,
   safeOpenExternal,
   stripWinLongPrefix,
@@ -196,7 +199,6 @@ export function createPluginServices({
       (method === "plugin.session.importBatch" && Number(body.imported ?? 0) > 0) ||
       (method === "plugin.session.rename" && body.updated === true) ||
       (method === "plugin.session.setAutoTitle" && body.updated === true) ||
-      (method === "plugin.session.delete" && body.deleted === true) ||
       // Message-level writes (ADR 0339) also change what the user sees in the
       // open transcript, so they announce themselves like the session writes.
       (method === "plugin.session.appendMessage" && typeof body.messageId === "string") ||
@@ -207,10 +209,6 @@ export function createPluginServices({
       // `sessionId` scopes the refresh to the session that actually changed, so
       // the shell can repaint an open transcript without re-selecting it.
       const sessionId = typeof input.sessionId === "string" ? input.sessionId : undefined;
-      if (method === "plugin.session.delete" && sessionId) {
-        pluginViews.closeFileManagerSession(sessionId);
-        onSessionDeleted(sessionId);
-      }
       sendToRenderer(IPC.event.sessionsChanged, {
         reason: method,
         pluginId,
@@ -445,7 +443,13 @@ export function createPluginServices({
       importBatch: (pluginId, input) =>
         callPluginSessionHost("plugin.session.importBatch", pluginId, input),
       rename: (pluginId, input) => callPluginSessionHost("plugin.session.rename", pluginId, input),
-      delete: (pluginId, input) => callPluginSessionHost("plugin.session.delete", pluginId, input),
+      delete: createPluginSessionDelete({
+        getHost,
+        acquireSessionOperation,
+        closeSessionView: (sessionId) => pluginViews.closeFileManagerSession(sessionId),
+        onSessionDeleted,
+        sendToRenderer,
+      }),
       appendMessage: (pluginId, input) =>
         callPluginSessionHost("plugin.session.appendMessage", pluginId, input),
       replaceMessages: (pluginId, input) =>

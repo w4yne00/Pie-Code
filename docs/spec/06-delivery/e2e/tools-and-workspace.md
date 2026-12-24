@@ -2956,15 +2956,17 @@ session data is used.
 - Steps: run a two-turn session whose first turn reads a workspace file, then
   run the same first turn in a second session. While the first session has a
   turn in flight, release idle runtimes. Send the released session its next
-  prompt. Start a third session whose Write tool waits for approval; release
-  idle runtimes again before deciding the approval.
+  prompt. Pause a Write tool for approval, approve it, release the runtime, and
+  send a follow-up. Repeat release after an approved Plan, with a persisted
+  compaction checkpoint, and with a detached Bash job.
 - Expected: only the idle session is released while its peer stays live; the
   approval-waiting session is also kept until its decision settles; the
   released session rebuilds from its transcript; its next request extends the
   earlier request byte for byte with the same tool declarations, including
-  persisted reasoning; writes remain in the original transcript and the
-  rebuild does not duplicate persisted rows or usage. Existing compaction,
-  background-Bash, and Stop regressions remain in the full agent-runtime suite.
+  persisted reasoning. Desktop event persistence and its outbox record the
+  approved write and usage once. The approved Plan retains its hidden
+  instruction, the checkpoint survives rehydration, and the detached Bash job
+  keeps running until the rebuilt runtime stops it.
 - Automated: `scripts/e2e-sidecar-idle-release.mjs`; unit coverage in
   `idle-runtimes.test.ts` for the controlled TTL, approval-waiting request
   holds, owned sweep disposal, pins, release races, and failed disposal, and in

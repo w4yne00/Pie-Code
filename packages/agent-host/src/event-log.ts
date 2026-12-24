@@ -185,8 +185,25 @@ export class EventHub {
    * Drop a deleted session's stream and every event it retained. A later
    * stream for the same id starts a new epoch, so an old cursor resyncs.
    */
-  forget(sessionId: string): void {
+  forget(sessionId: string, revision = 0): void {
+    const stream = this.streams.get(sessionId);
+    if (!stream) return;
     this.streams.delete(sessionId);
+    const subscriptions = [...this.subscriptions.values()].filter(
+      (subscription) => subscription.scope === "session" && subscription.sessionId === sessionId,
+    );
+    if (subscriptions.length === 0) return;
+    for (const subscription of subscriptions) this.subscriptions.delete(subscription.id);
+    const notice = stream.append({
+      scope: "session", sessionId, revision, kind: "resync.required", payload: { reason: "epoch" },
+    });
+    for (const subscription of subscriptions) {
+      subscription.sink.deliver(notice);
+      subscription.sink.close(
+        racpError("CURSOR_EXPIRED", "the session was deleted"),
+        subscription.lastDelivered,
+      );
+    }
   }
 
   /**

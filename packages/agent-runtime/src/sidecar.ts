@@ -76,7 +76,7 @@ const runtimes: RuntimeMap = new Map();
 /** Runtimes that hold trusted-extension state and commands a rebuild would lose. */
 const extensionRuntimes = new WeakSet<DesktopAgentRuntime>();
 const idleRuntimes = new IdleRuntimes(runtimes, {
-  isPinned: (_sessionId, runtime) => extensionRuntimes.has(runtime),
+  isPinned: (_sessionId, runtime) => extensionRuntimes.has(runtime) || runtime.hasUnpersistedPlanInstruction(),
   log: (message) => console.error(message),
 });
 idleRuntimes.start();

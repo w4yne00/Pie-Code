@@ -174,6 +174,7 @@ export class AgentHost {
   private readonly allowRemoteSessionGrants: boolean;
   private readonly snapshotItems: number;
   private readonly onQueueChange?: (sessionId: string, entries: QueueEntryView[]) => void;
+  private disposed = false;
   private readonly states = new Map<string, SessionState>();
   private readonly turnIndex = new Map<string, string>();
   private readonly runtimeAliases = new Map<string, string>();
@@ -204,10 +205,11 @@ export class AgentHost {
   /** Restore persisted queue records; every restored session starts held. */
   async start(): Promise<void> {
     await this.queue.restore();
-    this.hub.startExpiring();
+    if (!this.disposed) this.hub.startExpiring();
   }
 
   dispose(): void {
+    this.disposed = true;
     this.hub.dispose();
   }
 
@@ -216,14 +218,20 @@ export class AgentHost {
    * records. Callers do this after the session is gone and its runtime disposed.
    */
   forgetSession(sessionId: string): void {
-    this.hub.forget(sessionId);
     const state = this.states.get(sessionId);
-    if (!state) return;
     this.states.delete(sessionId);
-    for (const turnId of state.turns.keys()) this.turnIndex.delete(turnId);
-    for (const [runtimeTurnId, turnId] of this.runtimeAliases) {
-      if (state.turns.has(turnId)) this.runtimeAliases.delete(runtimeTurnId);
+    this.queue.forget(sessionId);
+    this.approvals.cancelForSession(sessionId, state?.revision ?? 0);
+    for (const [key, entry] of this.idempotency) {
+      if (entry.sessionId === sessionId) this.idempotency.delete(key);
     }
+    if (state) {
+      for (const turnId of state.turns.keys()) this.turnIndex.delete(turnId);
+      for (const [runtimeTurnId, turnId] of this.runtimeAliases) {
+        if (state.turns.has(turnId)) this.runtimeAliases.delete(runtimeTurnId);
+      }
+    }
+    this.hub.forget(sessionId, state?.revision ?? 0);
   }
 
   // -------------------------------------------------------------------------
@@ -574,6 +582,7 @@ export class AgentHost {
         ...(idempotencyKey ? { idempotencyKey } : {}),
         principal,
       });
+      if (this.states.get(state.id) !== state) throw racpError("NOT_FOUND", "the session was deleted");
       turn = this.ensureTurn(state, started.turnId);
       if (!isTerminal(turn.status) && !isActive(turn.status)) turn.status = "running";
       turn.admission = admission;
@@ -585,6 +594,7 @@ export class AgentHost {
         state.status = "running";
       }
     }
+    if (this.states.get(state.id) !== state) throw racpError("NOT_FOUND", "the session was deleted");
     if (idempotencyKey) this.rememberIdempotency(`${principal.subject}|${idempotencyKey}`, {
       turnId: turn.id,
       inputHash,
@@ -1003,6 +1013,7 @@ export class AgentHost {
 
   private async drainAdmitted(sessionId: string): Promise<void> {
       while (true) {
+        if (this.queue.size(sessionId) === 0) return;
         const state = this.state(sessionId);
         if (this.queue.isHeld(sessionId) || this.isOccupied(state)) return;
         const head = this.queue.peek(sessionId);
@@ -1013,7 +1024,7 @@ export class AgentHost {
           continue;
         }
         const record = await this.queue.shift(sessionId);
-        if (!record) return;
+        if (!record || this.states.get(sessionId) !== state) return;
         const turn = this.ensureTurn(state, record.id);
         this.startingQueuedTurns.set(sessionId, turn);
         try {
@@ -1029,6 +1040,7 @@ export class AgentHost {
             ...(record.idempotencyKey ? { idempotencyKey: record.idempotencyKey } : {}),
             principal: { subject: record.principalSubject, roles: ["controller"] },
           });
+          if (this.states.get(sessionId) !== state) return;
           turn.runtimeTurnId = started.turnId;
           this.runtimeAliases.set(started.turnId, turn.id);
           turn.queuePosition = undefined;
@@ -1050,6 +1062,7 @@ export class AgentHost {
           void this.deliverPromotedBlock(state, started.turnId);
           return;
         } catch (error) {
+          if (this.states.get(sessionId) !== state) return;
           turn.status = "failed";
           turn.endedAt = new Date(this.clock.now()).toISOString();
           turn.error = {

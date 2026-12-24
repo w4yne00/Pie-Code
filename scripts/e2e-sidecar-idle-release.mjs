@@ -3,23 +3,28 @@
  * An idle session's runtime is released, a running one is kept, and the
  * released session's next turn rebuilds from its transcript and sends the
  * provider the same request prefix a kept runtime would, so prompt caching
- * still applies. Message persistence is harness-owned and follows Electron
- * main's rules for assistant and tool rows; the UI is not exercised.
+ * still applies. The Desktop event persistence and durable outbox run against
+ * the isolated Host.
  */
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AgentSidecar } from "../packages/host-runtime/dist/agent-sidecar.js";
 import { DEEPSEEK_MODELS } from "../packages/agent-runtime/node_modules/@earendil-works/pi-ai/dist/providers/deepseek.models.js";
 import { modelConfigFromPi } from "../packages/agent-runtime/dist/model-capabilities.js";
-import { addUsage } from "../packages/shared/dist/message-usage.js";
 import { PROTOCOL_VERSION } from "../packages/shared/dist/protocol.js";
 import { withScenario } from "./e2e/fixture.mjs";
 import { resolveHostBinary } from "./e2e/host.mjs";
 import { createSession } from "./e2e/session.mjs";
+
+register(new URL("../apps/desktop/test/helpers/ts-import-hooks.mjs", import.meta.url));
+const { createEventPersistence } = await import("../apps/desktop/electron/main/runtime/event-persistence.ts");
+const { createSessionCoordination } = await import("../apps/desktop/electron/main/runtime/session-coordination.ts");
+const { PersistenceOutbox } = await import("../apps/desktop/electron/main/persistence-outbox.ts");
 
 const root = await mkdtemp(join(tmpdir(), "pie-idle-release-e2e-"));
 const requests = [];
@@ -82,18 +87,41 @@ await writeFile(
 );
 
 try {
-  await withScenario("E2E-sidecar-idle-release", async ({ host, workspace }) => {
+  await withScenario("E2E-sidecar-idle-release", async ({ host, workspace, dataDir }) => {
     await writeFile(join(workspace, "notes.txt"), "Release idle runtimes after thirty minutes.\n");
-    let writes = Promise.resolve();
-    let writeError;
     let stderr = "";
     const turns = new Map();
-    const toolRows = new Map();
-    const persist = (sessionId, message, turnId) => {
-      writes = writes
-        .then(() => host.call("session.appendMessage", { sessionId, turnId, message }))
-        .catch((error) => { writeError ??= error; });
-    };
+    const persistenceErrors = [];
+    const activeTurns = new Map();
+    const coordination = createSessionCoordination({
+      activeTurns, getMainWindow: () => null, getViewingSessionId: () => null,
+    });
+    const outbox = new PersistenceOutbox(dataDir, (...entry) => persistenceErrors.push(entry));
+    const hostPort = { call: host.call.bind(host), isAvailable: () => true };
+    const eventPersistence = createEventPersistence({
+      runtimeState: { host: hostPort },
+      activeTurns,
+      steeringReplies: new Set(),
+      completionNoticeTurns: new Set(),
+      activeToolCalls: new Map(),
+      activeToolCallKey: coordination.activeToolCallKey,
+      approvedExecutionIdsBySession: new Map(),
+      approvedExecutionTurns: new Map(),
+      pendingExecutionFinishes: new Map(),
+      planSubmissionTurnIds: new Set(),
+      planSubmissionTurnKey: coordination.planSubmissionTurnKey,
+      inflightCheckpointer: { observe() {}, flush: async () => {}, settleIf() {} },
+      persistenceOutbox: outbox,
+      addActiveTurnUsage: coordination.addActiveTurnUsage,
+      logger: { app: (_scope, level, ...entry) => {
+        if (level === "warn" || level === "error") persistenceErrors.push(entry);
+      } },
+      finishTurn: async () => {},
+      isStaleTerminalEvent: coordination.isStaleTerminalEvent,
+      transcriptRewrite: coordination,
+      finishApprovedExecution: async () => {},
+      emitAgentEvent() {},
+    });
     const sidecar = new AgentSidecar({
       launch: {
         command: process.execPath,
@@ -109,42 +137,8 @@ try {
       const { event, turnId, sessionId } = envelope;
       const turn = turns.get(turnId);
       if (event.type === "error") turn?.errors.push(event.error);
-      // Electron main keeps assistant rows that carry text, thinking, a tool
-      // call, or provider replay data.
-      if (event.type === "message_end" && event.message.role === "assistant") {
-        const message = event.message;
-        const empty = !(message.content || "").trim() && !(message.thinking || "").trim();
-        if (!empty || message.toolName || message.toolCallId || message.error || message.providerReplay) {
-          persist(sessionId, message, turnId);
-        }
-        turn.usage = addUsage(turn.usage, message.usage);
-      }
-      if (event.type === "tool_start") {
-        toolRows.set(event.toolCallId, {
-          id: event.toolCallId,
-          role: "tool",
-          toolCallId: event.toolCallId,
-          toolName: event.toolName,
-          toolArgs: event.args,
-          createdAt: new Date(envelope.ts).toISOString(),
-        });
-      }
-      if (event.type === "tool_end") {
-        turn?.toolResults.push(event);
-        persist(
-          sessionId,
-          {
-            ...toolRows.get(event.toolCallId),
-            content: typeof event.result === "string" ? event.result : JSON.stringify(event.result),
-            toolResult: event.result,
-            toolStatus: event.isError ? "error" : "success",
-            isError: event.isError,
-            status: "complete",
-            toolCompletedAt: new Date(envelope.ts).toISOString(),
-          },
-          turnId,
-        );
-      }
+      eventPersistence.persistAgentEvent(envelope);
+      if (event.type === "tool_end") turn?.toolResults.push(event);
       if (event.type === "agent_end") turn?.resolve();
     });
     const params = (sessionId) => ({
@@ -155,14 +149,16 @@ try {
       projectPath: workspace,
       commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
     });
-    const start = async (sessionId, id, content) => {
+    const start = async (sessionId, id, content, execution) => {
       const { turnId } = await host.call("session.beginTurn", { sessionId });
-      await host.call("session.appendMessage", {
+      if (!execution) await host.call("session.appendMessage", {
         sessionId,
         turnId,
         message: { id, role: "user", content, createdAt: new Date().toISOString() },
       });
-      const turn = { errors: [], toolResults: [], from: requests.length, usage: undefined };
+      activeTurns.set(sessionId, turnId);
+      coordination.recordTurnStart(sessionId, turnId);
+      const turn = { errors: [], toolResults: [], from: requests.length };
       let timer;
       turn.ended = new Promise((resolve, reject) => {
         turn.resolve = resolve;
@@ -172,19 +168,28 @@ try {
         );
       }).finally(() => clearTimeout(timer));
       turns.set(turnId, turn);
-      await sidecar.call("agent.prompt", { ...params(sessionId), turnId, userMessageId: id, content });
+      if (execution) {
+        await sidecar.call("agent.executeApprovedPlan", { ...params(sessionId), turnId, execution });
+      } else {
+        await sidecar.call("agent.prompt", { ...params(sessionId), turnId, userMessageId: id, content });
+      }
       turn.finish = async () => {
         await turn.ended;
-        await writes;
-        if (writeError) throw writeError;
+        await eventPersistence.flush();
+        await outbox.flush(() => hostPort);
+        assert.equal(outbox.size(), 0);
+        assert.deepEqual(persistenceErrors, []);
         assert.deepEqual(turn.errors, [], JSON.stringify(turn.errors));
         assert.equal(turn.toolResults.filter((event) => event.isError).length, 0, JSON.stringify(turn.toolResults));
+        const usage = coordination.activeTurnUsages.get(sessionId);
         await host.call("session.endTurn", {
           turnId,
           status: "completed",
           createNotification: false,
-          ...(turn.usage ? { usage: turn.usage } : {}),
+          ...(usage ? { usage } : {}),
         });
+        activeTurns.delete(sessionId);
+        coordination.activeTurnUsages.delete(sessionId);
         turns.delete(turnId);
         return requests.slice(turn.from);
       };
@@ -293,16 +298,94 @@ try {
         "a session waiting for tool approval must keep its runtime",
       );
       assert.equal(await runtimeCount(), 1);
+      for (const mode of ["trash", "purge"]) {
+        await assert.rejects(
+          host.call("plugin.session.delete", { pluginId: "fixture", scope: "all", sessionId: waiting, mode }),
+          { errorCode: "CONFLICT" },
+        );
+      }
       await host.call("permissions.resolve", {
         requestId: approval.params.requestId,
         decision: "allow-once",
       });
       await pending.finish();
       assert.equal(await readFile(join(workspace, "approved.txt"), "utf8"), "Approved write.\n");
-      console.log("PASS: a runtime waiting for tool approval is kept until the approval settles");
+      assert.ok((await releaseIdle()).includes(waiting));
+      replies.push({ text: "The file is still present." });
+      await prompt(waiting, "waiting-followup", "Confirm the earlier write.");
+      const writeHistory = (await host.call("session.get", { id: waiting })).session.messages;
+      assert.equal(writeHistory.filter((row) => row.role === "tool" && row.toolName === "Write").length, 1);
+      assert.equal((await host.call("session.usageCost", { sessionId: waiting })).requestCount, 3);
+      assert.equal(await readFile(join(workspace, "approved.txt"), "utf8"), "Approved write.\n");
+      console.log("PASS: approval stays live and a resumed session records its write and usage once");
+
+      const planned = (await createSession(host, workspace, "Approved plan")).id;
+      replies.push({ text: "Finished the approved work." });
+      const [planRequest] = await (await start(planned, undefined, undefined, {
+        id: "execution-fixture", proposalId: "proposal-fixture", sessionId: planned,
+        kind: "plan", plan: "# Keep the approved instructions", title: "Fixture plan",
+        question: "Proceed?", artifact: { relativePath: ".pi/plan/fixture.md", sha256: "fixture", sizeBytes: 32 },
+        targetPermissionMode: "auto", state: "running",
+      })).finish();
+      assert.equal((await releaseIdle()).includes(planned), false);
+      replies.push({ text: "The plan was retained." });
+      const [planFollowup] = await prompt(planned, "plan-followup", "Which plan did you run?");
+      assertCachePrefix("approved plan", planRequest, planFollowup);
+      console.log("PASS: an approved plan retains its hidden execution instructions");
+
+      const compacted = (await createSession(host, workspace, "Compacted session")).id;
+      const checkpoint = {
+        id: "checkpoint", throughMessageId: "before-checkpoint", summary: "Persisted checkpoint fixture",
+        tokensBefore: 40, createdAt: new Date().toISOString(),
+      };
+      await host.call("session.appendMessage", {
+        sessionId: compacted,
+        message: { id: checkpoint.throughMessageId, role: "user", content: "Summarized history", createdAt: checkpoint.createdAt },
+      });
+      await host.call("session.appendCompaction", { sessionId: compacted, compaction: checkpoint });
+      replies.push({ text: "Read the checkpoint." });
+      const [beforeRelease] = await prompt(compacted, "checkpoint-first", "Read the summary.");
+      assert.match(JSON.stringify(beforeRelease.messages), /Persisted checkpoint fixture/);
+      assert.ok((await releaseIdle()).includes(compacted));
+      replies.push({ text: "Still using the checkpoint." });
+      const [afterRelease] = await prompt(compacted, "checkpoint-next", "Keep going.");
+      assertCachePrefix("compacted session", beforeRelease, afterRelease);
+      console.log("PASS: the persisted compaction checkpoint survives eviction");
+
+      const background = (await createSession(host, workspace, "Background Bash")).id;
+      await host.call("session.configure", { id: background, mode: "agent", permissionMode: "auto" });
+      replies.push(
+        { tool: { id: "start-background", name: "Bash", args: { command: "sleep 300", runInBackground: true } } },
+        { text: "Background Bash is running." },
+      );
+      await prompt(background, "bash-start", "Start background Bash.");
+      const jobs = (await host.call("backgroundTasks.list")).tasks;
+      const job = jobs.find((task) => task.sessionId === background);
+      assert.ok(job, "the real Host started a background Bash job");
+      assert.ok((await releaseIdle()).includes(background));
+      assert.equal((await host.call("backgroundJobs.wait", { sessionId: background, id: job.id })).state, "running");
+      const held = Promise.withResolvers();
+      const expectedRequest = requests.length + 1;
+      replies.push({ text: "Graceful Stop settles the active turn.", hold: held.promise });
+      const interrupted = await start(background, "bash-graceful-stop", "Continue while the job runs.");
+      await waitFor(() => requests.length >= expectedRequest, "provider request before Stop");
+      try {
+        assert.equal((await sidecar.call("agent.stop", { sessionId: background })).requested, true);
+      } finally {
+        held.resolve();
+      }
+      await interrupted.finish();
+      assert.equal((await host.call("backgroundJobs.wait", { sessionId: background, id: job.id })).state, "running");
+      replies.push(
+        { tool: { id: "stop-background", name: "TaskStop", args: { job: { kind: "bash", id: job.id } } } },
+        { text: "Background Bash stopped." },
+      );
+      await prompt(background, "bash-stop", "Stop the background Bash job.");
+      assert.notEqual((await host.call("backgroundJobs.wait", { sessionId: background, id: job.id })).state, "running");
+      console.log("PASS: background Bash survives eviction and the rebuilt runtime can stop it");
     } finally {
       await sidecar.dispose();
-      await writes;
+      await eventPersistence.flush();
     }
   }, resolveHostBinary(), root, PROTOCOL_VERSION);
 } finally {

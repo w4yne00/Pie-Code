@@ -67,6 +67,8 @@ function importSelectionKey(value: unknown): string | null {
   return `${source}:${externalId}`;
 }
 
+import { disposeDeletedSessionRuntime } from "../session-cleanup";
+
 function rejectNativeMutation(sessionId: unknown, action: string): void {
   if (typeof sessionId === "string" && sessionId.startsWith("native-pi:")) {
     throw Object.assign(new Error(`Native Pi session ${action} is not supported`), {
@@ -456,13 +458,7 @@ export function registerSessionIpc({
       forgetTranscriptRewriteHistory(id);
       // Drop the session's pi-agent so a later session with the same id (or a
       // stale runtime) can't answer with this session's context.
-      if (sidecar) {
-        sidecar.clearProjectInstructionRoot(id);
-        sidecar.clearVendorAuthBindings(id);
-        await sidecar
-          .call("agent.disposeSession", { sessionId: id })
-          .catch(() => undefined);
-      }
+      await disposeDeletedSessionRuntime(sidecar, id, logger);
       onSessionDeleted(id);
       sessionProjects.delete(id);
       logger.app("session", "info", "session deleted", { sessionId: id });

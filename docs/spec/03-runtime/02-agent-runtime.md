@@ -1987,7 +1987,9 @@ delegates; while an `agent.prompt`, `agent.executeApprovedPlan`, or
 `agent.compact` request for its session is in flight, including the gap before
 streaming starts while a tool permission is pending; or while it holds trusted
 extensions or a plugin agent, whose in-memory state and commands a rebuild would
-lose.
+lose. An approved Plan or Goal pins the runtime while its hidden instruction
+is still part of live context. A durable compaction checkpoint through a later
+message allows the runtime to be reclaimed.
 
 A released session rebuilds from its transcript on its next request, the restore
 an app restart performs. Release keeps pi-ai's per-session provider state

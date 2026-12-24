@@ -261,6 +261,22 @@ describe("RACP-WS reconnect", () => {
     expect(h.host.hub.subscriptionCount()).toBe(1);
   });
 
+  it("resynchronizes and closes a subscription when its session is deleted", async () => {
+    const h = await harness();
+    const closed: string[] = [];
+    const { client, events } = await h.connect(OWNER_TOKEN, {
+      onSubscriptionClosed: (notice) => closed.push(notice.subscriptionId),
+    });
+    const sub = await client.request<{ subscriptionId: string }>("events/subscribe", { scope: "session", sessionId: "s1" });
+    await client.request("session/delete", { sessionId: "s1" });
+    await flush();
+
+    expect(events.map((event) => event.kind)).toEqual(["resync.required"]);
+    expect(closed).toEqual([sub.subscriptionId]);
+    expect(h.host.hub.subscriptionCount()).toBe(0);
+    await client.close();
+  });
+
   it("falls back to a snapshot when the cursor is from another epoch or was evicted", async () => {
     const h = await harness({ limits: { replayWindowEvents: 3 } });
     const { client, events } = await h.connect(OWNER_TOKEN);

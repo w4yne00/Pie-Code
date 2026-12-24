@@ -564,8 +564,10 @@ Electron main after plugin permission and manifest-source checks:
   expected title and `default` source still match; returns `{ updated }`
 - `plugin.session.rename` — rename an owned active imported session
 - `plugin.session.delete` — `trash` hides and retains the transcript; `purge`
-  removes it and permits re-import. After a successful trash or purge, Electron
-  Main releases that session's transient Agent Host state.
+  removes it and permits re-import. Both operations return `CONFLICT` while the
+  session owns a running turn, including while it waits for tool input. After a
+  successful trash or purge, Electron Main disposes the Sidecar runtime and
+  releases the session's Agent Host state.
 - `plugin.usage.listTurns` — keyset page of completed-turn facts (identifiers
   and token counters, never a message body) for non-deleted sessions. Gated
   in Electron main by `usage.read`. Additive; no protocol version bump.

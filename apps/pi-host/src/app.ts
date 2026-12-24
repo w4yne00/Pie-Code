@@ -256,6 +256,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
         const sidecar = getSidecar();
         if (sidecar) {
           sidecar.clearProjectInstructionRoot(sessionId);
+          sidecar.clearVendorAuthBindings(sessionId);
           await sidecar.call("agent.disposeSession", { sessionId }).catch(() => undefined);
         }
         agentHost.forgetSession(sessionId);

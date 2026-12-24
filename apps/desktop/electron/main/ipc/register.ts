@@ -62,6 +62,7 @@ export type RegisterIpcDependencies = {
   sidecarRecovery: AgentIpcDependencies["sidecarRecovery"];
   cancelSessionTools: AgentIpcDependencies["cancelSessionTools"];
   getAgentHostBridge: () => AgentHostBridge | null;
+  releaseRemovedSession: (sessionId: string) => Promise<void>;
   /**
    * Resolves the remote backend router once it exists. Renderer IPC calls whose
    * session is owned by a paired remote host are forwarded through it; every
@@ -424,7 +425,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     recordPastedClipboardFiles,
     currentWorkspacePath,
     setCurrentWorkspacePath,
-    onSessionRemoved: (sessionId) => getAgentHostBridge()?.agentHost.forgetSession(sessionId),
+    onSessionRemoved: dependencies.releaseRemovedSession,
     withGitBranch,
     stripWinLongPrefix,
   });

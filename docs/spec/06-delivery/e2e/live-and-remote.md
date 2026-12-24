@@ -759,27 +759,29 @@ their separate platform acceptance.
   same id; compare old cursors.
 - Expected: the periodic sweep releases aged durable events while the sequence
   continues and old cursors report `evicted`; deletion releases the event stream,
-  turn records, and indexes while another session is untouched; the reused id
-  gets a new epoch and reports `epoch` resynchronization; dispose clears the
-  sweep timer; a refused Desktop delete does not forget state; a successful
-  project cascade passes the Host's exact removed session ids to Desktop for
-  cleanup, and a successful plugin trash/purge releases the same transient
-  Agent Host state.
+  turn records, queue mirror, and indexes. Existing subscriptions receive
+  `resync.required` and close, and reused IDs get a new epoch. Dispose clears
+  the sweep timer, including during startup. A refused Desktop or plugin delete
+  preserves live state. A project cascade and successful plugin trash or purge
+  dispose the Sidecar runtime before releasing transient Agent Host state.
 - Automated: `event-log.test.ts`, `agent-host.test.ts`, and
   `apps/desktop/test/session-delete-running-guard.test.mjs` via
   `node --test apps/desktop/test/session-delete-running-guard.test.mjs`;
   `cargo test -p host-core --locked projects_remove_deletes_project_sessions_and_transcripts`
   covers the additive project-removal ids, and
-  `project-remove-session-cleanup.test.mjs` covers Desktop's response handling.
+  `project-remove-session-cleanup.test.mjs` covers the project IPC.
+  `plugin-session-delete.test.mjs` and the Rust
+  `plugin_session_delete_refuses_a_running_turn` test cover plugin deletion.
+  `packages/racp/src/racp.test.ts` verifies subscription closure over RACP.
 - Specs: `03-runtime/19-remote-agent-control-protocol.md` §8.
 - Acceptance: F / Quality. Milestone: M6+. Status: automated.
 
 ## E2E-RACP-oversized-replay-preview: Oversized replay entries do not pin complete payloads
 
-- Entry: after `pnpm --filter @pi-desktop/racp... build`, run
-  `node --expose-gc scripts/e2e-racp-replay-preview.mjs`.
-- Preconditions: in-memory RACP harness, disconnected client, and eight tool
-  results each twice the frame limit.
+- Entry: with built RACP and host-runtime packages and a candidate Host binary,
+  run `node --expose-gc scripts/e2e-racp-replay-preview.mjs`.
+- Preconditions: in-memory RACP transport, isolated Host transcript, disconnected
+  client, and eight tool results each twice the frame limit.
 - Steps: record the heap baseline, ingest the oversized results, force GC, sample
   retained heap, reconnect from the earlier cursor, and replay the events.
 - Expected: retained heap stays below 4 MiB; all eight bounded previews replay
