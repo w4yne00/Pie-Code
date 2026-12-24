@@ -368,9 +368,11 @@ mapping is fixed:
 the terminal's bounded replay ring (§6.2), never from the event log.
 
 An event payload that would exceed `maxFrameBytes` is emitted with
-`payload.truncated: true` and a bounded preview; the complete item is
-retrievable through `session/history` by `itemId`. Events are never dropped
-to satisfy the frame limit.
+`payload.truncated: true` and a bounded preview. The Host copies the first
+2,000 UTF-16 code units of the encoded payload into a detached string so the
+replay log retains only that preview. The complete item is retrievable through
+`session/history` by `itemId`. Events are never dropped to satisfy the frame
+limit.
 
 ### 5.4 Snapshot
 
@@ -926,6 +928,15 @@ schema decision, and is not implied by this specification.
 The Host MAY evict old durable events after the limit. Eviction and epoch
 change MUST make the cursor invalid and cause `resync.required`, never silent
 loss.
+
+The window is an upper bound on what the Host keeps, not only on what it
+replays. A started Host expires events that left the age window on a periodic
+sweep (at most every ten minutes), so an idle session does not keep a full
+window until its next event. Deleting a session releases its stream, turn
+records, and in-memory queue. Existing subscribers receive `resync.required`
+and their subscriptions close with `CURSOR_EXPIRED`. If the session id is used
+again, its stream starts a new epoch and cursors from the old epoch require
+resynchronization.
 
 WebSocket clients SHOULD send `events/ack` with the highest applied durable
 sequence. The Host MAY use the acknowledgment to release transport buffers, but

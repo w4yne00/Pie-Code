@@ -1335,6 +1335,9 @@ pub fn delete(
     if !deletable_session(db, plugin_id, &session_id, scope)? {
         return Err(not_found("session not found"));
     }
+    if sessions::session_has_running_turn(db, &session_id)? {
+        return Err(code_error("CONFLICT", "cannot delete a running session"));
+    }
     // The ownership predicate is the scope's job; the statement must not embed a
     // second copy of it or an `All` delete would match zero rows.
     let changed = if mode == "purge" {

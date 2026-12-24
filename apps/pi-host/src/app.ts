@@ -207,6 +207,13 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       else if (event.phase === "restart_failed") log("error", `${event.kind} restart failed`, { attempt: event.attempt, error: String(event.error) });
     },
   });
+  const disposeRuntime = async () => {
+    plans.dispose();
+    agentHost.dispose();
+    await runtime.dispose();
+    await state.sidecar?.dispose();
+    await state.host?.dispose();
+  };
 
   // Claim the owner-only channel before spawning the sole SQLite writer.
   const admin = process.platform === "win32" ? undefined : await startAdminSocket({ dataDir: config.dataDir, getHost, log });
@@ -218,10 +225,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
   } catch (error) {
     state.stopping = true;
     await admin?.close();
-    plans.dispose();
-    await runtime.dispose();
-    await state.sidecar?.dispose();
-    await state.host?.dispose();
+    await disposeRuntime();
     throw error;
   }
 
@@ -250,9 +254,12 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       dataDir: config.dataDir,
       disposeSession: async (sessionId) => {
         const sidecar = getSidecar();
-        if (!sidecar) return;
-        sidecar.clearProjectInstructionRoot(sessionId);
-        await sidecar.call("agent.disposeSession", { sessionId }).catch(() => undefined);
+        if (sidecar) {
+          sidecar.clearProjectInstructionRoot(sessionId);
+          sidecar.clearVendorAuthBindings(sessionId);
+          await sidecar.call("agent.disposeSession", { sessionId }).catch(() => undefined);
+        }
+        agentHost.forgetSession(sessionId);
       },
       revokeDevice: (deviceId) => store.revokeDevice(deviceId, new Date().toISOString()),
     }),
@@ -267,10 +274,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
     await admin?.close();
     server.close();
     await terminal?.closeAll();
-    plans.dispose();
-    await runtime.dispose();
-    await state.sidecar?.dispose();
-    await state.host?.dispose();
+    await disposeRuntime();
     throw error;
   }
   log("info", "pi-host ready", { hostId, host: binding.address.host, port: binding.address.port, version: APP_VERSION, terminal: Boolean(terminal) });
@@ -292,10 +296,7 @@ export async function startPiHost(config: PiHostConfig, options: { log?: HostLog
       server.close();
       await binding.close();
       await terminal?.closeAll();
-      plans.dispose();
-      await runtime.dispose();
-      await state.sidecar?.dispose();
-      await state.host?.dispose();
+      await disposeRuntime();
       state.sidecar = null;
       state.host = null;
     },

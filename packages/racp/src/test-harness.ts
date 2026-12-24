@@ -100,10 +100,13 @@ export function summary(id: string, permissionMode: SessionSummary["permissionMo
   };
 }
 
-export function buildHost(limits: Partial<import("@pi-desktop/shared").RacpLimits> = {}): { host: AgentHost; runtime: FakeRuntime; sessions: Map<string, SessionSummary>; approvals: { tool: Array<{ requestId: string; decision: string }> } } {
+export function buildHost(
+  limits: Partial<import("@pi-desktop/shared").RacpLimits> = {},
+  sessionPort?: SessionPort,
+): { host: AgentHost; runtime: FakeRuntime; sessions: Map<string, SessionSummary>; approvals: { tool: Array<{ requestId: string; decision: string }> } } {
   const runtime = new FakeRuntime();
   const sessions = new Map<string, SessionSummary>([["s1", summary("s1")]]);
-  const sessionPort: SessionPort = {
+  const defaultSessionPort: SessionPort = {
     async get(sessionId) {
       return sessions.get(sessionId) ?? null;
     },
@@ -121,11 +124,11 @@ export function buildHost(limits: Partial<import("@pi-desktop/shared").RacpLimit
       return [];
     },
   };
-  const host = new AgentHost({ runtime, sessions: sessionPort, approvals: approvalPort, limits: { replayWindowEvents: 50, ...limits } });
+  const host = new AgentHost({ runtime, sessions: sessionPort ?? defaultSessionPort, approvals: approvalPort, limits: { replayWindowEvents: 50, ...limits } });
   return { host, runtime, sessions, approvals };
 }
 
-export function fakeOperations(sessions: Map<string, SessionSummary>): RacpHostOperations {
+export function fakeOperations(sessions: Map<string, SessionSummary>, onSessionDeleted: (sessionId: string) => void): RacpHostOperations {
   let counter = 0;
   return {
     sessions: {
@@ -166,6 +169,7 @@ export function fakeOperations(sessions: Map<string, SessionSummary>): RacpHostO
       },
       async delete(sessionId) {
         sessions.delete(sessionId);
+        onSessionDeleted(sessionId);
       },
       async compact() {
         return { accepted: true };
@@ -222,10 +226,10 @@ export type Harness = {
   connect(token: string, options?: Partial<ConstructorParameters<typeof RacpClient>[0]>): Promise<{ client: RacpClient; events: import("@pi-desktop/shared").RacpEventEnvelope[]; link: () => MemoryLink }>;
 };
 
-export async function harness(options: { limits?: Partial<import("@pi-desktop/shared").RacpLimits>; operations?: Partial<RacpHostOperations> } = {}): Promise<Harness> {
-  const { host, runtime, sessions, approvals } = buildHost(options.limits);
+export async function harness(options: { limits?: Partial<import("@pi-desktop/shared").RacpLimits>; operations?: Partial<RacpHostOperations>; sessionPort?: SessionPort } = {}): Promise<Harness> {
+  const { host, runtime, sessions, approvals } = buildHost(options.limits, options.sessionPort);
   const { store, authenticator } = await credentialStore();
-  const operations = { ...fakeOperations(sessions), ...options.operations };
+  const operations = { ...fakeOperations(sessions, (sessionId) => host.forgetSession(sessionId)), ...options.operations };
   const server = new RacpServer({
     agentHost: host,
     operations,

@@ -81,6 +81,7 @@ import { createSessionLaunchRuntime } from "./runtime/session-launch";
 import { createSessionCoordination } from "./runtime/session-coordination";
 import { createScheduledRuntime } from "./runtime/scheduled";
 import { createDesktopServices } from "./services/desktop-services";
+import { disposeDeletedSessionRuntime } from "./session-cleanup";
 import { createPluginServices } from "./services/plugin-services";
 import type { ComposerSuggestionAnswer } from "./services/composer-suggestion";
 import { wirePluginThemeRuntimeServices } from "./plugin-theme-services";
@@ -313,6 +314,11 @@ const vendorOAuth = new VendorOAuth({
   },
 });
 
+async function releaseRemovedSession(sessionId: string): Promise<void> {
+  await disposeDeletedSessionRuntime(getSidecar(), sessionId, logger);
+  mainState.agentHostBridge?.agentHost.forgetSession(sessionId);
+}
+
 let sessionLaunchRuntime: ReturnType<typeof createSessionLaunchRuntime> | null = null;
 const pluginServices = createPluginServices({
   dataDir,
@@ -321,6 +327,8 @@ const pluginServices = createPluginServices({
   getMainWindow,
   getHost,
   getSidecar,
+  onSessionDeleted: releaseRemovedSession,
+  acquireSessionOperation: (sessionId) => acquireSessionOperation(sessionId),
   sendToRenderer,
   safeOpenExternal,
   stripWinLongPrefix,
@@ -1012,6 +1020,7 @@ function registerIpc() {
     sessionCapabilityContext,
     enrichSession,
     acquireSessionOperation,
+    releaseRemovedSession,
     beginTranscriptRewrite: eventPersistence.beginTranscriptRewrite,
     forgetTranscriptRewriteHistory: sessionCoordination.forgetTranscriptRewriteHistory,
     recordTurnStart,
@@ -1195,6 +1204,7 @@ registerShutdownHandlers({
   pluginViews,
   composerSuggestion: pluginServices.composerSuggestion,
   updater,
+  disposeAgentHost: () => mainState.agentHostBridge?.agentHost.dispose(),
   logger,
   confirmQuitDialog,
   disposePowerSaveBlockers,

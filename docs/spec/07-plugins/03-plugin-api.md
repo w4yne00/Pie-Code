@@ -917,7 +917,8 @@ the session while retaining its transcript and origin; `purge` removes both and
 allows a later re-import. Reads, rename, and delete are scope-checked, and
 undeclared sources fail with `PERMISSION_DENIED`. A session outside the scope is
 reported as `NOT_FOUND`, never as a permission error, so a plugin cannot probe
-for the existence of a row it may not see.
+for the existence of a row it may not see. Deleting an in-scope session that
+owns a running turn returns `CONFLICT`, including during tool approval.
 
 Non-imported sessions report their real shape instead of an import projection:
 `originKind` is `"created"`, `source` is `"desktop"`, `externalId` is `null`,

@@ -67,6 +67,8 @@ function importSelectionKey(value: unknown): string | null {
   return `${source}:${externalId}`;
 }
 
+import { disposeDeletedSessionRuntime } from "../session-cleanup";
+
 function rejectNativeMutation(sessionId: unknown, action: string): void {
   if (typeof sessionId === "string" && sessionId.startsWith("native-pi:")) {
     throw Object.assign(new Error(`Native Pi session ${action} is not supported`), {
@@ -111,6 +113,8 @@ export type SessionIpcDependencies = {
   stripWinLongPrefix: (path: string) => string;
   /** Resolves the definition snapshot attached to a mode selection. */
   modeCatalog: Pick<ModeCatalogService, "snapshotFor">;
+  /** Releases session state kept in memory after a successful delete. */
+  onSessionDeleted: (sessionId: string) => void;
 };
 
 export function registerSessionIpc({
@@ -131,6 +135,7 @@ export function registerSessionIpc({
   forgetTranscriptRewriteHistory,
   stripWinLongPrefix,
   modeCatalog,
+  onSessionDeleted,
 }: SessionIpcDependencies): void {
   let host: HostProcess | null = null;
   let sidecar: AgentSidecar | null = null;
@@ -453,13 +458,8 @@ export function registerSessionIpc({
       forgetTranscriptRewriteHistory(id);
       // Drop the session's pi-agent so a later session with the same id (or a
       // stale runtime) can't answer with this session's context.
-      if (sidecar) {
-        sidecar.clearProjectInstructionRoot(id);
-        sidecar.clearVendorAuthBindings(id);
-        await sidecar
-          .call("agent.disposeSession", { sessionId: id })
-          .catch(() => undefined);
-      }
+      await disposeDeletedSessionRuntime(sidecar, id, logger);
+      onSessionDeleted(id);
       sessionProjects.delete(id);
       logger.app("session", "info", "session deleted", { sessionId: id });
       return res;

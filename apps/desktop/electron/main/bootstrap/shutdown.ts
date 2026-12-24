@@ -50,6 +50,8 @@ export type ShutdownDependencies = {
   /** Composer suggestions still waiting for an answer at quit (ADR 0333). */
   composerSuggestion?: Pick<ComposerSuggestionRelay, "dispose">;
   updater: Pick<AppUpdaterController, "dispose" | "isInstallingUpdate">;
+  /** Stop Agent Host timers after turn persistence has settled. */
+  disposeAgentHost?: () => void;
   logger: Pick<Logger, "app">;
   confirmQuitDialog: () => Promise<boolean>;
   disposePowerSaveBlockers: () => void;
@@ -76,6 +78,7 @@ export function registerShutdownHandlers({
   pluginViews,
   composerSuggestion,
   updater,
+  disposeAgentHost,
   logger,
   confirmQuitDialog,
   disposePowerSaveBlockers,
@@ -223,6 +226,7 @@ export function registerShutdownHandlers({
       browserHost.dispose();
       composerSuggestion?.dispose();
       inflightCheckpointer.dispose();
+      disposeAgentHost?.();
 
       try {
         await hostShutdown;

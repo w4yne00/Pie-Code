@@ -1852,6 +1852,7 @@ export class DesktopAgentRuntime {
   private customSystemPrompt?: CustomSystemPrompt;
   private planningState: PlanningState;
   private pendingPlanId?: string;
+  private lastApprovedInstructionIndex?: number;
   private currentAssistant?: UiMessage;
   private liveCommentary?: CommentaryTranscript;
   private pluginTools: PluginToolDef[];
@@ -9379,6 +9380,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       timestamp: Date.now(),
     };
     this.appendLiveEntry(internalId, internalMessage);
+    this.lastApprovedInstructionIndex = this.fullEntries.findIndex((entry) => entry.id === internalId);
     this.setAgentActivity({ phase: "starting", since: Date.now() });
     this.setAgentMessages(this.liveSessionContext().messages);
     if (this.automaticCompactionNeeded()) {
@@ -9925,6 +9927,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return { requested: true };
   }
 
+  /** Keep the runtime until a durable checkpoint covers its hidden execution instructions. */
+  hasUnpersistedPlanInstruction(): boolean {
+    if (this.lastApprovedInstructionIndex === undefined) return false;
+    const throughId = this.activeCompaction?.throughMessageId;
+    const throughIndex = this.fullEntries.findIndex((entry) => entry.id === throughId);
+    return throughIndex <= this.lastApprovedInstructionIndex;
+  }
+
   getStatus(): AgentStatus {
     return {
       sessionId: this.sessionId,
@@ -9943,7 +9953,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     };
   }
 
-  async dispose(): Promise<void> {
+  async dispose(options: { keepProviderState?: boolean } = {}): Promise<void> {
     if (this.disposed) return;
     const runner = this.extensionRunner;
     this.extensionRunner = undefined;
@@ -9975,7 +9985,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.compactionAbort?.abort();
     await closingExtensions;
     // Release pi-ai's per-session provider state (Anthropic message-thread
-    // continuation, strict-tool downgrades) once nothing can send for it.
-    cleanupSessionResources(this.sessionId);
+    // continuation, strict-tool downgrades) once nothing can send for it; an
+    // idle release keeps it for the rebuilt runtime.
+    if (!options.keepProviderState) cleanupSessionResources(this.sessionId);
   }
 }
