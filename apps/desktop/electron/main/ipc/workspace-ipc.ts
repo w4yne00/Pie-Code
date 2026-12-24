@@ -99,6 +99,7 @@ export type WorkspaceIpcDependencies = {
   recordPastedClipboardFiles: (files: ComposerPasteFile[]) => void;
   currentWorkspacePath: () => string | null;
   setCurrentWorkspacePath: (path: string | null) => void;
+  onSessionRemoved: (sessionId: string) => Promise<void>;
   withGitBranch: (workspace: WorkspaceRecord | null) => Promise<unknown>;
   stripWinLongPrefix: (path: string) => string;
 };
@@ -116,6 +117,7 @@ export function registerWorkspaceIpc({
   recordPastedClipboardFiles,
   currentWorkspacePath,
   setCurrentWorkspacePath,
+  onSessionRemoved,
   withGitBranch,
   stripWinLongPrefix,
 }: WorkspaceIpcDependencies): void {
@@ -555,8 +557,13 @@ export function registerWorkspaceIpc({
     const projectPath = requestedPath.startsWith("remote-project:") ? requestedPath : resolve(requestedPath);
     const result = (await host.call("projects.remove", {
       path: projectPath,
-    })) as { removed?: boolean; sessionsRemoved?: number };
+    })) as { removed?: boolean; sessionsRemoved?: number; removedSessionIds?: unknown };
     const removed = Boolean(result?.removed);
+    if (removed && Array.isArray(result?.removedSessionIds)) {
+      for (const id of result.removedSessionIds) {
+        if (typeof id === "string") await onSessionRemoved(id);
+      }
+    }
     const workspacePath = currentWorkspacePath();
     if (removed && workspacePath && (workspacePath.startsWith("remote-project:") ? workspacePath : resolve(workspacePath)) === projectPath) {
       // Leaving the host bound to a deleted project would re-create it on boot.

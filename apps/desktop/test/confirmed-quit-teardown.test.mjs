@@ -35,7 +35,7 @@ const { createScheduledRunner } = await import("../electron/main/runtime/schedul
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-function installQuitHandler(answers) {
+function installQuitHandler(answers, { disposeAgentHost } = {}) {
   const state = {
     shutdownComplete: false, shutdownPromise: null, quitting: false,
     quitConfirmed: false, closeBehavior: "tray", tray: null,
@@ -57,6 +57,7 @@ function installQuitHandler(answers) {
     logger: { app: (_area, level, event) => { if (level === "warn") warnings.push(event); } },
     confirmQuitDialog: async () => answers.shift(),
     disposePowerSaveBlockers: dispose,
+    disposeAgentHost,
   });
   return { state, warnings };
 }
@@ -64,7 +65,10 @@ function installQuitHandler(answers) {
 test("a cancelled quit keeps scheduled tasks dispatching; a confirmed quit stops them", async (t) => {
   resetConfirmedQuitForTests();
   t.after(() => { app.removeAllListeners(); resetConfirmedQuitForTests(); });
-  const { state } = installQuitHandler([false, true]);
+  const agentHostCleanup = [];
+  const { state } = installQuitHandler([false, true], {
+    disposeAgentHost: () => agentHostCleanup.push("disposed"),
+  });
   let duePolls = 0;
   const host = { async call(method) {
     assert.equal(method, "scheduled.due");
@@ -91,6 +95,7 @@ test("a cancelled quit keeps scheduled tasks dispatching; a confirmed quit stops
   await state.shutdownPromise;
   await runner.tick();
   assert.equal(duePolls, 2, "a committed quit stops the runner");
+  assert.deepEqual(agentHostCleanup, ["disposed"]);
 });
 
 test("teardown registered after the quit is committed runs immediately and only once", async (t) => {

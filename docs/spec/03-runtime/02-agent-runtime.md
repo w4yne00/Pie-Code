@@ -1973,6 +1973,33 @@ parent and child path instruction preparation only updates their own prompt.
 Selecting another project tab affects only the visible shell workspace. It
 does not dispose, abort, or re-root a runtime belonging to another session.
 
+### 8.1 Idle runtime release
+
+The sidecar keeps a runtime for each session it serves, and a runtime holds the
+session's model context in memory: messages, inlined images, and delegation
+records. A one-minute sweep releases runtimes idle for 30 minutes. There is no
+count limit: the live runtimes are those used within that idle window. This
+baseline does not run the coding-agent prompt-cache warming loop, so no
+foreground-warming pin is needed.
+
+A runtime is never released while it runs a turn, compacts, or waits for
+delegates; while an `agent.prompt`, `agent.executeApprovedPlan`, or
+`agent.compact` request for its session is in flight, including the gap before
+streaming starts while a tool permission is pending; or while it holds trusted
+extensions or a plugin agent, whose in-memory state and commands a rebuild would
+lose. An approved Plan or Goal pins the runtime while its hidden instruction
+is still part of live context. A durable compaction checkpoint through a later
+message allows the runtime to be reclaimed.
+
+A released session rebuilds from its transcript on its next request, the restore
+an app restart performs. Release keeps pi-ai's per-session provider state
+(message-thread continuation and strict-tool fallback), so the next request
+extends the session's previous request prefix and prompt caching still applies.
+Explicit `agent.disposeSession` clears that state whether or not a runtime is
+live. Until it rebuilds, a released session reports idle status, and requests
+that need a live turn (`agent.steer`, `asktool.resolve`, `agent.stopSubagents`)
+behave as they do for a session that has not run since launch.
+
 ## 9. Abort semantics
 
 - stop model stream

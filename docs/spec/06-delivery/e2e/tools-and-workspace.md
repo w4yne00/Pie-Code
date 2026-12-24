@@ -2945,3 +2945,32 @@ session data is used.
   `codemodeEnabled`, and Electron main forwards it only in Agent mode.
 - Specs: `03-runtime/03-tools-and-permissions.md` §2.2, `04-ux/06-settings-ia.md`.
 - Acceptance: C / E / Security / Quality. Milestone: M6+. Status: automated.
+
+## E2E-SIDECAR-idle-runtime-release-keeps-cache-prefix: Idle runtimes are released and rebuild without a cache reset
+
+- Entry: `pnpm test:e2e:sidecar-idle-release` with built shared,
+  host-runtime, and agent-runtime packages plus a candidate Host binary.
+- Preconditions: production AgentSidecar and isolated Host, official Pi Flash
+  binding with thinking, and a child-process fetch boundary redirected to a
+  local HTTP/SSE fixture. No external model account is used.
+- Steps: run a two-turn session whose first turn reads a workspace file, then
+  run the same first turn in a second session. While the first session has a
+  turn in flight, release idle runtimes. Send the released session its next
+  prompt. Pause a Write tool for approval, approve it, release the runtime, and
+  send a follow-up. Repeat release after an approved Plan, with a persisted
+  compaction checkpoint, and with a detached Bash job.
+- Expected: only the idle session is released while its peer stays live; the
+  approval-waiting session is also kept until its decision settles; the
+  released session rebuilds from its transcript; its next request extends the
+  earlier request byte for byte with the same tool declarations, including
+  persisted reasoning. Desktop event persistence and its outbox record the
+  approved write and usage once. The approved Plan retains its hidden
+  instruction, the checkpoint survives rehydration, and the detached Bash job
+  keeps running until the rebuilt runtime stops it.
+- Automated: `scripts/e2e-sidecar-idle-release.mjs`; unit coverage in
+  `idle-runtimes.test.ts` for the controlled TTL, approval-waiting request
+  holds, owned sweep disposal, pins, release races, and failed disposal, and in
+  `pi-anthropic-message-threads.test.ts` for kept provider continuation state.
+- Specs: `03-runtime/02-agent-runtime.md` §8.1.
+- Acceptance: C / F / Quality. Milestone: M6+. Status: automated candidate
+  harness; Kylin ARM64 offline acceptance is NOT RUN in this PR.

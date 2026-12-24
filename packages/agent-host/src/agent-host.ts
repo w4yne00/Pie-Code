@@ -16,13 +16,11 @@ import type {
   RacpLimits,
   RacpOperation,
   RacpPermissionMode,
-  RacpPlanningState,
   RacpPolicy,
   RacpRequestContext,
   RacpRole,
   RacpSession,
   RacpSessionSnapshot,
-  RacpSessionStatus,
   RacpTurn,
   RacpTurnAdmission,
   UiMessage,
@@ -61,6 +59,7 @@ import {
   type SessionPort,
   type SessionSummary,
 } from "./ports.js";
+import { createSessionState, type SessionState, type TurnRecord } from "./session-state.js";
 import { TurnQueue } from "./turn-queue.js";
 
 export type AgentHostOptions = {
@@ -142,30 +141,6 @@ export type AttachResult = {
   snapshot?: RacpSessionSnapshot;
 };
 
-type TurnRecord = RacpTurn & {
-  /** A queued input consumed by another turn cannot be canceled retroactively. */
-  deliveredIntoTurnId?: string;
-  /** Only this input is reserved while runtime delivery is in flight. */
-  deliveryPending?: boolean;
-  /** The runtime's own turn id when it differs from the RACP id (queued turns). */
-  runtimeTurnId?: string;
-  principalSubject?: string;
-};
-
-type SessionState = {
-  id: string;
-  revision: number;
-  status: RacpSessionStatus;
-  planningState: RacpPlanningState;
-  permissionMode: RacpPermissionMode;
-  activeTurnId?: string;
-  turns: Map<string, TurnRecord>;
-  activeItems: Map<string, RacpItemSummary>;
-  pendingInputs: Map<string, { request: RacpInputRequest; original: AskToolRequest }>;
-  /** True while at least one remote subscriber is attached. */
-  remoteSubscribers: number;
-};
-
 type IdempotencyEntry = {
   turnId: string;
   inputHash: string;
@@ -199,6 +174,7 @@ export class AgentHost {
   private readonly allowRemoteSessionGrants: boolean;
   private readonly snapshotItems: number;
   private readonly onQueueChange?: (sessionId: string, entries: QueueEntryView[]) => void;
+  private disposed = false;
   private readonly states = new Map<string, SessionState>();
   private readonly turnIndex = new Map<string, string>();
   private readonly runtimeAliases = new Map<string, string>();
@@ -229,6 +205,33 @@ export class AgentHost {
   /** Restore persisted queue records; every restored session starts held. */
   async start(): Promise<void> {
     await this.queue.restore();
+    if (!this.disposed) this.hub.startExpiring();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.hub.dispose();
+  }
+
+  /**
+   * Release what the Host keeps for a deleted session: its event log and turn
+   * records. Callers do this after the session is gone and its runtime disposed.
+   */
+  forgetSession(sessionId: string): void {
+    const state = this.states.get(sessionId);
+    this.states.delete(sessionId);
+    this.queue.forget(sessionId);
+    this.approvals.cancelForSession(sessionId, state?.revision ?? 0);
+    for (const [key, entry] of this.idempotency) {
+      if (entry.sessionId === sessionId) this.idempotency.delete(key);
+    }
+    if (state) {
+      for (const turnId of state.turns.keys()) this.turnIndex.delete(turnId);
+      for (const [runtimeTurnId, turnId] of this.runtimeAliases) {
+        if (state.turns.has(turnId)) this.runtimeAliases.delete(runtimeTurnId);
+      }
+    }
+    this.hub.forget(sessionId, state?.revision ?? 0);
   }
 
   // -------------------------------------------------------------------------
@@ -457,10 +460,9 @@ export class AgentHost {
 
   unsubscribe(subscriptionId: string, sessionId?: string): boolean {
     const removed = this.hub.unsubscribe(subscriptionId);
-    if (removed && sessionId) {
-      const state = this.state(sessionId);
-      state.remoteSubscribers = Math.max(0, state.remoteSubscribers - 1);
-    }
+    // A forgotten session stays forgotten when its last subscriber leaves.
+    const state = sessionId ? this.states.get(sessionId) : undefined;
+    if (removed && state) state.remoteSubscribers = Math.max(0, state.remoteSubscribers - 1);
     return removed;
   }
 
@@ -580,6 +582,7 @@ export class AgentHost {
         ...(idempotencyKey ? { idempotencyKey } : {}),
         principal,
       });
+      if (this.states.get(state.id) !== state) throw racpError("NOT_FOUND", "the session was deleted");
       turn = this.ensureTurn(state, started.turnId);
       if (!isTerminal(turn.status) && !isActive(turn.status)) turn.status = "running";
       turn.admission = admission;
@@ -591,6 +594,7 @@ export class AgentHost {
         state.status = "running";
       }
     }
+    if (this.states.get(state.id) !== state) throw racpError("NOT_FOUND", "the session was deleted");
     if (idempotencyKey) this.rememberIdempotency(`${principal.subject}|${idempotencyKey}`, {
       turnId: turn.id,
       inputHash,
@@ -1009,6 +1013,7 @@ export class AgentHost {
 
   private async drainAdmitted(sessionId: string): Promise<void> {
       while (true) {
+        if (this.queue.size(sessionId) === 0) return;
         const state = this.state(sessionId);
         if (this.queue.isHeld(sessionId) || this.isOccupied(state)) return;
         const head = this.queue.peek(sessionId);
@@ -1019,7 +1024,7 @@ export class AgentHost {
           continue;
         }
         const record = await this.queue.shift(sessionId);
-        if (!record) return;
+        if (!record || this.states.get(sessionId) !== state) return;
         const turn = this.ensureTurn(state, record.id);
         this.startingQueuedTurns.set(sessionId, turn);
         try {
@@ -1035,6 +1040,7 @@ export class AgentHost {
             ...(record.idempotencyKey ? { idempotencyKey: record.idempotencyKey } : {}),
             principal: { subject: record.principalSubject, roles: ["controller"] },
           });
+          if (this.states.get(sessionId) !== state) return;
           turn.runtimeTurnId = started.turnId;
           this.runtimeAliases.set(started.turnId, turn.id);
           turn.queuePosition = undefined;
@@ -1056,6 +1062,7 @@ export class AgentHost {
           void this.deliverPromotedBlock(state, started.turnId);
           return;
         } catch (error) {
+          if (this.states.get(sessionId) !== state) return;
           turn.status = "failed";
           turn.endedAt = new Date(this.clock.now()).toISOString();
           turn.error = {
@@ -1310,7 +1317,8 @@ export class AgentHost {
       ...(record.itemType ? { itemType: record.itemType } : {}),
       ...(record.itemId ? { itemId: record.itemId } : {}),
       event: record.event ? { type: record.event.type } : undefined,
-      preview: encoded.slice(0, 2_000),
+      // Copy the bounded prefix so V8 cannot retain the complete serialized payload.
+      preview: Array.from(encoded.slice(0, 2_000)).join(""),
     };
   }
 
@@ -1511,20 +1519,7 @@ export class AgentHost {
 
   private state(sessionId: string): SessionState {
     let state = this.states.get(sessionId);
-    if (!state) {
-      state = {
-        id: sessionId,
-        revision: 0,
-        status: "idle",
-        planningState: "inactive",
-        permissionMode: "ask",
-        turns: new Map(),
-        activeItems: new Map(),
-        pendingInputs: new Map(),
-        remoteSubscribers: 0,
-      };
-      this.states.set(sessionId, state);
-    }
+    if (!state) this.states.set(sessionId, (state = createSessionState(sessionId)));
     return state;
   }
 }

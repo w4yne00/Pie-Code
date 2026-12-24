@@ -257,8 +257,11 @@ type ToolBudgetHealth = {
 - `projects.remove({ path })` — deletes one durable project row together with
   every session attached to it, removing those sessions' transcript, scratch,
   and review files and the project's durable memory, and never touching the
-  project folder on disk. Idempotent: an unknown path returns
-  `{ removed: false, sessionsRemoved: 0 }`. If the path belongs to a stored
+  project folder on disk. The successful result carries the exact removed ids
+  as `removedSessionIds` so Electron Main can release transient Agent Host
+  state for those sessions without a list/delete race. Idempotent: an unknown
+  path returns
+  `{ removed: false, sessionsRemoved: 0, removedSessionIds: [] }`. If the path belongs to a stored
   project group, deletion detaches that root in the same flow; deleting the
   primary promotes the first remaining root, and deleting the last root also
   removes the group record. The call is refused (1008 / `CONFLICT`) while any
@@ -561,7 +564,10 @@ Electron main after plugin permission and manifest-source checks:
   expected title and `default` source still match; returns `{ updated }`
 - `plugin.session.rename` — rename an owned active imported session
 - `plugin.session.delete` — `trash` hides and retains the transcript; `purge`
-  removes it and permits re-import
+  removes it and permits re-import. Both operations return `CONFLICT` while the
+  session owns a running turn, including while it waits for tool input. After a
+  successful trash or purge, Electron Main disposes the Sidecar runtime and
+  releases the session's Agent Host state.
 - `plugin.usage.listTurns` — keyset page of completed-turn facts (identifiers
   and token counters, never a message body) for non-deleted sessions. Gated
   in Electron main by `usage.read`. Additive; no protocol version bump.

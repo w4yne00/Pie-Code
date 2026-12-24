@@ -48,6 +48,7 @@ function adjacentIndex(
 export class TurnQueue {
   private readonly bySession = new Map<string, QueuedTurnRecord[]>();
   private readonly held = new Set<string>();
+  private readonly pendingPushes = new Set<QueuedTurnRecord>();
 
   constructor(
     private readonly store: QueueStore,
@@ -72,6 +73,15 @@ export class TurnQueue {
       this.bySession.set(sessionId, orderQueue(queue));
     }
     return records.length;
+  }
+
+  /** The Host has already removed the durable records with the session. */
+  forget(sessionId: string): void {
+    this.bySession.delete(sessionId);
+    this.held.delete(sessionId);
+    for (const record of this.pendingPushes) {
+      if (record.sessionId === sessionId) this.pendingPushes.delete(record);
+    }
   }
 
   isHeld(sessionId: string): boolean {
@@ -109,17 +119,25 @@ export class TurnQueue {
   }
 
   async push(record: QueuedTurnRecord): Promise<number> {
-    const queue = this.bySession.get(record.sessionId) ?? [];
-    if (queue.length >= this.maxPerSession) {
+    if (this.size(record.sessionId) >= this.maxPerSession) {
       throw racpError("AGENT_BUSY", "the session queue is full", {
         details: { queueFull: true, maxQueuedTurnsPerSession: this.maxPerSession },
       });
     }
-    await this.store.push(record);
-    // A plain entry always lands after the priority block.
-    queue.push(record);
-    this.bySession.set(record.sessionId, queue);
-    return queue.length;
+    this.pendingPushes.add(record);
+    try {
+      await this.store.push(record);
+      if (!this.pendingPushes.has(record)) {
+        throw racpError("NOT_FOUND", "the session was removed while accepting a queued turn");
+      }
+      // A plain entry always lands after the priority block.
+      const queue = this.bySession.get(record.sessionId) ?? [];
+      queue.push(record);
+      this.bySession.set(record.sessionId, queue);
+      return queue.length;
+    } finally {
+      this.pendingPushes.delete(record);
+    }
   }
 
   async remove(sessionId: string, id: string): Promise<QueuedTurnRecord | undefined> {

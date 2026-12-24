@@ -378,6 +378,9 @@ identify the platform validation still needed.
 | Quality (crash report) | E2E-PLUGIN-crash-report-names-the-exit-code |
 | C / E / F / Quality — Background Bash tasks outlive their turn | E2E-265 |
 | C / E / Security / Quality — Codemode sandboxed nested calls | E2E-CODEMODE-sandboxed-nested-calls |
+| C / F / Quality — Idle sidecar runtimes are released and rebuilt from transcript | E2E-SIDECAR-idle-runtime-release-keeps-cache-prefix |
+| F / Quality — Idle and deleted Agent Host sessions release retained state | E2E-RACP-idle-event-retention-and-delete |
+| C / F / Quality — Oversized replay previews detach complete payload storage | E2E-RACP-oversized-replay-preview |
 
 The `US-UI-*` visual scenarios (§UI shell visual scenarios) trace to the
 Codex parity decisions in [decisions-log §D](../08-meta/decisions-log.md)

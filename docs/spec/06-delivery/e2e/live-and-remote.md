@@ -746,3 +746,49 @@ ancestor opens after a project switch, and restored local
 editing/Browser/editor detection. No model, user profile or external SSH server
 participates. Real SSH transport and native Windows/Linux behavior require
 their separate platform acceptance.
+
+## E2E-RACP-idle-event-retention-and-delete: Idle and deleted sessions release Agent Host state
+
+- Entry: `pnpm --filter @pi-desktop/agent-host exec vitest run
+  src/event-log.test.ts src/agent-host.test.ts`.
+- Preconditions: Agent Host with a controlled clock and bounded replay window,
+  one session with durable events and a completed turn, and a second session
+  that remains live.
+- Steps: start the Host; advance beyond the replay age window without appending
+  to the idle session; run expiry; delete the session; create a stream with the
+  same id; compare old cursors.
+- Expected: the periodic sweep releases aged durable events while the sequence
+  continues and old cursors report `evicted`; deletion releases the event stream,
+  turn records, queue mirror, and indexes. Existing subscriptions receive
+  `resync.required` and close, and reused IDs get a new epoch. Dispose clears
+  the sweep timer, including during startup. A refused Desktop or plugin delete
+  preserves live state. A project cascade and successful plugin trash or purge
+  dispose the Sidecar runtime before releasing transient Agent Host state.
+- Automated: `event-log.test.ts`, `agent-host.test.ts`, and
+  `apps/desktop/test/session-delete-running-guard.test.mjs` via
+  `node --test apps/desktop/test/session-delete-running-guard.test.mjs`;
+  `cargo test -p host-core --locked projects_remove_deletes_project_sessions_and_transcripts`
+  covers the additive project-removal ids, and
+  `project-remove-session-cleanup.test.mjs` covers the project IPC.
+  `plugin-session-delete.test.mjs` and the Rust
+  `plugin_session_delete_refuses_a_running_turn` test cover plugin deletion.
+  `packages/racp/src/racp.test.ts` verifies subscription closure over RACP.
+- Specs: `03-runtime/19-remote-agent-control-protocol.md` §8.
+- Acceptance: F / Quality. Milestone: M6+. Status: automated.
+
+## E2E-RACP-oversized-replay-preview: Oversized replay entries do not pin complete payloads
+
+- Entry: with built RACP and host-runtime packages and a candidate Host binary,
+  run `node --expose-gc scripts/e2e-racp-replay-preview.mjs`.
+- Preconditions: in-memory RACP transport, isolated Host transcript, disconnected
+  client, and eight tool results each twice the frame limit.
+- Steps: record the heap baseline, ingest the oversized results, force GC, sample
+  retained heap, reconnect from the earlier cursor, and replay the events.
+- Expected: retained heap stays below 4 MiB; all eight bounded previews replay
+  in sequence; frames exactly at the limit are preserved; an over-limit preview
+  is the exact first 2,000 UTF-16 code units without retaining the complete JSON;
+  the full original event record remains readable through session history.
+- Automated: `scripts/e2e-racp-replay-preview.mjs` and the frame-boundary test
+  in `packages/agent-host/src/agent-host.test.ts`.
+- Specs: `03-runtime/19-remote-agent-control-protocol.md` §§5.3 and 8.
+- Acceptance: C / F / Quality. Milestone: M6+. Status: automated.

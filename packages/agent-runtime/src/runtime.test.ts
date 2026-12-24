@@ -5025,6 +5025,7 @@ describe("DesktopAgentRuntime plan transitions", () => {
     expect(internal.role).toBe("user");
     expect(internal.content).toContain(execution.artifact.relativePath);
     expect(internal.content).toContain(execution.plan);
+    expect(runtime.hasUnpersistedPlanInstruction()).toBe(true);
     expect(
       onEvent.mock.calls.some(
         ([envelope]) => (envelope as any).event?.message?.role === "user",
