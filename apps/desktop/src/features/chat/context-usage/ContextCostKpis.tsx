@@ -56,6 +56,8 @@ export function ContextCostKpis({
     refreshKey,
     ...(loadSessionCost ? { load: loadSessionCost } : {}),
   });
+  // Keep the existing unpriced-model distinction: a turn without a usable
+  // price reads as unknown here instead of disappearing.
   const turn = usageCostText(
     usageCostView(summarizeUsageCost(turnProviderCosts(turnUsage), subscriptions)),
     t,
@@ -78,7 +80,7 @@ function sessionCostValue(
   locale: string,
 ): UsageCostText | string | undefined {
   if (!state) return undefined;
-  if (state.status === "loading") return "…";
+  if (state.status === "loading") return t("common.loading");
   if (state.status === "error") {
     return { text: t("chat.usageCostUnknown"), help: t("chat.usageCostSessionError") };
   }

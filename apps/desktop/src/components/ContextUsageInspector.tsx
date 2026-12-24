@@ -16,9 +16,9 @@ import {
 import { useAppStore } from "../stores/app-store";
 import { formatToolDuration } from "../lib/tool-display";
 import { TooltipButton } from "./ui";
+import { ContextStatistics } from "../features/chat/context-usage/ContextStatistics";
 import {
   aggregateToolTokenUsage,
-  calculateCacheRate,
   composerContextUsage,
   calculateTokenRate,
   contextOccupancyTokens,
@@ -56,7 +56,7 @@ export function ContextUsageInspector({
   responseOutputEstimated?: boolean;
   compactedContextTokens?: number;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const panelId = useId();
   // The transcript shows one row per compaction; the inspector adds what those
   // rows cannot — how much of the model context the newest summary occupies.
@@ -110,20 +110,14 @@ export function ContextUsageInspector({
     resolveContextUsageDisplay(state.settings?.contextUsageDisplay),
   );
   const display = contextUsageView(context, usageDisplay);
-  // Occupancy, turn total, and provider cache/input/output are the last
-  // model request. Summing every tool-loop call inflates cache read past
-  // the window (OpenCode last-message accounting).
-  const turnTotal = contextOccupancyTokens(usage);
+  const turnTotal = contextOccupancyTokens(turnUsage);
   const throughput = calculateTokenRate(
     responseOutputTokens ?? turnUsage.outputTokens,
     responseDurationMs,
-  );
-  const cacheRate = calculateCacheRate(
-    usage.inputTokens,
-    usage.cacheReadTokens,
+    responseOutputEstimated ? undefined : turnUsage,
   );
   const formatTimingValue = (durationMs?: number, percent?: number) => {
-    if (sessionTiming.historyStatus === "loading") return "…";
+    if (sessionTiming.historyStatus === "loading") return t("common.loading");
     if (sessionTiming.historyStatus === "error" || durationMs === undefined) {
       return t("chat.usageTimingUnavailable");
     }
@@ -144,6 +138,18 @@ export function ContextUsageInspector({
     timingBreakdown?.toolCallMs,
     timingBreakdown?.toolCallPercent,
   );
+  const otherTimeValue = formatTimingValue(
+    timingBreakdown?.otherMs,
+    timingBreakdown?.otherPercent,
+  );
+  // Only claim a closed 100% split when the loaded span is settled and the
+  // rows below carry percentages that close it.
+  const timingCovered =
+    sessionTiming.historyStatus === "ready" && timingBreakdown?.otherPercent !== undefined;
+  const completeShare = new Intl.NumberFormat(i18n.language, {
+    style: "percent",
+    maximumFractionDigits: 0,
+  }).format(1);
   const toolRows = aggregateToolTokenUsage(tools);
   const toolTotal = toolRows.reduce(
     (total, row) => total + row.totalTokens,
@@ -345,6 +351,9 @@ export function ContextUsageInspector({
           {context.usedPercent}%
         </span>
       </div>
+      <div className="context-capacity-track" aria-hidden="true">
+        <span style={{ width: `${Math.min(context.usedPercent, 100)}%` }} />
+      </div>
       <div className="context-inspector-kpis">
         <div>
           <span>{t("chat.usageTurnTotal")}</span>
@@ -372,21 +381,19 @@ export function ContextUsageInspector({
         turnUsage={turnUsage}
         refreshKey={`${session?.updatedAt ?? ""}:${isSessionRunning}:${turnUsage.totalTokens}:${turnUsage.cost?.total ?? ""}`}
       />
-      {sessionTiming.timing ? (
-        <div className="context-inspector-kpis">
-          <div>
-            <span>{t("chat.usageSessionTime")}</span>
-            <strong>
-              {formatToolDuration(sessionTiming.timing.elapsedMs / 1_000)}
-            </strong>
-          </div>
-        </div>
-      ) : null}
+      <ContextStatistics key={sessionId} request={usage} turn={turnUsage} session={sessionTiming.usage}
+        loading={sessionTiming.historyStatus === "loading"} />
       {sessionTiming.timing ? (
         <div
           className="context-inspector-summary"
           aria-busy={sessionTiming.historyStatus === "loading"}
         >
+          <div className="context-inspector-summary-row">
+            <strong>{t("chat.usageSessionTime")}</strong>
+            <span className="context-inspector-summary-values">
+              {formatToolDuration(sessionTiming.timing.elapsedMs / 1_000)}{timingCovered ? ` · ${completeShare}` : ""}
+            </span>
+          </div>
           <div className="context-inspector-summary-row">
             <strong title={t("chat.usageNetworkRequestHelp")}>
               {t("chat.usageNetworkRequest")}
@@ -411,40 +418,19 @@ export function ContextUsageInspector({
               {toolCallValue}
             </span>
           </div>
+          {timingCovered && timingBreakdown?.otherMs !== undefined ? (
+            <div className="context-inspector-summary-row">
+              <strong title={t("chat.usageOtherTimeHelp")}>
+                {t("chat.usageOtherTime")}
+              </strong>
+              <span className="context-inspector-summary-values">
+                {otherTimeValue}
+              </span>
+            </div>
+          ) : null}
         </div>
       ) : null}
       <div className="context-inspector-summary">
-        <div className="context-inspector-summary-row">
-          <strong>{t("chat.usageProviderUsage")}</strong>
-          <span className="context-inspector-summary-values">
-            <span>
-              {t("chat.usageInput")} {formatCompactTokenCount(usage.inputTokens)}
-            </span>
-            <span>
-              {t("chat.usageOutput")} {formatCompactTokenCount(usage.outputTokens)}
-            </span>
-            {usage.cacheReadTokens !== undefined ? (
-              <span>
-                {t("chat.usageCacheRead")} {formatCompactTokenCount(usage.cacheReadTokens)}
-              </span>
-            ) : null}
-            {cacheRate !== undefined ? (
-              <span>
-                {t("chat.usageCacheRate")} {cacheRate}%
-              </span>
-            ) : null}
-            {usage.cacheWriteTokens !== undefined ? (
-              <span>
-                {t("chat.usageCacheWrite")} {formatCompactTokenCount(usage.cacheWriteTokens)}
-              </span>
-            ) : null}
-            {usage.reasoningTokens !== undefined ? (
-              <span>
-                {t("chat.usageReasoning")} {formatCompactTokenCount(usage.reasoningTokens)}
-              </span>
-            ) : null}
-          </span>
-        </div>
         <div className="context-inspector-summary-row">
           <strong>{t("chat.usageTools")}</strong>
           <span className="context-inspector-summary-values">

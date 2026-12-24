@@ -789,3 +789,20 @@ test("turnHasStreamingRows reads both message and activity rows", () => {
     false,
   );
 });
+
+test("a hidden filtered reply still keeps its turn live while streaming (#2999)", () => {
+  const placeholder = "[reasoning not retained for this turn]";
+  const built = buildTranscriptEntries([
+    message("u", "user", "go"),
+    message("hidden", "assistant", "", {
+      thinking: placeholder,
+      status: "streaming",
+      usage: { operationId: "op-live", aggregation: "operation", inputTokens: 10, outputTokens: 4, totalTokens: 14 },
+    }),
+    message("steer", "user", "more", { steering: true }),
+  ]);
+  const entries = built.entries;
+  const turnEntry = entries.find((entry) => entry.kind === "assistant-turn");
+  assert.ok(turnEntry);
+  assert.equal(liveHistoryTurnId(entries.slice(0, -1), entries.at(-1)), turnEntry.id);
+});

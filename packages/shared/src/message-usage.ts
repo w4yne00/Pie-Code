@@ -36,7 +36,7 @@ function sumCounts(values: MessageUsage[]): MessageUsage {
 function atomicRecords(usage: MessageUsage): UsageOperation[] {
   if (usage.operations?.length) return usage.operations;
   if (!usage.operationId) return [];
-  const { operations: _operations, aggregation: _aggregation, ...record } = usage;
+  const { operations: _operations, aggregation: _aggregation, modelCallsIncomplete: _incomplete, ...record } = usage;
   return [{ ...record, operationId: usage.operationId }];
 }
 
@@ -81,26 +81,49 @@ function sumCosts(values: MessageUsage[]): Pick<MessageUsage, "cost" | "costStat
 export function addUsage(total: MessageUsage | undefined, next: MessageUsage | undefined): MessageUsage | undefined {
   if (!next) return total;
   if (!total) return next;
-  const left = atomicRecords(total);
-  const right = atomicRecords(next);
-  const legacy = [unattributed(total, left), unattributed(next, right)].filter(
-    (value): value is MessageUsage => value !== undefined,
-  );
+  return aggregateUsage([total, next]);
+}
+
+export function aggregateUsage(rows: readonly MessageUsage[], requireCompleteReasoning = false): MessageUsage | undefined {
+  if (rows.length <= 1) return rows[0];
+  const legacy: MessageUsage[] = [];
   const operations = new Map<string, UsageOperation>();
-  for (const record of [...left, ...right]) {
-    const previous = operations.get(record.operationId);
-    // A late partial snapshot must not replace an already-complete report.
-    if (!previous || record.totalTokens > previous.totalTokens ||
-      (record.totalTokens === previous.totalTokens && (
-        !hasKnownCost(previous) ||
-        (hasKnownCost(record) && record.costStatus === "reported")
-      ))) operations.set(record.operationId, record);
+  for (const row of rows) {
+    const records = atomicRecords(row);
+    const remaining = unattributed(row, records);
+    if (remaining) legacy.push(remaining);
+    for (const record of records) {
+      const previous = operations.get(record.operationId);
+      if (!previous) {
+        operations.set(record.operationId, record);
+        continue;
+      }
+      // A late partial snapshot must not replace an already-complete report.
+      const replace = record.totalTokens > previous.totalTokens ||
+        (record.totalTokens === previous.totalTokens && (
+          !hasKnownCost(previous) || (hasKnownCost(record) && record.costStatus === "reported")
+        ));
+      const preferred = replace ? record : previous;
+      const fallback = replace ? previous : record;
+      const merged = { ...preferred };
+      if (record.totalTokens === previous.totalTokens) {
+        for (const key of ["cacheReadTokens", "cacheWriteTokens", "reasoningTokens"] as const) {
+          if (merged[key] === undefined && fallback[key] !== undefined) merged[key] = fallback[key];
+        }
+      }
+      if (!merged.modelCall && fallback.modelCall) merged.modelCall = fallback.modelCall;
+      operations.set(record.operationId, merged);
+    }
   }
   const values = [...legacy, ...operations.values()];
   const counts = sumCounts(values);
+  if (requireCompleteReasoning && values.some(row => row.outputTokens > 0 && row.reasoningTokens === undefined)) {
+    delete counts.reasoningTokens;
+  }
   const hasCostMetadata = values.some((value) => value.cost || value.costStatus);
   return {
     ...counts,
+    ...(rows.some(row => row.modelCallsIncomplete) ? { modelCallsIncomplete: true as const } : {}),
     ...(hasCostMetadata ? sumCosts(values) : {}),
     ...(operations.size ? { aggregation: "aggregate" as const, operations: [...operations.values()] } : {}),
   };

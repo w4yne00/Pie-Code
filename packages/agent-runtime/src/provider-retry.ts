@@ -236,6 +236,8 @@ export type ProviderRetryController = {
   status?: () => number | undefined;
   /** Cause captured for the attempt that just failed, when the fetch rejected. */
   failure?: () => ProviderFetchFailure | undefined;
+  /** A terminal attempt consumed by this adapter before reaching the transcript. */
+  onDiscardedResult?: (message: AssistantMessage) => void;
   onRetry?: (input: {
     error: ClassifiedAgentError;
     phase: ProviderRetryPhase;
@@ -597,7 +599,8 @@ export function createProviderRetryStream(
       if (opaqueLimitRejection) {
         // Drain the ended stream so providers with deferred cleanup do not
         // overlap the repair request, mirroring the retry path below.
-        await inner.result();
+        const discarded = await inner.result();
+        controller.onDiscardedResult?.(discarded);
         if (options.signal?.aborted) throw requestAbortedError();
         limitRepairTried = true;
         continue;
@@ -615,7 +618,8 @@ export function createProviderRetryStream(
 
       // The failed event has already ended this inner stream. Awaiting its
       // result keeps providers with deferred cleanup from overlapping retries.
-      await inner.result();
+      const discarded = await inner.result();
+      controller.onDiscardedResult?.(discarded);
       const delayMs =
         retry.error.code === "PROVIDER_RATE_LIMITED"
           ? providerRateLimitDelayMs(

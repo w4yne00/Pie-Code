@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addUsage, contextOccupancyTokens, withUsageIdentity, type MessageUsage } from "./types.js";
+import { addUsage, contextOccupancyTokens, summarizeMessageUsage, summarizeModelCalls, withUsageIdentity, type MessageUsage } from "./types.js";
 
 const parent: MessageUsage = {
   inputTokens: 200,
@@ -13,6 +13,80 @@ const subagent: MessageUsage = {
   cacheReadTokens: 10,
   totalTokens: 160,
 };
+
+describe("model statistics", () => {
+  const first = { ...parent, operationId: "first", modelCall: { durationMs: 1000, firstTokenMs: 0, stopReason: "toolUse" } } as const;
+  const second = { ...parent, operationId: "second", modelCall: { durationMs: 3000, firstTokenMs: 500, stopReason: "stop" } } as const;
+
+  it("unions physical calls across pages and weights output by elapsed request time", () => {
+    const usage = summarizeMessageUsage([
+      { role: "assistant", usage: first },
+      { role: "assistant", usage: second },
+      { role: "assistant", usage: subagent, parentToolCallId: "child" },
+      { role: "assistant", usage: subagent, status: "streaming" },
+      { role: "tool", usage: subagent },
+    ], first);
+    expect(usage?.totalTokens).toBe(560);
+    expect(summarizeModelCalls(usage!)).toEqual({
+      count: 2, complete: true, durationMs: 4000, average: 40,
+      rates: { fastest: 80, slowest: 80 / 3 },
+      latency: { count: 2, average: 250, earliest: 0, latest: 500 },
+      reasons: new Map([["toolUse", 1], ["stop", 1]]),
+    });
+  });
+
+  it("omits unavailable samples instead of averaging in zeros or inferring stop reasons", () => {
+    expect(summarizeModelCalls(parent)).toBeUndefined();
+    const usage = summarizeMessageUsage([
+      { role: "assistant", usage: { ...first, reasoningTokens: 0, modelCall: { durationMs: 0 } } },
+      { role: "assistant", usage: parent },
+    ]);
+    expect(usage?.reasoningTokens).toBeUndefined();
+    expect(summarizeModelCalls(usage!)).toMatchObject({ count: 1, complete: false, average: undefined, latency: undefined, reasons: new Map() });
+  });
+
+  it("keeps measured fields when a same-total replay supplements provider billing", () => {
+    const measured = { ...first, cacheReadTokens: 0, cacheWriteTokens: 3, reasoningTokens: 2 };
+    const replay: MessageUsage = {
+      ...parent, operationId: first.operationId, costStatus: "reported",
+      cost: { input: 0.02, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.02 },
+    };
+    for (const [left, right] of [[measured, replay], [replay, measured]]) {
+      const usage = summarizeMessageUsage([{ role: "assistant", usage: left }, { role: "assistant", usage: right }]);
+      expect(usage).toMatchObject({
+        totalTokens: 280, cacheReadTokens: 0, cacheWriteTokens: 3, reasoningTokens: 2,
+        operations: [{ modelCall: first.modelCall, costStatus: "reported" }],
+      });
+    }
+    const sparse = { ...replay, outputTokens: 2, totalTokens: 202 };
+    expect(summarizeMessageUsage([{ role: "assistant", usage: measured }, { role: "assistant", usage: sparse }])?.reasoningTokens).toBe(2);
+  });
+
+  it("marks the observed call average incomplete after a timed but unmetered reply", () => {
+    const usage = summarizeMessageUsage([
+      { role: "assistant", usage: first },
+      { role: "assistant", status: "complete", responseDurationMs: 1000 },
+    ]);
+    expect(summarizeModelCalls(usage!)).toMatchObject({ complete: false, count: 1 });
+  });
+
+  it("deduplicates replayed operations when a session spans history pages", () => {
+    const op = (operationId: string, outputTokens: number): MessageUsage => ({
+      operationId, usageOrigin: "pi", aggregation: "operation",
+      inputTokens: 10, outputTokens, totalTokens: 10 + outputTokens,
+    });
+    const earlier = summarizeMessageUsage([
+      { role: "assistant", status: "complete", usage: op("one", 5) },
+      { role: "assistant", status: "complete", usage: op("two", 7) },
+    ]);
+    const usage = summarizeMessageUsage([
+      { role: "assistant", status: "complete", usage: op("two", 7) },
+      { role: "assistant", status: "complete", usage: op("three", 11) },
+    ], earlier);
+    expect(usage?.operations?.map((record) => record.operationId)).toEqual(["one", "two", "three"]);
+    expect(usage?.totalTokens).toBe(53);
+  });
+});
 
 describe("contextOccupancyTokens", () => {
   it("uses the request buckets even when the reported total disagrees", () => {
