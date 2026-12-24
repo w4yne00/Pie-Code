@@ -149,18 +149,20 @@ of the loading veil fade, frame gaps, and session events around the end of the
 fixed stream. Alternate build order over three pairs and keep the raw JSON lines
 with the tested build identifiers.
 
-The [PR #107 samples](https://github.com/w4yne00/Pie-Code/blob/595b6a20c67ccdec5827c8ad3514881b1918ac4f/docs/project/pie-code-0.25.0-kylin-arm64-baseline/pr-107-long-session.jsonl)
+The PR #107 samples in
+`docs/project/pie-code-0.25.0-kylin-arm64-baseline/pr-107-long-session-final.jsonl`
 compare the installed 0.24.0 ARM64 DEB with a separate copy of its runtime
 populated with the candidate Desktop, Agent Runtime and ARM64 Host builds.
 The first measurement before the switch fixes showed a median p95 of 148 ms
 against 127 ms for the baseline. The candidate now skips per-character
-direction counting for unambiguous LTR text and mounts fewer history entries
-before expanding a long pane. In the final three pairs, the median p95 across
-21 switches per run went from 134.8 to 99.5 ms for tail mounting and from
-543.1 to 530.1 ms for the veil to start fading. The revisit-only reveal p95
-went from 520.0 to 517.3 ms. Median renderer heap went from 24.6 to 15.0 MiB
-after six hovers and from 53.5 to 40.3 MiB after the revisits. At the latter
-checkpoint, median process-tree RSS went from 1,439 to 1,398 MiB. The stream
+direction counting for unambiguous LTR text, skips the preliminary Markdown
+parse for single lines without a possible definition, and mounts fewer history
+entries before expanding a long pane. In the final three pairs, the median
+p95 across 21 switches per run went from 129.9 to 81.6 ms for tail mounting
+and from 515.2 to 383.4 ms for the veil to start fading. The revisit-only reveal
+p95 went from 512.4 to 385.4 ms. Median renderer heap went from 24.5 to 15.0 MiB
+after six hovers and from 53.6 to 40.2 MiB after the revisits. At the latter
+checkpoint, median process-tree RSS went from 1,437 to 1,425 MiB. The stream
 frame-gap p95 stayed around 17 ms. Both builds emitted one catalog event for
 session collaboration after each turn without naming the active transcript.
 
