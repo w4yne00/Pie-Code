@@ -5,7 +5,74 @@ use anyhow::{anyhow, Result};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 
+use super::MessageUsage;
 use crate::db::Database;
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResponseMetrics {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_usage: Option<MessageUsage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_duration_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_wait_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_stream_duration_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_output_tokens: Option<i64>,
+}
+
+impl ResponseMetrics {
+    pub(super) fn from_meta(meta: &Value) -> Self {
+        Self {
+            retry_usage: meta.get("retryUsage").and_then(decode_message_usage),
+            response_duration_ms: meta.get("responseDurationMs").and_then(Value::as_i64),
+            provider_wait_ms: meta.get("providerWaitMs").and_then(Value::as_i64),
+            model_stream_duration_ms: meta.get("modelStreamDurationMs").and_then(Value::as_i64),
+            response_output_tokens: meta.get("responseOutputTokens").and_then(Value::as_i64),
+        }
+    }
+
+    pub(super) fn write_meta(&self, meta: &mut Map<String, Value>) {
+        if let Some(usage) = &self.retry_usage {
+            meta.insert("retryUsage".into(), json!(usage));
+        }
+        for (key, value) in [
+            ("responseDurationMs", self.response_duration_ms),
+            ("providerWaitMs", self.provider_wait_ms),
+            ("modelStreamDurationMs", self.model_stream_duration_ms),
+            ("responseOutputTokens", self.response_output_tokens),
+        ] {
+            if let Some(value) = value {
+                meta.insert(key.into(), json!(value));
+            }
+        }
+    }
+}
+
+pub(super) fn decode_message_usage(value: &Value) -> Option<MessageUsage> {
+    let input_tokens = value.get("inputTokens").and_then(|v| v.as_i64())?;
+    let output_tokens = value.get("outputTokens").and_then(|v| v.as_i64())?;
+    let total_tokens = value
+        .get("totalTokens")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(input_tokens + output_tokens);
+    Some(MessageUsage {
+        input_tokens,
+        output_tokens,
+        cache_read_tokens: value.get("cacheReadTokens").and_then(|v| v.as_i64()),
+        cache_write_tokens: value.get("cacheWriteTokens").and_then(|v| v.as_i64()),
+        reasoning_tokens: value.get("reasoningTokens").and_then(|v| v.as_i64()),
+        total_tokens,
+        accounting: value
+            .as_object()?
+            .iter()
+            .filter(|(key, _)| !TOKENS.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    })
+}
 
 const TOKENS: [&str; 6] = [
     "inputTokens",
@@ -61,7 +128,17 @@ fn merge_operation(previous: &mut Value, incoming: &Value) {
     let incoming_count = count(incoming, "totalTokens");
     if incoming_count != previous_count {
         if incoming_count > previous_count {
+            let retained_call = previous.get("modelCall").cloned();
             *previous = incoming.clone();
+            if previous.get("modelCall").is_none() {
+                if let Some(model_call) = retained_call {
+                    previous["modelCall"] = model_call;
+                }
+            }
+        } else if previous.get("modelCall").is_none() {
+            if let Some(model_call) = incoming.get("modelCall").cloned() {
+                previous["modelCall"] = model_call;
+            }
         }
         return;
     }
@@ -74,6 +151,16 @@ fn merge_operation(previous: &mut Value, incoming: &Value) {
     for key in ["cacheReadTokens", "cacheWriteTokens", "reasoningTokens"] {
         if let Some(value) = fallback.get(key).filter(|_| previous.get(key).is_none()) {
             previous[key] = value.clone();
+        }
+    }
+    if previous.get("modelCall").is_none() {
+        let call = if replace {
+            replaced.as_ref().and_then(|value| value.get("modelCall"))
+        } else {
+            incoming.get("modelCall")
+        };
+        if let Some(model_call) = call {
+            previous["modelCall"] = model_call.clone();
         }
     }
 }
@@ -540,5 +627,57 @@ mod tests {
         assert_eq!(stored["operations"].as_array().unwrap().len(), 2);
         drop(db);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn model_call_survives_billing_replays_and_restart() {
+        let measured = {
+            let mut value = operation("request", false);
+            value["modelCall"] = json!({
+                "durationMs": 1200,
+                "firstTokenMs": 80,
+                "stopReason": "toolUse"
+            });
+            value
+        };
+        let priced = operation("request", true);
+        for (left, right) in [(&measured, &priced), (&priced, &measured)] {
+            let total = merge_usage(Some(left), right);
+            assert_eq!(total["operations"][0]["modelCall"], measured["modelCall"]);
+            assert_eq!(total["costStatus"], "reported");
+        }
+        // A later partial snapshot must not drop an earlier measurement.
+        let mut partial = measured.clone();
+        partial["totalTokens"] = json!(10);
+        partial["outputTokens"] = json!(1);
+        partial["inputTokens"] = json!(9);
+        assert_eq!(
+            merge_usage(Some(&priced), &partial)["operations"][0]["modelCall"],
+            measured["modelCall"]
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.sqlite");
+        let db = Database::open(&path).unwrap();
+        let session = super::super::create_session(&db, None, None, None, None, None).unwrap();
+        let turn = super::super::begin_turn(&db, &session.id, None, None).unwrap();
+        let mut partial = measured.clone();
+        partial["totalTokens"] = json!(15);
+        assert!(record_usage(&db, &session.id, &turn, &partial).unwrap());
+        drop(db);
+
+        let db = Database::open(&path).unwrap();
+        assert!(record_usage(&db, &session.id, &turn, &priced).unwrap());
+        let stored: String = db
+            .conn()
+            .query_row(
+                "SELECT usage_json FROM turns WHERE id = ?1",
+                params![turn],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let stored: Value = serde_json::from_str(&stored).unwrap();
+        assert_eq!(stored["operations"][0]["modelCall"], measured["modelCall"]);
+        drop(db);
     }
 }

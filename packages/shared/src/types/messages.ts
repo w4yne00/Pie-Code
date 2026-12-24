@@ -19,7 +19,16 @@ export type MessageUsageCost = {
   total: number;
 };
 
+export const MODEL_STOP_REASONS = ["stop", "length", "toolUse", "error", "aborted", "deferred"] as const;
+
+export type ModelCall = {
+  durationMs: number;
+  firstTokenMs?: number;
+  stopReason?: (typeof MODEL_STOP_REASONS)[number];
+};
+
 export type UsageProvenance = {
+  modelCall?: ModelCall;
   /** Identifies one physical request, not a tool, artifact, or logical retry group. */
   operationId?: string;
   usageOrigin?: "pi" | "legacy";
@@ -40,9 +49,11 @@ export type MessageUsage = UsageProvenance & {
   aggregation?: "operation" | "aggregate";
   /** Atomic records included in this rollup; never recursively nested. */
   operations?: UsageOperation[];
+  /** A usage summary also contains a timed reply without token metering. */
+  modelCallsIncomplete?: true;
 };
 
-export type UsageOperation = Omit<MessageUsage, "operations" | "aggregation"> & {
+export type UsageOperation = Omit<MessageUsage, "operations" | "aggregation" | "modelCallsIncomplete"> & {
   operationId: string;
 };
 
@@ -68,6 +79,7 @@ export type SessionUsageCost = {
 };
 
 export { addUsage, contextOccupancyTokens, withUsageIdentity } from "../message-usage.js";
+export { hasUnmeteredModelReplies, summarizeModelCalls, summarizeMessageUsage, summarizeUsageRows } from "../model-statistics.js";
 
 export type MessageAttachment = {
   localReference?: string;
@@ -149,6 +161,8 @@ export type UiMessage = {
   responseModelId?: string;
   /** Token usage for the assistant turn, when the provider reported it. */
   usage?: MessageUsage;
+  /** Metered attempts replaced by a retry before this reply settled. */
+  retryUsage?: MessageUsage;
   /** Elapsed assistant response duration used to calculate output throughput. */
   responseDurationMs?: number;
   /** Client-observed wait from issuing the model request to its first response event. */
