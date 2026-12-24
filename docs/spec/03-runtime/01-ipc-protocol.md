@@ -1293,6 +1293,12 @@ same normalized `AppError` carried by the lifecycle `error` event to the
 assistant message before `message_end`. Error messages persist with the
 transcript but are excluded from restored model context.
 
+An atomic `MessageUsage` may carry `modelCall: { durationMs: number;
+firstTokenMs?: number; stopReason?: "stop" | "length" | "toolUse" | "error" |
+"aborted" | "deferred" }`. Milliseconds are nonnegative, measured from dispatch.
+Aggregates keep observations on `operations[]`, not on a synthetic combined call.
+Missing observations are not zeroes. This is additive, with no new RPC or event.
+
 The context inspector consumes additive usage and timing signals. `MessageUsage`
 is the provider-reported assistant usage and `responseDurationMs` is the
 elapsed request duration used to display output tokens per second. Completed
@@ -1306,7 +1312,10 @@ messages without split timing keep their prior `responseDurationMs` as the
 model-duration fallback; their request-wait duration cannot be recovered. The
 inspector sums top-level model timing and tool duration against elapsed session
 time; nested delegate timings are excluded, and overlapping top-level tool
-calls count once. `ToolTokenUsage` is a runtime estimate from the tool call
+calls count once. Request, turn and session token and call views share the same
+breakdown; session scope reuses the paged transcript history read, counts
+settled top-level calls and deduplicates physical operation IDs across pages.
+`ToolTokenUsage` is a runtime estimate from the tool call
 arguments and result; providers do not report per-tool allocation, so the
 renderer labels these rows as estimates and never merges them into the exact
 provider total. Older peers may omit all of these optional fields without

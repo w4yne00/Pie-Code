@@ -2627,28 +2627,44 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 ## E2E-060d: Assistant meta chips, compact context summary, and retry action
 
 - **Preconditions**: A completed visual turn includes modelId and token usage
-  across more than one assistant message; another completed assistant message
-  has content but no usage. The selected model has a published 1m-class context
+  across more than one assistant message, at least one of them a reasoning-only
+  intermediate reply with no prose (it renders as an activity row); another
+  completed visual turn has only activity rows (reasoning or hosted search)
+  and no prose, with usage; another completed assistant message has content
+  but no usage. The selected model has
+  a published 1m-class context
   window, while its provider binding still contains the legacy 128k generic
   seed.
 - **Steps**: 1) Open the session. 2) Confirm the completed turn shows a model
   badge and no context inspector under the answer. Confirm the turn usage
   capsule follows the badge with its average speed and compact total, then
-  hover or keyboard-focus it and inspect the cache-read/input/output exact
-  counts, the turn total, and cache write only when non-zero. Move the pointer
-  into the popover and confirm it stays open, then dismiss it with Escape and
+  pass over it briefly (no panel), then hover for 100 ms or keyboard-focus it.
+  Inspect exact input, cache and output including reported zeroes. Cross the
+  gap, hover the call row and confirm it stays collapsed, then click it and
+  check the bottom edge stays anchored during expansion; click again to
+  collapse. Check observed time, speed, first token and stop reasons
+  before and after reload. Check narrow panes, reduced motion and missing data.
+  On touch, tap the capsule and then the call row to inspect the same details.
+  Leave for less than 140 ms and return, then dismiss it with Escape and
   with an outside pointer press. 3) Hover the composer
   toolbar inspector trigger, confirm the panel stays closed, then click it.
   4) Inspect the remaining-token-plus-percentage heading, used/window counts,
-  unboxed turn/speed values, total session duration, and three timing rows for
-  network/provider wait, streamed model response (including thinking and
-  answer), and tool execution, each with its share of session duration. Confirm
+  turn/speed values, total session duration (with its 100% share), and four
+  timing rows: network/provider wait, streamed model response (including
+  thinking and answer), tool execution, and the remaining other session time,
+  each with its share of session duration; the shares add up to 100%. Confirm
   overlapping top-level tool calls are counted once, nested delegate timings
-  are excluded, and one inline provider-usage summary plus one aggregate
-  tool-usage summary remain. There is no doubled heading rule or inner section
-  hairline. For a transcript with more than one loaded page, wait for earlier
-  timing metadata to finish loading and confirm the cumulative values include
-  it. 5) Scroll the transcript and resize the window while the
+  are excluded, and switch between request, turn and session. Check the
+  aggregate tool summary. There is no doubled heading rule or inner section
+  hairline. With multiple history pages, check the localized loading state and
+  confirm the other-time row is absent and the session total shows no `100%`
+  while a page is pending; after the last page resolves, confirm four timing
+  rows whose shares add up to 100% and a total ending in `· 100%`, then verify
+  that replayed operations count once across page boundaries. On a session
+  with no timing signal (zero elapsed time, or no timed wait, response, or
+  tool row), confirm no other-time row and no `100%` total appear.
+  Switch sessions during a pending read and verify the old response neither
+  starts another read nor changes the new totals. 5) Scroll the transcript and resize the window while the
   panel is open. Toggle and resize the sidebar and work panel while the panel
   remains open. 6) Move the pointer away from the panel, then dismiss it by
   clicking the trigger again, clicking outside it, and pressing Escape from
@@ -2661,11 +2677,17 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   the inspector and the capsule popover; send another prompt with the
   inspector open; switch sessions; repeat on a subscription (OAuth) account.
 - **Expected**: Model badge appears under completed assistant answers when a
-  model id exists, followed immediately by the turn usage capsule when that
-  turn has usage. The capsule's speed is summed output tokens over summed
+  model id exists, followed immediately by the turn usage capsule whenever
+  that turn has usage. A completed turn with only activity rows or only
+  filtered-out assistant replies carrying usage or timing and no prose still
+  shows the meta row: its model badge and usage capsule follow any rendered
+  rows. The
+  capsule's speed is summed output tokens over summed
   response duration, and its total sums input/output/cache read/cache write
-  across the visual turn, counting reasoning inside output and excluding
-  subagent spend. Its popover stays open while the pointer is over it, closes
+  across the visual turn's assistant messages, including reasoning-only
+  intermediate replies rendered as activity rows and filtered-out assistant
+  replies carrying usage or timing (each message counted
+  once), counting reasoning inside output and excluding subagent spend. Its popover stays open while the pointer is over it, closes
   on pointer leave after a grace delay unless the trigger retains keyboard
   focus, on Escape, or on an outside press; it portals to the body, clamps to
   the conversation pane, and is absent on streaming turns. A priced
@@ -2689,15 +2711,18 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   running). Network request wait ends at the first model response event; model
   response includes streamed thinking and answer, and tool time excludes nested
   delegates and unions overlapping top-level calls. Each cumulative timing
-  percentage is relative to that wall-time span. Earlier transcript pages load
+  percentage is relative to that wall-time span; the shares are apportioned by
+  largest remainder so they add up to 100%, and the session total carries
+  `100%` only once earlier history has loaded and the rows close the split.
+  While a page is pending, or when the span has no timing signal (zero elapsed
+  time, or no timed wait, response, or tool row), neither an other-time row
+  nor a `100%` total is rendered. Earlier transcript pages load
   only while the inspector is open. Provider
   values remain exact, tool values remain visibly approximate through the `~`
-  aggregate total, and no per-tool list, source badge, progress bar, or
-  explanatory estimate paragraph is rendered. Occupancy, turn total, and
-  provider cache/input/output/reasoning/hit-rate are the last usage-bearing
-  assistant message, not the summed tool-loop, so cache read stays on the
-  same scale as the context window; this last-request value remains distinct
-  from the capsule's visual-turn aggregate. The cache hit rate is omitted
+  aggregate total, and no per-tool list or source badge is rendered.
+  Capacity always uses the latest request or newer compaction. The turn
+  matches the capsule. The session includes earlier pages without duplicating
+  operations or nested calls. Changing scopes never changes capacity. The cache hit rate is omitted
   when cache-read metadata is absent rather than inferred. A published 1m-class
   limit (for example `gpt-5.6-luna` at 1,050,000 tokens) is shown instead of
   128k, the same effective window is used by the agent runtime, and a non-default
@@ -2713,8 +2738,10 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Acceptance**: C (chat stream), Quality
 - **Milestone**: M5
 - **Status**: Unit-covered (`transcript-style.test.mjs`,
-  `context-usage.test.mjs`, `latest-turn-context.test.mjs`, runtime
-  usage mapping); full scenario Draft
+  `context-usage.test.mjs`, `latest-turn-context.test.mjs`,
+  `transcript-summary.test.mjs`, `transcript-projection.test.mjs`,
+  `assistant-turns.test.mjs`, `session-timing.test.mjs`, runtime usage
+  mapping, `usage-cost-user-path.test.mjs`); full scenario Draft
 
 ## E2E-061a: Regenerate replaces the current turn in place
 
