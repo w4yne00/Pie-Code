@@ -1214,7 +1214,7 @@ type Block =
   `turns` holds the summable rollup — no `json_each` at query time. Optional
   `providerWaitMs`, `modelStreamDurationMs`, response duration and estimated
   tool token footprints survive reload. Per-operation `modelCall` remains in
-  `meta.usage` and the usage ledger. Missing fields require no backfill or
+  `meta.usage`, `meta.retryUsage`, and the usage ledger. Missing fields require no backfill or
   schema migration.
 - Ordering: `seq` is allocated O(1) inside the index transaction via
   `UPDATE sessions SET last_seq = last_seq + 1 … RETURNING last_seq`; the

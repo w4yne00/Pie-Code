@@ -130,8 +130,8 @@ export function useSessionTiming({
       ? historyLoad.totals
       : undefined;
   const usage = useMemo(
-    () => enabled && historyStatus === "ready" ? summarizeMessageUsage(messages, earlierTotals?.usage) : undefined,
-    [enabled, historyStatus, messages, earlierTotals?.usage],
+    () => enabled && historyStatus === "ready" ? summarizeMessageUsage(messages, earlierTotals?.usage, earlierTotals?.hasUnmeteredReplies) : undefined,
+    [enabled, historyStatus, messages, earlierTotals],
   );
   const timing = enabled && session
     ? calculateSessionTiming({

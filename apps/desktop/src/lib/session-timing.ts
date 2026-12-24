@@ -1,9 +1,10 @@
-import { summarizeMessageUsage, summarizeUsageRows, type MessageUsage, type UiMessage } from "@pi-desktop/shared";
+import { hasUnmeteredModelReplies, summarizeMessageUsage, summarizeUsageRows, type MessageUsage, type UiMessage } from "@pi-desktop/shared";
 
 export type SessionTimingMessage = Pick<
   UiMessage,
   | "role"
   | "usage"
+  | "retryUsage"
   | "responseDurationMs"
   | "providerWaitMs"
   | "modelStreamDurationMs"
@@ -28,7 +29,7 @@ export type SessionTiming = {
   modelResponsePercent?: number;
 };
 
-export type SessionHistoryTotals = SessionTimingTotals & { usage?: MessageUsage };
+export type SessionHistoryTotals = SessionTimingTotals & { usage?: MessageUsage; hasUnmeteredReplies?: true };
 
 export type SessionTimingTotals = {
   providerWaitMs: number;
@@ -375,6 +376,7 @@ export async function loadEarlierSessionTiming(
   let before = messageBefore;
   let totals: SessionHistoryTotals = emptySessionTimingTotals();
   const usageRows: MessageUsage[] = [];
+  let hasUnmeteredReplies = false;
 
   while (before > 0) {
     if (signal?.aborted) return totals;
@@ -386,11 +388,13 @@ export async function loadEarlierSessionTiming(
     if (signal?.aborted) return totals;
     if (!page) throw new Error("Session timing history is unavailable");
 
-    const usage = summarizeMessageUsage(page.messages ?? []);
+    const messages = page.messages ?? [];
+    hasUnmeteredReplies ||= hasUnmeteredModelReplies(messages);
+    const usage = summarizeMessageUsage(messages);
     if (usage) usageRows.push(usage);
     totals = combineSessionTimingTotals(
       totals,
-      sumSessionTiming(page.messages ?? []),
+      sumSessionTiming(messages),
     );
     if (page.hasMoreBefore !== true) break;
 
@@ -407,6 +411,7 @@ export async function loadEarlierSessionTiming(
   }
 
   if (usageRows.length) totals.usage = summarizeUsageRows(usageRows);
+  if (hasUnmeteredReplies) totals.hasUnmeteredReplies = true;
   return totals;
 }
 

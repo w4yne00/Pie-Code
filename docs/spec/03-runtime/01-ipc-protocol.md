@@ -1040,7 +1040,8 @@ type UiMessage = {
  /** Host-authenticated session collaboration origin; absent for human input. */
  sessionMessage?: SessionMessageOrigin;
  thinking?: string; // assistant reasoning, never folded into content
- usage?: MessageUsage; // provider-reported assistant usage
+ usage?: MessageUsage; // provider-reported usage for the final attempt
+ retryUsage?: MessageUsage; // provider-reported attempts replaced by retry
  responseModelId?: string; // concrete served model when it differs from modelId
  responseDurationMs?: number; // elapsed assistant response duration for throughput
  providerWaitMs?: number; // request start to first model response event
@@ -1296,7 +1297,10 @@ transcript but are excluded from restored model context.
 An atomic `MessageUsage` may carry `modelCall: { durationMs: number;
 firstTokenMs?: number; stopReason?: "stop" | "length" | "toolUse" | "error" |
 "aborted" | "deferred" }`. Milliseconds are nonnegative, measured from dispatch.
-Aggregates keep observations on `operations[]`, not on a synthetic combined call.
+Aggregates keep observations on `operations[]`. The assistant reply retains
+metered attempts replaced by setup or stream recovery in `retryUsage`.
+Request scope reads `usage`, and turn and session scopes union both fields by
+operation ID.
 Missing observations are not zeroes. This is additive, with no new RPC or event.
 
 The context inspector consumes additive usage and timing signals. `MessageUsage`

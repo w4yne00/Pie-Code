@@ -172,6 +172,15 @@ export function TurnUsageCapsule({
     };
   }, [mounted, updatePosition]);
 
+  const attachPopover = useCallback((panel: HTMLDivElement | null) => {
+    popoverRef.current = panel;
+    const trigger = triggerRef.current;
+    if (!panel || !trigger) return;
+    // Chromium uses the invoker as the popover's sequential focus anchor.
+    const popover = panel as HTMLDivElement & { showPopover(options: { source: HTMLElement }): void };
+    popover.showPopover({ source: trigger });
+  }, []);
+
   const active = phase !== "closed";
   useEffect(() => {
     if (!active) return;
@@ -202,8 +211,10 @@ export function TurnUsageCapsule({
   };
   const popover = mounted && position ? (
     <div
-      ref={popoverRef}
+      ref={attachPopover}
       id={panelId}
+      popover="manual"
+      inert={!open}
       className="turn-usage-popover"
       role="dialog"
       aria-label={t("chat.usageTurnTotal")}
@@ -245,7 +256,7 @@ export function TurnUsageCapsule({
         }}
         onBlur={blur}
         onKeyDown={(event) => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp" || (event.key === "Tab" && !event.shiftKey)) {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             const details = popoverRef.current?.querySelector("button");
             if (details) { event.preventDefault(); details.focus(); }
           }

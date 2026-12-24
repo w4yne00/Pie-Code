@@ -725,7 +725,9 @@ The physical stream observer measures elapsed monotonic time from dispatch to
 the terminal message. Only a nonempty text or thinking delta establishes first
 token latency; starting a response, tool arguments and completion alone do not.
 The final provider stop reason is retained on that request's usage. Iteration
-and `result()` must not report twice or re-time a completed request.
+and `result()` must not report twice or re-time a completed request. When retry
+replaces an attempt, the settled assistant reply keeps its usage separately
+from the final request so the transcript can reconcile with the usage ledger.
 
 The calibration still measures the two errors separately — per-character bias
 as a scale-free ratio over the guessed tail, and an unanchored residual as a

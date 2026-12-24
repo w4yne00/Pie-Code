@@ -2690,8 +2690,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   replies carrying usage or timing (each message counted
   once), counting reasoning inside output and excluding subagent spend. Its popover stays open while the pointer is over it, closes
   on pointer leave after a grace delay unless the trigger retains keyboard
-  focus, on Escape, or on an outside press; it portals to the body, clamps to
-  the conversation pane, and is absent on streaming turns. A priced
+  focus, on Escape, or on an outside press. It clamps to the conversation pane
+  and is absent on streaming turns. Tab and Shift+Tab move through the disclosure
+  between the capsule and adjacent transcript controls. A priced
   pay-as-you-go turn shows its cost after the capsule total (`≈` for a catalog
   estimate) and in a popover cost row with a one-line explanation; the
   inspector shows the newest turn cost and the whole-session total, which

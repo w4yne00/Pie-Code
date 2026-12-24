@@ -12,6 +12,8 @@ use crate::db::Database;
 #[serde(rename_all = "camelCase")]
 pub struct ResponseMetrics {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_usage: Option<MessageUsage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub response_duration_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_wait_ms: Option<i64>,
@@ -24,6 +26,7 @@ pub struct ResponseMetrics {
 impl ResponseMetrics {
     pub(super) fn from_meta(meta: &Value) -> Self {
         Self {
+            retry_usage: meta.get("retryUsage").and_then(decode_message_usage),
             response_duration_ms: meta.get("responseDurationMs").and_then(Value::as_i64),
             provider_wait_ms: meta.get("providerWaitMs").and_then(Value::as_i64),
             model_stream_duration_ms: meta.get("modelStreamDurationMs").and_then(Value::as_i64),
@@ -32,6 +35,9 @@ impl ResponseMetrics {
     }
 
     pub(super) fn write_meta(&self, meta: &mut Map<String, Value>) {
+        if let Some(usage) = &self.retry_usage {
+            meta.insert("retryUsage".into(), json!(usage));
+        }
         for (key, value) in [
             ("responseDurationMs", self.response_duration_ms),
             ("providerWaitMs", self.provider_wait_ms),

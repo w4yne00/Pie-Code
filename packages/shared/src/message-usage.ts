@@ -36,7 +36,7 @@ function sumCounts(values: MessageUsage[]): MessageUsage {
 function atomicRecords(usage: MessageUsage): UsageOperation[] {
   if (usage.operations?.length) return usage.operations;
   if (!usage.operationId) return [];
-  const { operations: _operations, aggregation: _aggregation, ...record } = usage;
+  const { operations: _operations, aggregation: _aggregation, modelCallsIncomplete: _incomplete, ...record } = usage;
   return [{ ...record, operationId: usage.operationId }];
 }
 
@@ -84,7 +84,7 @@ export function addUsage(total: MessageUsage | undefined, next: MessageUsage | u
   return aggregateUsage([total, next]);
 }
 
-export function aggregateUsage(rows: readonly MessageUsage[]): MessageUsage | undefined {
+export function aggregateUsage(rows: readonly MessageUsage[], requireCompleteReasoning = false): MessageUsage | undefined {
   if (rows.length <= 1) return rows[0];
   const legacy: MessageUsage[] = [];
   const operations = new Map<string, UsageOperation>();
@@ -104,15 +104,26 @@ export function aggregateUsage(rows: readonly MessageUsage[]): MessageUsage | un
           !hasKnownCost(previous) || (hasKnownCost(record) && record.costStatus === "reported")
         ));
       const preferred = replace ? record : previous;
-      const modelCall = preferred.modelCall ?? previous.modelCall ?? record.modelCall;
-      operations.set(record.operationId, modelCall && !preferred.modelCall ? { ...preferred, modelCall } : preferred);
+      const fallback = replace ? previous : record;
+      const merged = { ...preferred };
+      if (record.totalTokens === previous.totalTokens) {
+        for (const key of ["cacheReadTokens", "cacheWriteTokens", "reasoningTokens"] as const) {
+          if (merged[key] === undefined && fallback[key] !== undefined) merged[key] = fallback[key];
+        }
+      }
+      if (!merged.modelCall && fallback.modelCall) merged.modelCall = fallback.modelCall;
+      operations.set(record.operationId, merged);
     }
   }
   const values = [...legacy, ...operations.values()];
   const counts = sumCounts(values);
+  if (requireCompleteReasoning && values.some(row => row.outputTokens > 0 && row.reasoningTokens === undefined)) {
+    delete counts.reasoningTokens;
+  }
   const hasCostMetadata = values.some((value) => value.cost || value.costStatus);
   return {
     ...counts,
+    ...(rows.some(row => row.modelCallsIncomplete) ? { modelCallsIncomplete: true as const } : {}),
     ...(hasCostMetadata ? sumCosts(values) : {}),
     ...(operations.size ? { aggregation: "aggregate" as const, operations: [...operations.values()] } : {}),
   };

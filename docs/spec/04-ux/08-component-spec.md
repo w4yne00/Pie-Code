@@ -2267,7 +2267,10 @@ Single message render — either user (plaintext) or assistant (markdown streami
   wait. A scope selector switches the shared token and call breakdown between
   the last request, visual turn and full session (default) without changing
   capacity. Session usage shares the timing history read, counts only settled
-  parent messages and deduplicates physical operation IDs across pages.
+  parent messages and deduplicates physical operation IDs across pages, including
+  metered attempts replaced by retries. Last-request occupancy uses the final
+  request report. A timed reply without usage makes the observed call average
+  incomplete, so the capsule uses the legacy output and duration calculation.
   Pending history and initial cost reads use the localized loading label,
   not partial session totals. Failed history reads show unavailable. Tool usage is
   compressed into one aggregate row showing tool types, calls, and estimated

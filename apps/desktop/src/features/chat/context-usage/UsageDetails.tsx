@@ -1,6 +1,6 @@
 import { memo, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { summarizeModelCalls, type MessageUsage } from "@pi-desktop/shared";
+import { summarizeModelCalls, type MessageUsage, type ModelCall } from "@pi-desktop/shared";
 import { IconChevronRight, IconZap } from "../../../components/icons";
 import { Button } from "../../../components/ui";
 import { calculateCacheRate, turnUsageBreakdown } from "../../../lib/context-usage";
@@ -25,7 +25,7 @@ function Metric({ label, children, tone, sub = false }: {
 const reasonKeys = {
   stop: "chat.usageStopped", toolUse: "chat.usageToolUse", length: "chat.usageLength",
   aborted: "chat.usageAborted", error: "chat.usageFailed", deferred: "chat.usageDeferred",
-} as const;
+} as const satisfies Record<NonNullable<ModelCall["stopReason"]>, string>;
 
 function ModelCallDetails({ usage }: { usage: MessageUsage }) {
   const { t, i18n } = useTranslation();
@@ -65,7 +65,7 @@ function ModelCallDetails({ usage }: { usage: MessageUsage }) {
             {seconds(latency.earliest)} – {seconds(latency.latest)}
           </Metric>}
           {reasons.size > 0 && <Metric label={t("chat.usageStopReasons")} />}
-          {[...reasons].map(([reason, amount]) => reasonKeys[reason] && (
+          {[...reasons].map(([reason, amount]) => (
             <Metric sub key={reason} label={t(reasonKeys[reason])}>{count(amount)}</Metric>
           ))}
         </div>

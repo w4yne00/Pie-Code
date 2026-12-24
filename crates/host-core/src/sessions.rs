@@ -6530,7 +6530,9 @@ mod tests {
 
     #[test]
     fn assistant_response_metrics_roundtrip_through_record_meta() {
-        let db = test_db();
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("sessions.sqlite3");
+        let db = Database::open(&path).unwrap();
         let session = create_session(&db, None, None, None, None, None).unwrap();
         let message: UiMessage = serde_json::from_value(json!({
             "id": "assistant-metrics-1",
@@ -6549,6 +6551,13 @@ mod tests {
                     "stopReason": "stop"
                 }
             },
+            "retryUsage": {
+                "operationId": "op-metrics-retry",
+                "inputTokens": 10,
+                "outputTokens": 2,
+                "totalTokens": 12,
+                "modelCall": { "durationMs": 500, "stopReason": "error" }
+            },
             "responseDurationMs": 1200,
             "providerWaitMs": 300,
             "modelStreamDurationMs": 900,
@@ -6557,6 +6566,8 @@ mod tests {
         .unwrap();
         append_message(&db, &session.id, &message, None).unwrap();
 
+        drop(db);
+        let db = Database::open(&path).unwrap();
         let detail = get_session(&db, &session.id).unwrap().unwrap();
         let wire = serde_json::to_value(&detail.messages[0]).unwrap();
         assert_eq!(wire["responseDurationMs"], json!(1200));
@@ -6565,6 +6576,11 @@ mod tests {
         assert_eq!(wire["responseOutputTokens"], json!(4));
         assert_eq!(wire["usage"]["modelCall"]["durationMs"], json!(1200));
         assert_eq!(wire["usage"]["modelCall"]["stopReason"], json!("stop"));
+        assert_eq!(wire["retryUsage"]["operationId"], json!("op-metrics-retry"));
+        assert_eq!(
+            wire["retryUsage"]["modelCall"]["stopReason"],
+            json!("error")
+        );
     }
 
     #[test]

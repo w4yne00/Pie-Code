@@ -170,7 +170,7 @@ test("fixed-metering transcript fixture reconciles request, turn and session sco
   const calls = summarizeModelCalls(summary.usage);
   assert.equal(calls?.count, 3);
   assert.equal(calls?.durationMs, 1_500);
-  assert.equal(calls?.complete, true);
+  assert.equal(calls?.complete, false);
   assert.deepEqual(Object.fromEntries(calls?.reasons ?? []), { stop: 1, toolUse: 2 });
 
   // Session scope reuses the paged history read and counts replayed operations once.
@@ -214,4 +214,40 @@ test("fixed-metering transcript fixture reconciles request, turn and session sco
   const replayed = addUsage(session, normalUsage);
   assert.equal(replayed?.totalTokens, 510);
   assert.deepEqual(replayed?.operations, session?.operations);
+});
+
+test("a metered retry counts once in turn and session scopes across reload", async () => {
+  const failed = fixedUsage("failed", "error", 600, { inputTokens: 10, outputTokens: 5, totalTokens: 15 });
+  const final = fixedUsage("final", "stop", 600, { inputTokens: 15, outputTokens: 5, totalTokens: 20 });
+  const user = message("user", "user", "Say ready.");
+  const response = message("reply", "assistant", "Ready.", {
+    status: "complete", usage: final, retryUsage: failed, responseDurationMs: 600,
+  });
+  const messages = [user, response];
+  const render = latestTurnContextInspector(messages, providerModels, providers);
+  assert.equal(render.usage.totalTokens, 20);
+  assert.equal(render.turnUsage.totalTokens, 35);
+  assert.deepEqual(Object.fromEntries(summarizeModelCalls(render.turnUsage).reasons), { error: 1, stop: 1 });
+
+  const persisted = JSON.parse(JSON.stringify(messages));
+  const history = await loadEarlierSessionTiming(2, async () => ({ messages: persisted, messageStart: 0 }));
+  const session = summarizeMessageUsage(messages, history.usage, history.hasUnmeteredReplies);
+  assert.equal(session.totalTokens, 35);
+  assert.equal(summarizeModelCalls(session).count, 2);
+});
+
+test("unmetered replies use legacy throughput and mark older history incomplete", async () => {
+  const metered = message("metered", "assistant", "One", {
+    status: "complete", usage: fixedUsage("metered", "stop", 600), responseDurationMs: 600,
+  });
+  const unmetered = message("unmetered", "assistant", "Two", { status: "complete", responseDurationMs: 600 });
+  const turn = buildTranscriptEntries([metered, unmetered]).entries[0];
+  const summary = getAssistantTurnSummary(turn);
+  assert.equal(summarizeModelCalls(summary.usage).complete, false);
+  assert.equal(calculateTokenRate(summary.responseOutputTokens, summary.responseDurationMs, summary.usage), 33);
+
+  const history = await loadEarlierSessionTiming(1, async () => ({ messages: [unmetered], messageStart: 0 }));
+  assert.equal(history.usage, undefined);
+  const session = summarizeMessageUsage([metered], history.usage, history.hasUnmeteredReplies);
+  assert.equal(summarizeModelCalls(session).complete, false);
 });

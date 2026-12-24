@@ -94,7 +94,8 @@ export function isVisibleMessage(message: UiMessage): boolean {
 
 function hasAssistantTurnMetrics(message: UiMessage): boolean {
   return Boolean(
-    message.usage ||
+    message.usage || message.retryUsage || message.providerWaitMs !== undefined ||
+      message.modelStreamDurationMs !== undefined ||
       (typeof message.responseDurationMs === "number" &&
         Number.isFinite(message.responseDurationMs) &&
         message.responseDurationMs > 0) ||

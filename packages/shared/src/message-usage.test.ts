@@ -45,10 +45,29 @@ describe("model statistics", () => {
     expect(summarizeModelCalls(usage!)).toMatchObject({ count: 1, complete: false, average: undefined, latency: undefined, reasons: new Map() });
   });
 
-  it("keeps measurements when a duplicate operation carries only billing fields", () => {
-    const replay = { ...parent, operationId: first.operationId };
-    expect(addUsage(first, replay)?.operations?.[0].modelCall).toEqual(first.modelCall);
-    expect(addUsage(replay, first)?.operations?.[0].modelCall).toEqual(first.modelCall);
+  it("keeps measured fields when a same-total replay supplements provider billing", () => {
+    const measured = { ...first, cacheReadTokens: 0, cacheWriteTokens: 3, reasoningTokens: 2 };
+    const replay: MessageUsage = {
+      ...parent, operationId: first.operationId, costStatus: "reported",
+      cost: { input: 0.02, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.02 },
+    };
+    for (const [left, right] of [[measured, replay], [replay, measured]]) {
+      const usage = summarizeMessageUsage([{ role: "assistant", usage: left }, { role: "assistant", usage: right }]);
+      expect(usage).toMatchObject({
+        totalTokens: 280, cacheReadTokens: 0, cacheWriteTokens: 3, reasoningTokens: 2,
+        operations: [{ modelCall: first.modelCall, costStatus: "reported" }],
+      });
+    }
+    const sparse = { ...replay, outputTokens: 2, totalTokens: 202 };
+    expect(summarizeMessageUsage([{ role: "assistant", usage: measured }, { role: "assistant", usage: sparse }])?.reasoningTokens).toBe(2);
+  });
+
+  it("marks the observed call average incomplete after a timed but unmetered reply", () => {
+    const usage = summarizeMessageUsage([
+      { role: "assistant", usage: first },
+      { role: "assistant", status: "complete", responseDurationMs: 1000 },
+    ]);
+    expect(summarizeModelCalls(usage!)).toMatchObject({ complete: false, count: 1 });
   });
 
   it("deduplicates replayed operations when a session spans history pages", () => {

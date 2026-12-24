@@ -162,6 +162,17 @@ async function verifyHover(billed) {
   }
 }
 
+window.usageKeyboardProbe = () => {
+  const measured = { ...usage("api", "estimated", 0.042), modelCall: { durationMs: 500, stopReason: "stop" } };
+  const keyboardRoot = createRoot(document.getElementById("root"));
+  flushSync(() => keyboardRoot.render(<>
+    <button id="before-usage">Before</button>
+    <TurnUsageCapsule usage={measured} />
+    <button id="after-usage">After</button>
+  </>));
+  document.querySelector("#before-usage").focus();
+};
+
 window.usageCostProbe = async () => {
   // Opening the inspector shows the turn at once and the session once the host answers.
   const first = usage("api", "estimated", 0.042);
@@ -328,6 +339,22 @@ app.whenReady().then(async () => {
   try {
     await win.loadFile(path.join(__dirname, "index.html"));
     console.log("USAGE_COST_PROBE " + JSON.stringify(await win.webContents.executeJavaScript("window.usageCostProbe()")));
+    await win.webContents.executeJavaScript("window.usageKeyboardProbe()");
+    const debuggerClient = win.webContents.debugger;
+    debuggerClient.attach("1.3");
+    await debuggerClient.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+    for (const [backward, selector] of [
+      [false, ".turn-usage-capsule"], [false, ".usage-call-toggle"], [false, "#after-usage"],
+      [true, ".usage-call-toggle"], [true, ".turn-usage-capsule"], [true, "#before-usage"],
+    ]) {
+      for (const type of ["rawKeyDown", "keyUp"]) {
+        await debuggerClient.sendCommand("Input.dispatchKeyEvent", {
+          type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: backward ? 8 : 0,
+        });
+      }
+      const focused = await win.webContents.executeJavaScript("document.activeElement.matches(" + JSON.stringify(selector) + ")");
+      if (!focused) throw new Error((backward ? "Shift+Tab" : "Tab") + " skipped " + selector);
+    }
     app.exit(0);
   } catch (error) { console.error(error?.stack ?? error); app.exit(1); }
 });`);
