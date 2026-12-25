@@ -30,9 +30,10 @@ const officeResources = process.env.PI_CODE_E2E_OFFICE_RESOURCES;
 const shellEnv = officeResources ? {
   HOME: root, SHELL: "/bin/bash", BASH_ENV: "", ENV: "",
   NODE_PATH: join(root, "remote-node-path"),
+  PYTHONPATH: join(root, "remote-python-path"), PYTHONDONTWRITEBYTECODE: "0",
 } : {};
 const remoteProbe = officeResources
-  ? 'printf "%s\\n" "REMOTE_BASH_FIXTURE" "$PATH" "${NODE_PATH-}"'
+  ? 'printf "%s\\n" "REMOTE_BASH_FIXTURE" "$PATH" "${NODE_PATH-}" "${PYTHONPATH-}" "${PYTHONDONTWRITEBYTECODE-}"'
   : "printf 'REMOTE_BASH_FIXTURE\\n'";
 const remoteCommand = `${remoteProbe} > marker.txt`;
 await mkdir(remoteRoot); await mkdir(join(root, "desktop"));
@@ -160,13 +161,15 @@ try {
     assert.equal(disabled?.bundled, true);
     assert.equal(disabled.enabled, false);
     const baseline = await runProbe("office-disabled");
-    const [marker, path, nodePath] = baseline.trimEnd().split("\n");
+    const [marker, path, nodePath, pythonPath, bytecode] = baseline.trimEnd().split("\n");
     assert.equal(marker, "REMOTE_BASH_FIXTURE");
     assert.ok(path && !path.includes(join(officeResources, "office-runtime")));
     assert.equal(nodePath, shellEnv.NODE_PATH);
+    assert.equal(pythonPath, shellEnv.PYTHONPATH);
+    assert.equal(bytecode, shellEnv.PYTHONDONTWRITEBYTECODE);
     const { plugin } = await localHost.call("plugins.enable", { id: "pie.office-runtime" });
     assert.equal(plugin?.enabled, true);
-    assert.equal(await runProbe("office-enabled"), baseline, "Remote PATH and NODE_PATH should not change");
+    assert.equal(await runProbe("office-enabled"), baseline, "Remote Bash paths and Python settings should not change");
   } else {
     assert.equal(await runProbe("local-turn"), "REMOTE_BASH_FIXTURE\n");
   }

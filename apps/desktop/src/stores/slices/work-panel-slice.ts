@@ -1,7 +1,7 @@
 import type { SessionSummary } from "@pi-desktop/shared";
 import { dropForeignFileManagerEntry, receiveFileManagerEntry, recordFileManagerOpen } from "../../lib/project-file-manager-tab";
 import { api } from "../../lib/api";
-import { isRemoteSession } from "../../lib/remote-session-safety";
+import { isRemoteSession, sessionAllows } from "../../lib/remote-session-safety";
 import {
   activateWorkPanelTabState,
   BROWSER_PLUGIN_TAB,
@@ -12,7 +12,9 @@ import {
   closeWorkPanelTabState,
   createWorkPanelFileRequest,
   emptyWorkPanelContext,
+  FILE_MANAGER_PLUGIN_TAB,
   fileWorkPanelTab,
+  normalizeWorkPanelFilePath,
   newWorkPanelTab,
   openWorkPanelTabState,
   parsePluginViewRef,
@@ -83,6 +85,7 @@ export function switchWorkPanelSession(
   | "workPanelTabs"
   | "activeWorkPanelTabId"
   | "workPanelFileRequest"
+  | "remoteFileRequest"
 > {
   const switched = switchWorkPanelContextState(
     state.workPanelContexts,
@@ -99,6 +102,7 @@ export function switchWorkPanelSession(
     workPanelContexts: nextSessionId && visible !== switched.visible
       ? { ...switched.contexts, [nextSessionId]: visible } : switched.contexts,
     workPanelOpen: visible.open,
+    remoteFileRequest: null,
     workPanelTabs: visible.tabs,
     activeWorkPanelTabId: visible.activeTabId,
     workPanelFileRequest: visible.fileRequest,
@@ -181,7 +185,21 @@ export function createWorkPanelSlice({
 
   openWorkPanelTabForSession: (sessionId, tab, options) => {
     if (!sessionId) return;
-    if (isRemoteSession(get().sessions.find((session) => session.id === sessionId)) || sessionId.startsWith("remote:")) return;
+    const current = get();
+    const session = current.sessions.find((item) => item.id === sessionId);
+    if (isRemoteSession(session) || sessionId.startsWith("remote:")) {
+      if (!session || current.activeSessionId !== sessionId || isSessionSelectionPending(sessionId)
+        || !sessionAllows(session, "canReadWorkspace")) return;
+      // A preferred File Manager tab identifies a file, never a remote plugin grant.
+      const ref = tab.kind === "plugin" ? parsePluginViewRef(tab.resource) : null;
+      let path = tab.kind === "file" ? tab.resource : undefined;
+      if (ref?.pluginId === FILE_MANAGER_PLUGIN_TAB.pluginId && ref.viewId === FILE_MANAGER_PLUGIN_TAB.viewId
+        && tab.location) {
+        path = normalizeWorkPanelFilePath(tab.location);
+      }
+      if (path) set({ workPanelOpen: true, remoteFileRequest: { sessionId, path } });
+      return;
+    }
     set((state) => {
       const affectsVisibleSession =
         state.activeSessionId === sessionId &&
@@ -425,6 +443,7 @@ export function createWorkPanelSlice({
     if (!sessionId || !state.workPanelOpen) return;
     set({
       workPanelOpen: false,
+      remoteFileRequest: null,
       workPanelContexts: {
         ...state.workPanelContexts,
         [sessionId]: { ...currentWorkPanelContext(state), open: false },

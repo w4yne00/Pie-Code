@@ -148,6 +148,11 @@ try {
   record("attach-returns-snapshot", attach.replayComplete === true && Array.isArray(attach.snapshot.items) && attach.snapshot.queuedTurns.length === 0);
   await owner.client.request("events/subscribe", { scope: "session", sessionId: created.session.id });
 
+  const archive = ".pi/plan/archive.md";
+  mkdirSync(join(project, ".pi/plan"), { recursive: true });
+  writeFileSync(join(project, archive), "Remote archived plan");
+  const archived = await owner.client.request("workspace/read", { sessionId: created.session.id, path: archive });
+  record("workspace-reads-archived-plan", archived.kind === "text" && archived.content === "Remote archived plan");
   const files = await owner.client.request("workspace/list", { sessionId: created.session.id, path: "" });
   const readme = await owner.client.request("workspace/read", { sessionId: created.session.id, path: "README.md" });
   record("workspace-reads-execute-on-host", files.entries.some((entry) => entry.name === "README.md") && readme.kind === "text" && readme.content.includes("remote project"));

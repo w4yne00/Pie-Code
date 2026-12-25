@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import type { FsEntry, FsReadResult, SessionSummary, WorkspaceDiff } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
@@ -19,11 +19,12 @@ export function RemoteWorkspace({ session, width, exiting, onExitAnimationEnd }:
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
+  const preview = useAppStore((state) => state.remoteFileRequest);
   const generation = useRef(0);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; generation.current++; }; }, []);
-  const current = (request: number) => alive.current && generation.current === request
-    && useAppStore.getState().activeSessionId === session.id;
+  const current = useCallback((request: number) => alive.current && generation.current === request
+    && useAppStore.getState().activeSessionId === session.id, [session.id]);
   useEffect(() => {
     const request = ++generation.current;
     if (!sessionAllows(session, "canReadWorkspace")) return;
@@ -43,11 +44,7 @@ export function RemoteWorkspace({ session, width, exiting, onExitAnimationEnd }:
     void read();
     return () => { generation.current++; };
   }, [session.id, session.capabilities?.canReadWorkspace, directory, tab, revision]);
-  const open = async (entry: FsEntry) => {
-    if (busy || !sessionAllows(session, "canReadWorkspace") || useAppStore.getState().activeSessionId !== session.id) return;
-    if (!entry.name || /[/\\\0]/.test(entry.name) || entry.name === "." || entry.name === "..") return;
-    const path = directory ? `${directory}/${entry.name}` : entry.name;
-    if (entry.kind === "dir") { setDirectory(path); return; }
+  const readFile = useCallback(async (path: string) => {
     const request = ++generation.current;
     setBusy(true); setError(null); setFile(null);
     try {
@@ -55,6 +52,30 @@ export function RemoteWorkspace({ session, width, exiting, onExitAnimationEnd }:
       if (current(request)) setFile({ path, read });
     } catch (caught) { if (current(request)) setError(caught instanceof Error ? caught.message : String(caught)); }
     finally { if (current(request)) setBusy(false); }
+  }, [session.id, current]);
+  useEffect(() => {
+    if (!preview || preview.sessionId !== session.id || exiting) return;
+    if (tab !== "files") { setTab("files"); return; }
+    // Wait for the files tab's listing effect and consume this request once,
+    // even if the panel remounts or the session changes before dispatch.
+    let cancelled = false;
+    queueMicrotask(() => {
+      const state = useAppStore.getState();
+      if (cancelled || state.remoteFileRequest !== preview) return;
+      useAppStore.setState({ remoteFileRequest: null });
+      const owner = state.sessions.find((item) => item.id === session.id);
+      if (owner && state.activeSessionId === session.id && sessionAllows(owner, "canReadWorkspace")) {
+        void readFile(preview.path);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [preview, session.id, tab, exiting, readFile]);
+  const open = async (entry: FsEntry) => {
+    if (busy || !sessionAllows(session, "canReadWorkspace") || useAppStore.getState().activeSessionId !== session.id) return;
+    if (!entry.name || /[/\\\0]/.test(entry.name) || entry.name === "." || entry.name === "..") return;
+    const path = directory ? `${directory}/${entry.name}` : entry.name;
+    if (entry.kind === "dir") { setDirectory(path); return; }
+    await readFile(path);
   };
   return (
     <aside className={`work-panel remote-workspace${exiting ? " is-exiting" : ""}`}
@@ -72,12 +93,12 @@ export function RemoteWorkspace({ session, width, exiting, onExitAnimationEnd }:
         {!sessionAllows(session, "canReadWorkspace") && <p>{t("readOnly")}</p>}
         {busy && <p role="status">{t("loading")}</p>}
         {error && <p role="alert">{error}</p>}
-        {tab === "files" && <>
+        {tab === "files" && sessionAllows(session, "canReadWorkspace") && <>
           <div className="remote-actions">
             <code>{directory || "/"}</code>
             <Button variant="ghost" disabled={busy || !directory} onClick={() => setDirectory(directory.split("/").slice(0, -1).join("/"))}>{t("parent")}</Button>
           </div>
-          {!busy && !error && entries.length === 0 && <p>{t("emptyFiles")}</p>}
+          {!busy && !error && !file && entries.length === 0 && <p>{t("emptyFiles")}</p>}
           <div className="settings-stack">{entries.map((entry) => <Button variant="ghost" key={entry.name} disabled={busy}
             onClick={() => void open(entry)}>{entry.name}{entry.kind === "dir" ? "/" : ""}</Button>)}</div>
           {file && <section><h3>{file.path}</h3>{file.read.kind === "text"

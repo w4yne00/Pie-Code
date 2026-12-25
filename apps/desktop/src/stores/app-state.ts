@@ -440,6 +440,8 @@ export type AppState = {
     line?: number;
     column?: number;
   } | null;
+  /** Transient preview owned by the active remote session, never a local tab. */
+  remoteFileRequest: { sessionId: string; path: string } | null;
   /** Open (or activate) the transcript tab of one delegated subagent. */
   openSubagentTab: (delegationId: string, agentName?: string) => void;
   /** Abort one session's running turn, visible or not. */

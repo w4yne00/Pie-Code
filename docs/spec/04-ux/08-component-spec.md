@@ -1390,9 +1390,13 @@ entirely inside the plugin's isolated page:
   context the viewport-fixed toggle and `Cmd/Ctrl + J` reveal, so a successful
   workspace Write/Edit cannot open, activate, or resize the panel in any
   session.
-  The plan/goal approval artifact still creates or activates a tab in its
+  A local plan/goal approval artifact creates or activates a tab in its
   originating session, but the host picks its surface: the bundled file view when
   that view is launchable, otherwise the host file tab (D452).
+  In a remote session, opening an archived artifact requires
+  `canReadWorkspace`. Both file surfaces route to the session Host's read-only
+  preview. No local tab or plugin opens. Switching sessions or closing the
+  panel discards the preview request.
   The viewport-fixed toggle and `Cmd/Ctrl + J` both toggle the active session's
   retained panel context: they reveal the panel without creating a resource and
   collapse the visible panel without deleting one. With no active session the

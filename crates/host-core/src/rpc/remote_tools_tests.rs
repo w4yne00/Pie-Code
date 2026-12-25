@@ -214,6 +214,23 @@ async fn workspace_runner_reads_without_creating_remote_project_session_or_provi
     let result=handle_request(state.clone(),"tools.workspaceExecute",json!({"path":dir.path(),"sessionId":"local-owner-session","toolCallId":"read-tool","toolName":"Read","args":{"path":"data.txt"}}),tx.clone()).await.unwrap();
     assert_eq!(result["ok"], true);
     assert!(result.to_string().contains("remote bytes"));
+    let nested = dir.path().join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    let denied = handle_request(
+        state.clone(),
+        "tools.workspaceExecute",
+        json!({
+            "path": nested, "sessionId": "local-owner-session",
+            "toolCallId": "outside-read", "toolName": "Read",
+            "args": { "path": "../data.txt" }
+        }),
+        tx.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(denied["ok"], false, "{denied}");
+    assert_eq!(denied["denied"], true, "{denied}");
+    assert!(!denied.to_string().contains("remote bytes"));
     let guard = state.lock().await;
     assert!(guard.db.list_project_groups().unwrap().is_empty());
     assert!(sessions::list_sessions(&guard.db).unwrap().is_empty());
@@ -385,4 +402,27 @@ async fn remote_projects_cannot_create_isolated_sessions() {
         .unwrap()
         .len();
     assert_eq!(before, after);
+}
+
+#[test]
+fn remote_approval_uses_posix_components_on_every_desktop() {
+    for tool in ["Read", "Glob", "Grep", "Write", "Edit"] {
+        for (path, external) in [
+            ("notes/../plan.md", false),
+            ("/srv/work", false),
+            ("/srv//work/./plan.md", false),
+            (r"..\plan.md", false),
+            ("../work/plan.md", false),
+            ("../plan.md", true),
+            ("/srv/Work/plan.md", true),
+            ("/srv/work-old/plan.md", true),
+            ("/srv/work/../../other", true),
+        ] {
+            assert_eq!(
+                requires_external_permission(Some("/srv/work"), tool, &json!({ "path": path })),
+                external,
+                "{tool} {path}"
+            );
+        }
+    }
 }
