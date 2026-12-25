@@ -160,7 +160,7 @@ test("both project menus expose a destructive delete action", () => {
       sidebarSource.indexOf('id: "toggle-project-archive"'),
     "Sidebar orders delete after archive",
   );
-  assert.match(projectsSource, /sessionCount: totalSessions/);
+  assert.match(dialogProps(projectsSource), /sessionCount: sessions\.filter/);
   assert.match(projectsSource, /setDeleteFor\(\{/);
   assert.match(
     projectsSource,
@@ -169,7 +169,7 @@ test("both project menus expose a destructive delete action", () => {
 
   assert.doesNotMatch(projectsSource, /t\("project\.close"\)/);
   assert.doesNotMatch(sidebarSource, /t\("project\.close"\)/);
-  assert.match(sidebarSource, /sessionCount: deleteProjectFor\.sessions\.length/);
+  assert.match(sidebarSource, /sessionCount: sessions\.filter/);
   assert.match(sidebarSource, /onError=\{reportError\}/);
 });
 
@@ -196,10 +196,10 @@ test("both project delete menus require an explicit confirmation dialog", () => 
     assert.match(source, /<ProjectDeleteDialog/, `${surface} renders the dialog`);
   }
 
-  assert.match(requestBlock(projectsSource), /sessionCount: totalSessions/);
-  assert.doesNotMatch(dialogProps(projectsSource), /sessionMatchesIndexProject/);
-  assert.match(dialogProps(projectsSource), /normalizeProjectPath\(session.projectPath\) === normalizeProjectPath\(deleteFor.path\)/);
-  assert.match(requestBlock(projectsSource), /normalizeProjectPath\(session.projectPath\) === key/);
+  for (const source of [projectsSource, sidebarSource]) {
+    assert.doesNotMatch(dialogProps(source), /sessionMatchesIndexProject/);
+    assert.match(dialogProps(source), /sessionMatchesProject\(session, /);
+  }
   assert.match(requestBlock(sidebarSource), /setDeleteProjectFor\(entry\)/);
 });
 

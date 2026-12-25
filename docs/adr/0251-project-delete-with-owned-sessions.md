@@ -16,23 +16,22 @@ leave the group without a valid primary.
 ## Decision
 
 1. Host-core gains the additive RPC `projects.remove({ path })`, returning
-   `{ removed, sessionsRemoved }`, as the only supported way to remove a durable
+   `{ removed, sessionsRemoved, removedPath, removedSessionIds }`, as the only supported way to remove a durable
    project record.
 2. The RPC deletes the project row together with every session whose
    `project_id` points at it, reusing the existing single-session delete path so
    transcript, scratch, and review files go with it, clears the project's durable
    memory, is idempotent for an unknown path, and never touches the folder on disk.
-3. A path that is a root of a stored multi-folder project group is refused with a
-   structured error, because the user must remove the folder from the group first
-   to keep the group's primary root valid; legacy single-root projections delete
-   normally.
+3. As amended by #1358 and Pie Code #94, detach only the selected durable
+   root. Promote the first remaining root when necessary. Remove shared
+   instructions and memory only with the final root.
 4. The renderer deletes behind a second confirmation naming the project and its
    session count, and in the same operation drops the archived and pinned
    metadata, the recent-project entry, the retained tab, and the active workspace
    selection, falling back to another open project or Temporary.
 5. The action stays renderer-only and is absent from `CONTROL_OPERATION_SPECS`, so
    local MCP control cannot delete projects.
-6. A bulk delete is refused while any attached session has a running turn (1008 /
+6. A bulk delete is refused while any attached session has a running turn or the root has an admitted scheduled run (1008 /
    `CONFLICT`), because that turn still owns its tools and is still appending to
    the transcript the delete would remove; the check and the deletes run in one
    host RPC under the single state lock.
@@ -42,8 +41,8 @@ leave the group without a valid primary.
 - A durable project row can be removed from the UI without reappearing after
   reload, but its sessions and transcripts are gone permanently and cannot be
   recovered inside the application.
-- Group structure is never silently rewritten, so multi-folder users see an
-  explicit refusal instead of a corrupted group.
+- Membership, task pauses and durable deletion commit together. File and
+  desktop cleanup follow commit and cannot roll back the database.
 - Listing code must keep all four index sources consistent, and a project with a
   running task must be stopped before deletion.
 

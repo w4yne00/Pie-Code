@@ -3455,7 +3455,7 @@ that was sitting at the bottom — including after the turn had finished.
 ## 2026-09-16 — The delete dialog, not the menu, owns the running-task refusal (#360, D431)
 
 - The menus refused Delete project with a transient warning and returned before `ProjectDeleteDialog` mounted, so a project with one live task could not be deleted at all (#360).
-- Both menus now always open the dialog with the live running ids, and confirming aborts exactly those sessions before `deleteProject`; the host 1008 / `CONFLICT` guard and the `project.deleteRunningBlocked` fallback are unchanged.
+- **Historical behavior, superseded below:** Both menus opened the dialog with the live running ids, and confirmation aborted exactly those sessions before `deleteProject`; the host 1008 / `CONFLICT` guard and the `project.deleteRunningBlocked` fallback are unchanged.
 
 - **Amended for Pie Code #94**: Both menus retain explicit confirmation and
   the running count. Confirmation sends only the removal request. The Host

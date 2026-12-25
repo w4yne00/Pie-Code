@@ -2352,7 +2352,7 @@ async fn handle_request(
                 .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
             let mut st = state.lock().await;
             // Path lookup can reconcile aliases. Roll it back if any preflight fails.
-            let preflight = st
+            let transaction = st
                 .db
                 .conn()
                 .unchecked_transaction()
@@ -2362,7 +2362,9 @@ async fn handle_request(
                 .stored_project_path(path)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                 .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
-            if crate::scheduled::project::has_running_tasks(&st.db, &path)
+            let tasks = crate::scheduled::project::bound_tasks(&st.db, &path)
+                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            if crate::scheduled::project::has_running_tasks(&st.db, &tasks)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
             {
                 return Err(rpc_err(
@@ -2382,40 +2384,16 @@ async fn handle_request(
             {
                 return Err(rpc_err(1008, "project has running sessions", "CONFLICT"));
             }
-            // Check for a running session before changing group membership.
-            // A busy project must remain in its original group.
-            // Once the project is known to be idle, detach its root as part of
-            // this delete because the group editor keeps its primary root
-            // fixed and preserves chats on detached non-primary roots (#1358).
-            // If the primary is removed, the first remaining root becomes primary. A
-            // single-folder group is just a wrapper around one project, so
-            // deleting that project also removes the now-empty group record.
-            let group = st
-                .db
-                .stored_project_group_for_path(&path)
+            st.db
+                .detach_stored_root(&path)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            preflight
-                .commit()
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            if let Some(group) = group {
-                if group.roots.len() > 1 {
-                    st.db
-                        .remove_project_from_group(&group.id, &path)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-                } else {
-                    st.db
-                        .delete_project_group_record(&group.id)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-                }
-            }
-            crate::scheduled::project::pause(&st.db, &path)
+            crate::scheduled::project::pause(&transaction, &tasks)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             let mut removed_session_ids = Vec::new();
             for id in &session_ids {
-                if sessions::delete_session(&st.db, id)
+                if sessions::delete_session_row(&st.db, id)
                     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                 {
-                    drop_session_side_data(&mut st, id);
                     removed_session_ids.push(id.clone());
                 }
             }
@@ -2424,8 +2402,15 @@ async fn handle_request(
                 .delete_project(&path)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             st.db
-                .delete_project_memory(&path)
+                .delete_stored_project_memory(&path)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            transaction
+                .commit()
+                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            for id in &removed_session_ids {
+                transcripts::remove_session_files(st.db.data_dir(), id);
+                drop_session_side_data(&mut st, id);
+            }
             Ok(json!({
                 "removed": removed,
                 "removedPath": path,

@@ -577,7 +577,10 @@ export function createProjectSlice({
         const active = get().activeProjectPath;
         if (active && matches(active)) await get().closeProjectPath(active);
         persistCurrentSidebar(get);
-        await get().refreshSessions();
+        await get().refreshSessions().catch((error) => {
+          // The Host has already committed. Report the inventory failure separately.
+          get().showToast(String(error), { variant: "warning" });
+        });
       } finally {
         for (const removed of keys) removingProjectKeys.delete(removed);
       }

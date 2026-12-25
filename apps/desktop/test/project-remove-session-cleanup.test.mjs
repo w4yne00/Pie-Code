@@ -73,3 +73,15 @@ test("removal by alias clears the workspace identified by the Host", async () =>
   assert.equal((await remove({ path: resolve("alias") })).removedPath, resolve("canonical"));
   assert.equal(calls[1]?.[0], "workspace.clear");
 });
+
+test("post-commit cleanup continues after one failed release", async () => {
+  const seen = [];
+  const { remove, calls } = registerProjectRemove({
+    workspace: "/gone",
+    result: { removed: true, removedPath: "/gone", sessionsRemoved: 2, removedSessionIds: ["one", "two"] },
+    onSessionRemoved: async id => { seen.push(id); if (id === "one") throw new Error("failed release"); },
+  });
+  assert.equal((await remove({ path: "/gone" })).removed, true);
+  assert.deepEqual(seen, ["one", "two"]);
+  assert.equal(calls.at(-1)[0], "workspace.clear");
+});

@@ -562,7 +562,12 @@ export function registerWorkspaceIpc({
     const removed = Boolean(result?.removed);
     if (removed && Array.isArray(result?.removedSessionIds)) {
       for (const id of result.removedSessionIds) {
-        if (typeof id === "string") await onSessionRemoved(id);
+        if (typeof id !== "string") continue;
+        try {
+          await onSessionRemoved(id);
+        } catch {
+          console.warn("Session release failed after project removal");
+        }
       }
     }
     const workspacePath = currentWorkspacePath();
@@ -571,7 +576,11 @@ export function registerWorkspaceIpc({
     if (removed && workspaceKey && (workspaceKey === projectPath || workspaceKey === removedKey)) {
       // Leaving the host bound to a deleted project would re-create it on boot.
       setCurrentWorkspacePath(null);
-      await host.call("workspace.clear");
+      try {
+        await host.call("workspace.clear");
+      } catch {
+        console.warn("Workspace clear failed after project removal");
+      }
     }
     return {
       removed,

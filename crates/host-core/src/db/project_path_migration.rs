@@ -395,6 +395,15 @@ impl Database {
         let Some(path) = normalize_project_path(raw) else {
             return Ok(None);
         };
+        // A stored spelling is authoritative even after a directory is replaced
+        // with a symlink to a different durable project.
+        if self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE path=?1)",
+            [&path],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Ok(Some(path));
+        }
         let target = canonical_project_path(raw);
         if let Some(target) = target.as_deref() {
             reconcile_project_paths(&self.conn, Some(target))?;

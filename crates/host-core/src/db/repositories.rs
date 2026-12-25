@@ -531,10 +531,14 @@ impl Database {
 
     /// Drop the durable memory entry for a project path. A missing entry is
     /// ignored so removing a project stays idempotent.
+    pub(crate) fn delete_stored_project_memory(&self, path: &str) -> Result<()> {
+        self.kv_delete(PROJECT_MEMORY_NAMESPACE, path)
+    }
+
     pub fn delete_project_memory(&self, path: &str) -> Result<()> {
         let path = canonical_project_path(path)
             .ok_or_else(|| anyhow!("project path must not be blank"))?;
-        self.kv_delete(PROJECT_MEMORY_NAMESPACE, &path)
+        self.delete_stored_project_memory(&path)
     }
 
     pub fn set_project_memory(&self, path: &str, content: &str) -> Result<ProjectMemoryRecord> {

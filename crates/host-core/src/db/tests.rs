@@ -2646,7 +2646,7 @@ fn remove_project_from_group_detaches_even_with_chats_and_may_move_primary() {
     // Removing the primary moves the role to the first remaining root and
     // keeps the other root in the group.
     let after_primary = db
-        .remove_project_from_group(&group.id, &group.primary_path)
+        .detach_stored_root(&group.primary_path)
         .unwrap()
         .expect("group survives removing its primary");
     let canonical_first = crate::db::canonical_project_path(&first.to_string_lossy()).unwrap();
@@ -2656,17 +2656,12 @@ fn remove_project_from_group_detaches_even_with_chats_and_may_move_primary() {
     assert_eq!(after_primary.roots[0].path, canonical_first);
 
     // Removing a non-primary root keeps the primary in place.
-    let after_second = db
-        .remove_project_from_group(&group.id, &canonical_second)
-        .unwrap()
-        .unwrap();
+    let after_second = db.detach_stored_root(&canonical_second).unwrap().unwrap();
     assert_eq!(after_second.primary_path, canonical_first);
     assert_eq!(after_second.roots.len(), 1);
 
     // Removing the last root deletes the group record.
-    let gone = db
-        .remove_project_from_group(&group.id, &canonical_first)
-        .unwrap();
+    let gone = db.detach_stored_root(&canonical_first).unwrap();
     assert!(gone.is_none());
     assert!(!db
         .list_project_groups()

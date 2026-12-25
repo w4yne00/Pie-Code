@@ -612,27 +612,20 @@ impl Database {
         })
     }
 
-    /// Removes one root from a stored group as part of that project's delete
-    /// (#1358). The caller preflights running sessions and then deletes this
-    /// project's sessions as part of the same RPC flow. Unlike
-    /// `update_project_group`, this may remove the fixed primary root; the
-    /// first remaining root becomes primary. Removing the last root deletes
-    /// the group record.
-    pub fn remove_project_from_group(
-        &self,
-        id: &str,
-        path: &str,
-    ) -> Result<Option<ProjectGroupRecord>> {
-        let Some(current) = self.group_by_id(id.trim())? else {
-            return Err(anyhow!("project group not found"));
+    /// Use persisted roots, not the live filesystem projection of the group.
+    pub(crate) fn detach_stored_root(&self, path: &str) -> Result<Option<ProjectGroupRecord>> {
+        let Some(current) = self.stored_project_groups()?.into_iter().find(|group| {
+            group
+                .roots
+                .iter()
+                .any(|root| normalize_project_path(&root.path).as_deref() == Some(path))
+        }) else {
+            return Ok(None);
         };
-        if current.legacy {
-            return Ok(Some(current));
-        }
         let Some(removed) = current
             .roots
             .iter()
-            .find(|root| root.path == path)
+            .find(|root| normalize_project_path(&root.path).as_deref() == Some(path))
             .map(|root| root.path.clone())
         else {
             return Ok(Some(current));

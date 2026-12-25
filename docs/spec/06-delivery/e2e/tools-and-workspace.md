@@ -1835,6 +1835,11 @@ journeys cover successful reads, saves and directory browsing.
   sibling tasks. A soft-deleted session with a stale running turn does not
   block removal. A live turn, admitted scheduled run or failed group lookup at
   Host preflight leaves rows, membership, transcripts and desktop state intact.
+  Both confirmations count hidden archived and scheduled sessions owned by
+  the selected root. Replace A with a symlink to B and verify B keeps its
+  tasks, group, instructions and memory. Inject a late database failure and
+  verify rollback including scratch files. A failed desktop refresh after
+  commit must not report a failed deletion.
   An unknown host path is removed from the archive and sidebar without a
   missing-project error. For D, follow E2E-PROJECT-delete-preserves-live-work.
 - **Specs linked**: `03-runtime/06-host-rpc-protocol.md` §Projects,

@@ -269,7 +269,9 @@ type ToolBudgetHealth = {
   Tombstoned sessions still receive file cleanup. Failed preflight rolls back
   path reconciliation before changing group membership, so a
   live turn never loses the transcript it is writing and a rejected delete
-  leaves the project group unchanged.
+  leaves the project group unchanged. A stored path takes precedence over a
+  retargeted symlink. Group membership, scheduled pauses, session rows, memory
+  and project deletion commit together before any transcript cleanup.
 - `project.memory.get({ path })` — returns the durable memory for the canonical
   project path, or an empty record when no memory has been saved
 - `project.memory.set({ path, entries })` — normalizes and stores visual memory

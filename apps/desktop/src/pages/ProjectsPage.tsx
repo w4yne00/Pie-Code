@@ -20,7 +20,7 @@ import {
 } from "../components/icons";
 import { loadRecentProjects, type RecentProject } from "../lib/recent-projects";
 import { collectSessionProjects } from "../lib/session-projects";
-import { normalizeProjectPath } from "../lib/sidebar-session-groups";
+import { normalizeProjectPath, sessionMatchesProject } from "../lib/sidebar-session-groups";
 import { ProjectInstructionsDialog } from "../components/ProjectInstructionsDialog";
 import { ProjectMemoryDialog } from "../components/ProjectMemoryDialog";
 import { ProjectEditDialog } from "../components/ProjectEditDialog";
@@ -87,7 +87,6 @@ export function ProjectsPage() {
   const [deleteFor, setDeleteFor] = useState<{
     name: string;
     path: string;
-    sessionCount: number;
   } | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const [instructionsFor, setInstructionsFor] = useState<{
@@ -229,15 +228,10 @@ export function ProjectsPage() {
   /** Always require the explicit confirmation dialog before deleting a project. */
   const requestDeleteProject = (project: ProjectIndexItem) => {
     // The archive aggregates a group, but projects.remove detaches just one root.
-    const key = normalizeProjectPath(project.path);
-    const totalSessions = sessions.filter(
-      (session) => normalizeProjectPath(session.projectPath) === key,
-    ).length;
     setMenuFor(null);
     setDeleteFor({
       name: project.name,
       path: project.path,
-      sessionCount: totalSessions,
     });
   };
 
@@ -682,11 +676,11 @@ export function ProjectsPage() {
       ) : null}
       {deleteFor ? (
         <ProjectDeleteDialog
-          project={deleteFor}
+          project={{ ...deleteFor, sessionCount: sessions.filter((session) => sessionMatchesProject(session, deleteFor.path)).length }}
           runningSessionIds={sessions
             .filter(
               (session) =>
-                normalizeProjectPath(session.projectPath) === normalizeProjectPath(deleteFor.path) &&
+                sessionMatchesProject(session, deleteFor.path) &&
                 runningSessions[session.id] === true,
             )
             .map((session) => session.id)}

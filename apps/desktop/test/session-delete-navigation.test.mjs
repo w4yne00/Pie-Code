@@ -632,3 +632,13 @@ test("a rejected project preflight leaves the desktop untouched", async (t) => {
   await assert.rejects(get().deleteProject("/busy"), /Preflight failed/);
   assert.equal(get(), before);
 });
+
+test("a failed refresh after committed removal does not report a failed deletion", async t => {
+  setup(t, [session("removed", { projectPath: "/gone" })], session("removed", { projectPath: "/gone" }), {
+    [IPC.invoke.projectRemove]: () => ok({ removed: true, removedPath: "/gone", sessionsRemoved: 1 }),
+    [IPC.invoke.sessionList]: () => error("Inventory unavailable"),
+  }, { openProjectPaths: ["/gone"] });
+  await get().deleteProject("/gone");
+  assert.equal(get().sessions.length, 0);
+  assert.deepEqual(get().openProjectPaths, []);
+});

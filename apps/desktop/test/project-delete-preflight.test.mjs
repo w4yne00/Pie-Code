@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { ErrorCodes, err, ok } from "../../../packages/shared/src/errors.ts";
 import { IPC } from "../../../packages/shared/src/protocol.ts";
-import { normalizeProjectPath } from "../src/lib/sidebar-session-groups.ts";
+import { normalizeProjectPath, sessionMatchesProject } from "../src/lib/sidebar-session-groups.ts";
 
 // Exercise the menu, confirm, store, API and IPC callbacks without mounting
 // Electron. The bridge below passes Host errors through the production wrapper.
@@ -150,7 +150,7 @@ for (const surface of ["pages/ProjectsPage", "components/Sidebar"]) {
       request({ path, name: "Pair", roots: [{ path }, { path: sibling.projectPath }],
         sessions: sessions.filter((s) => s.projectPath === path) });
       const props = source.slice(source.indexOf("<ProjectDeleteDialog"));
-      const scope = { normalizeProjectPath, deleteFor: selected, deleteProjectFor: selected, runningSessions, sessions };
+      const scope = { normalizeProjectPath, sessionMatchesProject, deleteFor: selected, deleteProjectFor: selected, runningSessions, sessions };
       const project = expression(between(props, "project={", "}\n          runningSessionIds"), scope);
       const runningSessionIds = expression(between(props, "runningSessionIds={", "}\n          onClose"), scope);
       assert.equal(project.sessionCount, scenario === "sibling" ? 0 : 1);
@@ -223,3 +223,40 @@ if (process.env.PI_DESKTOP_HOST_BIN) {
     });
   }
 }
+
+test("both delete confirmations count hidden owned sessions but not sibling roots", async () => {
+  const { buildProjectIndex } = await import("../src/lib/project-archive.ts");
+  const { listableSessions } = await import("../src/lib/session-origin.ts");
+  const { sessionArchived } = await import("../src/lib/sidebar-session-groups.ts");
+  const path = "/work";
+  const sessions = [
+    { id: "visible", projectPath: path },
+    { id: "hidden", projectPath: path, archived: true },
+    { id: "task", projectPath: path, scheduledRun: true },
+    { id: "other", projectPath: "/other" },
+  ];
+  const runningSessions = { hidden: true, other: true };
+  const sidebar = read("../src/components/Sidebar.tsx");
+  const filtered = expression(between(sidebar, "const filtered = useMemo(", ", [sessions, showArchived"), {
+    listableSessions, sessions, showArchived: false, sessionArchived, sessionMeta: {},
+  })();
+  const entries = expression(between(sidebar, "const projectEntries = useMemo(", ", [\n    filtered,"), {
+    filtered, normalizeProjectPath, openProjectPaths: [path], openProjects: [], workspace: null,
+    activeProjectPath: path, projectMeta: {}, projectMetaFor: () => ({}), projectName: () => "A",
+    showArchived: false, compareSessions: () => 0,
+  })();
+  assert.deepEqual(entries[0].sessions.map(s => s.id), ["visible"]);
+  const [item] = buildProjectIndex({ durableProjects: [{ name: "A", primaryPath: path,
+    roots: [{ path }, { path: "/other" }] }], recents: [], sessionProjects: [], projectMeta: {} });
+  for (const [source, entry] of [[read("../src/pages/ProjectsPage.tsx"), item], [sidebar, entries[0]]]) {
+    let selected;
+    const select = value => { selected = value; };
+    expression(between(source, "const requestDeleteProject = ", "\n  };") + "\n}", {
+      sessions, normalizeProjectPath, setMenuFor() {}, closeMenus() {}, setDeleteFor: select, setDeleteProjectFor: select,
+    })(entry);
+    const props = source.slice(source.indexOf("<ProjectDeleteDialog"));
+    const scope = { normalizeProjectPath, sessionMatchesProject, deleteFor: selected, deleteProjectFor: selected, runningSessions, sessions };
+    assert.equal(expression(between(props, "project={", "}\n          runningSessionIds"), scope).sessionCount, 3);
+    assert.deepEqual(expression(between(props, "runningSessionIds={", "}\n          onClose"), scope), ["hidden"]);
+  }
+});
