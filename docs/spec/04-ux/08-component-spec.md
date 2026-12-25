@@ -1396,7 +1396,10 @@ entirely inside the plugin's isolated page:
   In a remote session, opening an archived artifact requires
   `canReadWorkspace`. Both file surfaces route to the session Host's read-only
   preview. No local tab or plugin opens. Switching sessions or closing the
-  panel discards the preview request.
+  panel discards the preview request. A preview and a directory listing can
+  settle independently. Session changes and loss of read access discard
+  directory, preview, diff, error and pending state. Restoring access starts
+  a new listing without replaying an earlier request.
   The viewport-fixed toggle and `Cmd/Ctrl + J` both toggle the active session's
   retained panel context: they reveal the panel without creating a resource and
   collapse the visible panel without deleting one. With no active session the

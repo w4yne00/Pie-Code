@@ -472,7 +472,12 @@ browser milestones are scheduled.
   read-only preview. Check missing read access, traversal, an escaping symlink
   and disconnection. None may trigger a local read. Switch sessions and
   return without replaying the request. See `remote-plan-artifact.test.mjs`
-  for routing, `remote-unified-chat.test.mjs` and
+  for routing. Resolve a nonempty directory and a preview in either order,
+  including a failure of either request. Revoke access during and after reads,
+  including review diffs. Check that stale data, errors and loading state
+  disappear and cannot return on regrant or session switch. See
+  `remote-workspace-lifecycle.test.mjs` for these transitions,
+  `remote-unified-chat.test.mjs` and
   `remote-plan-preview-user-path.test.mjs` for rendering and interaction,
   and `scripts/e2e-remote-mvp.mjs` for the packaged loopback Host.
 - **Compatibility coverage**: Existing remote Agent session routing remains
