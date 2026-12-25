@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { repositoryRoot, resolveElectronBinary, assertDesktopBuild } from "./e2e/boot.mjs";
+import { stopChildProcess } from "./e2e/pie-code-desktop.mjs";
 import { resolveHostBinary } from "./e2e/host.mjs";
 
 const root = repositoryRoot();
@@ -137,10 +138,19 @@ try {
   await page.evaluate(`window.__PI_DESKTOP__.refreshProviders().then(() => window.__PI_DESKTOP__.selectSession(${JSON.stringify(session.id)}))`);
   const listen = () => page.evaluate("window.__hotSwitchEvents = []; window.__hotSwitchUnsubscribe = piDesktop.on(piDesktop.channels.event.agentMessage, e => window.__hotSwitchEvents.push(e));");
   await listen();
-  await until(() => page.evaluate("!!document.querySelector('.composer-input[contenteditable=true]')"), "Composer input");
-  await page.evaluate("document.querySelector('.composer-input').focus()");
-  await page.call("Input.insertText", { text: "hot-switch-original-prompt: run the fixture tool once, then finish." });
-  await until(() => page.evaluate("!!document.querySelector('.send-btn:not(:disabled)')"), "send enabled");
+  // Session selection can replace the startup editor or restore an empty
+  // draft. Only type into an empty editor and submit the exact prompt once.
+  const prompt = "hot-switch-original-prompt: run the fixture tool once, then finish.";
+  await until(async () => {
+    const draft = await page.evaluate(`(() => {
+      const editor = document.querySelector('.composer-input[contenteditable=true]');
+      if (!editor || !document.querySelector('.composer-model-thinking-chip')?.textContent.includes('model-a')) return null;
+      if (!editor.textContent) editor.focus();
+      return editor.textContent;
+    })()`);
+    if (draft === "") await page.call("Input.insertText", { text: prompt });
+    return draft === prompt && await page.evaluate("!!document.querySelector('.send-btn:not(:disabled)')");
+  }, "ready model A prompt");
   await page.evaluate("document.querySelector('.send-btn').click()");
   await until(() => toolStarts === 1, "actual Bash tool reached barrier");
   assert.equal(requests.length, 1, "switch barrier precedes the second model request");
@@ -197,6 +207,21 @@ try {
   assert.deepEqual(requests.map(({ body }) => body.model), ["model-a", "model-b"]);
   assert.equal(toolStarts, 1);
   receipt.usage = usage; receipt.requestModels = requests.map(({ body }) => body.model); receipt.toolStarts = toolStarts;
+  if (process.platform === "darwin") {
+    main.ws.close();
+    await invoke("appQuit");
+    await until(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return true;
+      return page.evaluate(`(() => {
+        const dialog = document.querySelector('[aria-labelledby="lifecycle-confirmation-title"]');
+        const quit = [...(dialog?.querySelectorAll("button") ?? [])].find(button => button.textContent.trim() === "Quit");
+        if (quit) quit.click();
+        return !!quit;
+      })()`);
+    }, "quit confirmation");
+    await until(() => child.exitCode !== null || child.signalCode !== null, "normal Electron shutdown");
+    assert.equal(child.exitCode, 0);
+  }
   passed = true;
 } catch (error) {
   receipt.error = String(error);
@@ -214,7 +239,11 @@ try {
     const alive = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
       `@(Get-Process -Id ${ownedPids.join(",")} -ErrorAction SilentlyContinue).Count`], { timeout: 10000 });
     assert.equal(Number(alive.stdout.trim()), 0, "all owned descendants must exit before profile cleanup");
-  } else if (child.exitCode === null) {
+  } else if (process.platform === "darwin" && child.exitCode === null && child.signalCode === null) {
+    // Let Electron dispose the Host and renderer before terminating the fixture.
+    const exited = new Promise(resolve => child.once("exit", (code, signal) => resolve({ code, signal })));
+    receipt.cleanup = await stopChildProcess(child, exited, { output: () => output });
+  } else if (child.exitCode === null && child.signalCode === null) {
     process.kill(-child.pid, "SIGTERM");
     await until(() => child.exitCode !== null || child.signalCode !== null, "Electron process exit", true);
   }

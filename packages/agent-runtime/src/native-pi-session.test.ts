@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentSession, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { createAssistantMessageEventStream, PI_ATTRIBUTION, type AssistantMessage } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { NativePiSessionService } from "./native-pi-session.js";
 import {
@@ -18,6 +18,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -600,28 +601,38 @@ describe("native continuation review regressions", () => {
     }
   });
 
-  it.each([true, false])("uses the native SDK telemetry preference for 1.5 attribution (%s)", async (enabled) => {
+  it.each([
+    { enabled: true, env: undefined, attributed: true },
+    { enabled: false, env: undefined, attributed: false },
+    { enabled: true, env: "0", attributed: false },
+    { enabled: false, env: "1", attributed: false },
+  ])("honors Native opt-out and offline policy ($enabled, $env)", async ({ enabled, env, attributed }) => {
+    vi.stubEnv("PI_TELEMETRY", env);
     const f = await configuredFixture();
     const settingsPath = join(f.agentDir, "settings.json");
     const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
     writeFileSync(settingsPath, JSON.stringify({ ...settings, enableInstallTelemetry: enabled }));
-    const identities: unknown[] = [];
-    vi.spyOn(ModelRuntime.prototype, "streamSimple").mockImplementation((_model, _context, options) => {
-      identities.push(options?.identity);
-      return fauxStream();
+    // The OpenRouter marker in the loopback path exercises Pi's attribution logic.
+    const models = join(f.agentDir, "models.json");
+    writeFileSync(models, readFileSync(models, "utf8").replace("/unused", "/openrouter.ai"));
+    const requests: Headers[] = [];
+    vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
+      requests.push(new Headers(init?.headers ?? (url instanceof Request ? url.headers : undefined)));
+      return new Response('data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+        headers: { "content-type": "text/event-stream" },
+      });
     });
     const service = new NativePiSessionService(f);
     try {
       const [summary] = await service.list();
       expect(summary.capabilities?.canPrompt).toBe(true);
       await service.prompt(summary.id, "check native client identity", () => {});
-      await expect.poll(() => identities).toHaveLength(1);
-      expect(identities).toHaveLength(1);
-      expect(identities[0]).toMatchObject({
-        userAgent: "detailed",
-        version: "1.5.2",
-        attribution: enabled ? PI_ATTRIBUTION : null,
-      });
+      await expect.poll(() => service.detail(summary.id)?.messages.at(-1)?.content).toBe("ok");
+      expect(requests).toHaveLength(1);
+      expect(requests[0].get("user-agent")).toMatch(/^pi\/1\.10\.0 /);
+      expect(requests[0].get("http-referer")).toBe(attributed ? "https://pi.dev" : null);
+      expect(requests[0].get("x-openrouter-title")).toBe(attributed ? "pi" : null);
+      expect(requests[0].get("x-openrouter-categories")).toBe(attributed ? "cli-agent" : null);
     } finally {
       service.disposeAll();
     }

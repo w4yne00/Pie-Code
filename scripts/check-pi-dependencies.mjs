@@ -25,7 +25,7 @@ function parseArgs(argv) {
 }
 
 const root = parseArgs(process.argv.slice(2));
-const targetVersion = "1.5.2";
+const targetVersion = "1.10.0";
 
 function readJson(path) {
   return JSON.parse(readFileSync(join(root, path), "utf8"));
@@ -68,11 +68,10 @@ for (const packageName of ["@earendil-works/pi-ai", "@earendil-works/pi-mcp"]) {
 }
 
 const lockfile = readFileSync(join(root, "pnpm-lock.yaml"), "utf8");
-for (const packageName of ["pi-agent-core", "pi-ai", "pi-coding-agent", "pi-mcp"]) {
-  if (new RegExp(`@earendil-works/${packageName}@1\\.[0-4]\\.\\d+(?:[(:]|$)`).test(lockfile)) {
-    throw new Error(`pnpm-lock.yaml still contains an outdated @earendil-works/${packageName}`);
-  }
-}
+const codemode = "@earendil-works/pi-codemode";
+assertPin("packages/agent-runtime/package.json", "dependencies", codemode);
+assertInstalled(`packages/agent-runtime/node_modules/${codemode}`, codemode);
+
 const workspace = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
 const releaseAgeExclusions = workspace.match(
   /^minimumReleaseAgeExclude:[ \t]*\r?\n((?:[ \t]+-[^\r\n]*\r?\n)*)/m,
@@ -81,17 +80,18 @@ const actualReleaseAgeExclusions = [...releaseAgeExclusions.matchAll(/^[ \t]+-[ 
   .map((match) => match[1])
   .sort();
 const expectedReleaseAgeExclusions = [
-  "@earendil-works/pi-agent-core@1.5.2",
-  "@earendil-works/pi-ai@1.5.2",
-  "@earendil-works/pi-codemode@1.5.2",
-  "@earendil-works/pi-coding-agent@1.5.2",
-  "@earendil-works/pi-mcp@1.5.2",
-  "@earendil-works/pi-schema@1.5.2",
-  "@earendil-works/pi-telemetry@1.5.2",
-  "@earendil-works/pi-tui@1.5.2",
-].sort();
+  "agent-core", "ai", "codemode", "coding-agent", "mcp", "schema", "telemetry", "tui",
+].map((name) => `@earendil-works/pi-${name}@${targetVersion}`).sort();
+const locked = new Set();
+for (const [, id] of lockfile.matchAll(/^  ['"]?(@earendil-works\/pi-[a-z-]+@[^('"\s:]+)/gm)) {
+  if (!expectedReleaseAgeExclusions.includes(id)) throw new Error(`Unexpected Pi release in lockfile: ${id}`);
+  locked.add(id);
+}
+for (const id of expectedReleaseAgeExclusions) {
+  if (!locked.has(id)) throw new Error(`Missing Pi release in lockfile: ${id}`);
+}
 if (JSON.stringify(actualReleaseAgeExclusions) !== JSON.stringify(expectedReleaseAgeExclusions)) {
-  throw new Error("Pi minimumReleaseAgeExclude entries must match only the exact 1.5.2 release packages");
+  throw new Error("Pi minimumReleaseAgeExclude entries must match only the exact 1.10.0 release packages");
 }
 
 process.stdout.write(`Pi direct pins and installed package instances are aligned at ${targetVersion}.\n`);

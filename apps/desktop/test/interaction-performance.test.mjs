@@ -230,7 +230,7 @@ test("a pane bounds its own first commit instead of rebuilding it", () => {
   // target is the steady-state window rather than the whole history (D261).
   assert.match(
     hydration,
-    /allHistoryEntries\.length > TRANSCRIPT_INITIAL_MOUNT/,
+    /allHistoryEntries\.length > TRANSCRIPT_HYDRATION_THRESHOLD/,
   );
   assert.match(
     hydration,

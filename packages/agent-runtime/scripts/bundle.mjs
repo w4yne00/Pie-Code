@@ -80,7 +80,8 @@ export async function bundleAgentRuntime(outputDir = join(packageRoot, "dist-bun
   let previousOutputMoved = false;
 
   try {
-    await build({
+    const { metafile } = await build({
+      metafile: true,
       entryPoints: [join(packageRoot, "src/sidecar.ts")],
       bundle: true,
       platform: "node",
@@ -94,6 +95,20 @@ export async function bundleAgentRuntime(outputDir = join(packageRoot, "dist-bun
       banner: { js: banner },
     });
 
+    // Count resolved package roots in emitted chunks, not virtual-store entries.
+    for (const pkg of ["@earendil-works/pi-ai", "undici"]) {
+      const marker = `node_modules/${pkg}/`;
+      const roots = new Set();
+      for (const output of Object.values(metafile.outputs)) {
+        for (const [input, contribution] of Object.entries(output.inputs)) {
+          const path = input.replaceAll("\\", "/");
+          const index = path.lastIndexOf(marker);
+          if (index >= 0 && contribution.bytesInOutput > 0) roots.add(path.slice(0, index + marker.length));
+        }
+      }
+      if (roots.size !== 1) throw new Error(`Expected one bundled ${pkg} instance, found ${roots.size}: ${[...roots]}`);
+      console.log(`Sidecar ${pkg}: ${[...roots][0]}`);
+    }
     await bundleImageResizeAssets(stagingDir);
     await bundleCodemodeAssets(stagingDir);
     await writeBundlePackageManifest(stagingDir);

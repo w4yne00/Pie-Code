@@ -13,9 +13,9 @@ const nativeResponse = () => Response.json({ id: "response-1", choices: [{ messa
 } }], usage: { prompt_tokens: 10, completion_tokens: 20 } });
 
 it("dispatches native OpenRouter through Pi once, preserving every image, text and usage", async () => {
-  const known = openrouterProvider().getAllModels!().find((model): model is ImageModel<string> => model.type === "image");
+  const known = openrouterProvider().getAllModels!().find((model): model is ImageModel<string> => model.type === "image" && model.api === "openrouter-chat-images");
   expect(known).toBeDefined();
-  const binding = createImageBinding({ ...endpoint, vendorKey: "openrouter", modelId: known!.id });
+  const binding = createImageBinding({ ...endpoint, vendorKey: "openrouter", modelId: known!.id, nativeModel: known });
   const generate = vi.spyOn(binding.models, "generateImages");
   const transport = vi.fn<typeof fetch>().mockResolvedValue(nativeResponse());
   const operations: ImageOperationMetadata[] = [];
@@ -52,7 +52,7 @@ it("keeps same-vendor accounts isolated through actual Models auth resolution", 
 it("requires real native image capability for OAuth and resolves supported auth via the shared seam", async () => {
   const resolveAuth = vi.fn(async () => ({ apiKey: "oauth-fixture" }));
   expect(() => createImageBinding({ ...endpoint, authKind: "oauth", resolveAuth })).toThrow("IMAGE_AUTH_UNSUPPORTED");
-  const known = openrouterProvider().getAllModels!().find(model => model.type === "image")!;
+  const known = openrouterProvider().getAllModels!().find((model): model is ImageModel<string> => model.type === "image" && model.api === "openrouter-chat-images")!;
   const binding = createImageBinding({ ...endpoint, vendorKey: "openrouter", modelId: known.id, nativeModel: known, authKind: "oauth", resolveAuth });
   const transport = vi.fn<typeof fetch>().mockResolvedValue(nativeResponse());
   await generateImageBatch({ binding, input, signal: signal(), save, fetchImpl: transport });
@@ -149,4 +149,22 @@ it("keeps an already-prefixed Codex base URL and still requires the account toke
   expect(String(transport.mock.calls[0][0])).toBe("https://chatgpt.example/backend-api/codex/images/generations");
   expect(() => createImageBinding({ ...codexAccount, resolveAuth: undefined }))
     .toThrow("IMAGE_AUTH_UNSUPPORTED");
+});
+
+it("uses the dedicated OpenRouter image route only for a typed image model", async () => {
+  const known = openrouterProvider().getAllModels!().find(
+    (model): model is ImageModel<string> => model.type === "image" && model.api === "openrouter-images",
+  );
+  expect(known).toBeDefined();
+  const transport = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ data: [{ b64_json: png, media_type: "image/png" }] }))
+    .mockResolvedValueOnce(nativeResponse());
+  const manual = { ...endpoint, vendorKey: "openrouter" };
+  for (const target of [{ ...manual, modelId: known!.id, nativeModel: known }, manual]) {
+    const results = await generateImageBatch({ endpoint: target, input, signal: signal(), save, fetchImpl: transport });
+    expect(results[0].status).toBe("succeeded");
+  }
+  expect(transport.mock.calls.map(([url]) => String(url))).toEqual([
+    manual.baseUrl + "/images", manual.baseUrl + "/chat/completions",
+  ]);
 });

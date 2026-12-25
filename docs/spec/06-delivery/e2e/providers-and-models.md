@@ -2558,13 +2558,13 @@ conversation content or credentials. A skipped test remains NOT RUN, not PASS.
 
 Image-model marking explains chat/default-menu exclusion and distinguishes generation from image input. Collapsed model rows retain an image-model badge. Verify marking, help, collapsing, unmarking and restored chat eligibility through `image-model-disclosure-user-path.test.mjs`.
 
-## E2E-PI-152-kernel-upgrade
+## E2E-PI-1100-kernel-upgrade
 
-- **Preconditions:** Exact Pi 1.5.2 release-group pins and rebased package
+- **Preconditions:** Exact Pi 1.10.0 release-group pins and rebased package
   patches in a dedicated worktree, isolated fixture state, and no real provider
   credentials.
 - **Steps:** Run the runtime, native Pi session, identity, and patch-gate
-  suites against the installed 1.5.2 packages. Drive an Anthropic-compatible
+  suites against the installed 1.10.0 packages. Drive an Anthropic-compatible
   loopback gateway with message threads enabled through a main turn, a
   delegate request and a compaction summary that share the session id, then a
   second main turn. Dispose the runtime and start a new one for the same
@@ -2574,7 +2574,7 @@ Image-model marking explains chat/default-menu exclusion and distinguishes gener
   leave the conversation's continuation intact. After disposal the next
   runtime creates a new thread. Hosted-search capture and local request-error
   mapping from the Desktop patches remain intact. Identity headers report
-  1.5.2. No provider credentials or live services are used.
+  1.10.0. No provider credentials or live services are used.
 - **Coverage:** `pi-anthropic-message-threads.test.ts`,
   `pi-upstream-1.5-identity.test.ts`, `pi-upstream-1.5-contract.test.ts`,
   `pi-1.5-adapter-features.test.ts`, `pi-anthropic-strict-fallback.test.ts`,
@@ -2584,4 +2584,13 @@ Image-model marking explains chat/default-menu exclusion and distinguishes gener
 - **Specs:** [Pi dependency boundary](../../02-architecture/06-pi-runtime-dependency-boundary.md).
 - **Acceptance:** Offline runtime/contract validation.
 - **Milestone:** Maintenance.
-- **Status:** Candidate validation recorded in `docs/project/pi-152-adoption.md`.
+- **Upgrade comparison (#100):** Run `node scripts/e2e-file-recovery.mjs --bundle <sidecar.js> --report <report.json>`
+  on both 1.5.2 and 1.10.0. Compare raw arguments, tool order and pairing,
+  instruction scope, approvals, cancellation, retry and post-compaction replay.
+  Check Native attribution opt-out and main/delegate headers, both typed
+  OpenRouter image routes and manual IDs. Re-run MCP expiry and legacy SSE,
+  local CA, idle release and crash recovery with offline fixtures.
+- **Release evidence:** Record both revisions, lock and patch hashes. Track
+  DEB hashes, installed worker and WASM loading, clean install, both upgrade
+  profiles, rollback, UKUI and process-tree network traces separately on
+  Kylin V10 SP1 2403 ARM64. Local fixture results do not qualify the DEB.

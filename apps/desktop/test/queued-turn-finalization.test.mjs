@@ -64,6 +64,10 @@ function fixture({ onTurnEnded, outboxOptions, planningAfterAbort } = {}) {
       if (method === "session.get") {
         return { session: { id: params.id, permissionMode: "ask" } };
       }
+      if (method === "session.historyPage") {
+        assert.equal(params.id, SESSION);
+        return { messages: [], hasMoreBefore: false };
+      }
       if (method === "session.queuePush") {
         persistedQueue.set(params.id, params);
         return {};

@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import { createServer, type IncomingHttpHeaders } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { normalizeContext, type Message } from "@earendil-works/pi-ai";
 import type { UiMessage } from "@pi-desktop/shared";
@@ -9,6 +9,7 @@ import {
   createProviderModels,
   type RuntimeProviderConfig,
 } from "./provider-binding.js";
+import { SubagentRun } from "./subagent.js";
 import { subagentModelBinding } from "./subagent-model-binding.js";
 
 /**
@@ -27,9 +28,10 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function anthropicGateway(): Promise<{ baseUrl: string; requests: WireRequest[] }> {
+async function anthropicGateway(headers: IncomingHttpHeaders[] = []): Promise<{ baseUrl: string; requests: WireRequest[] }> {
   const requests: WireRequest[] = [];
   const server = createServer(async (req, res) => {
+    headers.push(req.headers);
     let raw = "";
     for await (const part of req) raw += part;
     requests.push(JSON.parse(raw) as WireRequest);
@@ -187,4 +189,25 @@ describe("Anthropic message threads with Desktop side requests", () => {
     expect(requests[2].thread).toEqual({ type: "continue", previous_message_id: "msg_2" });
     expect(requests[2].messages).toHaveLength(1);
   });
+});
+
+it("omits Pi attribution on main and delegated requests at the loopback gateway", async () => {
+  const headers: IncomingHttpHeaders[] = [];
+  const { baseUrl } = await anthropicGateway(headers);
+  const provider = anthropicProvider(baseUrl + "/openrouter.ai");
+  const runtime = createRuntime("identity-session", provider);
+  cleanups.push(async () => { await runtime.dispose(); });
+  await runtime.prompt("Main");
+  const delegate = new SubagentRun({
+    sessionId: "identity-session", turnId: "turn", parentToolCallId: "task",
+    definition: { name: "explorer", description: "Fixture", tools: [], prompt: "Reply", source: "builtin" },
+    task: "Delegate", provider, thinkingLevel: "off", systemPrompt: "Reply", tools: [], onEvent: () => {},
+  });
+  await delegate.run();
+  expect(headers).toHaveLength(2);
+  for (const request of headers) {
+    expect(request["user-agent"]).toMatch(/^pi\/1\.10\.0 /);
+    for (const name of ["http-referer", "x-openrouter-title", "x-openrouter-categories"])
+      expect(name in request).toBe(false);
+  }
 });

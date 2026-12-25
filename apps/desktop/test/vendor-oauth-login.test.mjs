@@ -878,8 +878,15 @@ test("the pi-ai OAuth catalog supplies wire identities, not model limits", async
   const { GITHUB_COPILOT_MODELS } = await import(
     "@earendil-works/pi-ai/providers/github-copilot.models"
   );
-  assert.equal(GITHUB_COPILOT_MODELS["claude-opus-5"]?.api, "anthropic-messages");
-  for (const modelId of ["gpt-5.6-sol", "gpt-5.6-luna", "grok-4.6"]) {
+  const { wireForLiveModel } = await import("../electron/main/vendor-live-models.ts");
+  const pinned = Object.values(GITHUB_COPILOT_MODELS);
+  // Pi 1.10 rotated the pinned IDs. Keep checking the previous IDs through
+  // the same family-based routing used for unlisted account models.
+  for (const [id, api] of [["claude-opus-5", "anthropic-messages"], ["grok-4.6", "openai-responses"]]) {
+    assert.equal(wireForLiveModel("github-copilot", id, pinned, "https://fixture.invalid")?.api, api);
+  }
+  assert.equal(GITHUB_COPILOT_MODELS["claude-opus-5.5"]?.api, "anthropic-messages");
+  for (const modelId of ["gpt-5.6-sol", "gpt-5.6-luna", "grok-4.7"]) {
     const model = GITHUB_COPILOT_MODELS[modelId];
     assert.ok(model, `github-copilot catalog must include ${modelId}`);
     assert.equal(model.api, "openai-responses");
