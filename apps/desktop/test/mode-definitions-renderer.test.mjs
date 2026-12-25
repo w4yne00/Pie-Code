@@ -20,6 +20,7 @@ const modesApi = await import("../src/features/modes/modes-api.ts");
 const settingsModel = await import("../src/features/modes/modes-settings-model.ts");
 const planning = await import("../src/stores/helpers/planning-projection.ts");
 const safety = await import("../src/lib/remote-session-safety.ts");
+const recentSettings = await import("../src/lib/sidebar-recent-sessions-settings.ts");
 const suggestionMessage = await import("../src/lib/composer-suggestion-message.ts");
 
 const t = (key) => `t:${key}`;
@@ -312,6 +313,7 @@ function loadApi(bridge) {
     "./plan-history": { projectPlanHistory: (messages) => messages },
     "./composer-suggestion-message": suggestionMessage,
     "./remote-session-safety": safety,
+    "./sidebar-recent-sessions-settings.ts": recentSettings,
     "./remote-ipc-safety": { guardRemoteInvocation() {} },
   };
   const module = { exports: {} };

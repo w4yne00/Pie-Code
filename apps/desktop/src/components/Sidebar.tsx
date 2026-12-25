@@ -45,6 +45,7 @@ import {
   RECENT_SESSIONS_INITIAL_COUNT,
   selectRecentSessions,
 } from "../lib/sidebar-recent-sessions";
+import { normalizeRecentSessionsPreferences } from "../lib/sidebar-recent-sessions-settings";
 import { listableSessions } from "../lib/session-origin";
 import {
   composerDropItems,
@@ -325,6 +326,25 @@ export function Sidebar({
     registerDismissGuard: registerSessionHoverCardDismissGuard,
   } = useSessionHoverCard();
   const [expandedProjectSessions, setExpandedProjectSessions] = useState<Record<string, boolean>>({});
+  const { recentSessionsPageSize, recentSessionsHeight, sidebarRecentSessionsCollapsed } =
+    normalizeRecentSessionsPreferences(settings);
+  const recentScrollTop = useRef(0);
+  const recentBody = useCallback((body: HTMLDivElement | null) => {
+    if (body) body.scrollTop = recentScrollTop.current;
+  }, []);
+  const toggleRecent = async () => {
+    const current = useAppStore.getState().settings;
+    if (!current) return;
+    const collapsed = !current.sidebarRecentSessionsCollapsed;
+    try {
+      await api.setSettings({ ...current, sidebarRecentSessionsCollapsed: collapsed });
+      useAppStore.setState((state) => state.settings
+        ? { settings: { ...state.settings, sidebarRecentSessionsCollapsed: collapsed } }
+        : {});
+    } catch (error) {
+      useAppStore.getState().showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
+    }
+  };
   const [recentSessionsLimit, setRecentSessionsLimit] = useState(RECENT_SESSIONS_INITIAL_COUNT);
   const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null);
   const [dropProjectKey, setDropProjectKey] = useState<string | null>(null);
@@ -1015,8 +1035,8 @@ export function Sidebar({
     visibleSessions: visibleRecentSessions,
     nextPageCount: recentNextPageCount,
   } = useMemo(
-    () => getVisibleRecentSessions(recentSessions, recentSessionsLimit),
-    [recentSessions, recentSessionsLimit],
+    () => getVisibleRecentSessions(recentSessions, recentSessionsLimit, recentSessionsPageSize),
+    [recentSessions, recentSessionsLimit, recentSessionsPageSize],
   );
   const remoteProjectGroups = useMemo(() => groupRemoteProjectSessions(
     filtered.filter((session) => isRemoteSession(session) && !pinnedSessionIds.has(session.id)), compareSessions,
@@ -1028,7 +1048,9 @@ export function Sidebar({
   const flatSessionOrder = useMemo(() => {
     const ids = new Set<string>();
     for (const s of pinnedSessions) ids.add(s.id);
-    for (const s of visibleRecentSessions) ids.add(s.id);
+    if (showSessionsSection && !sidebarRecentSessionsCollapsed) {
+      for (const s of visibleRecentSessions) ids.add(s.id);
+    }
     for (const entry of projectEntries) {
       for (const s of entry.sessions) {
         if (!pinnedSessionIds.has(s.id)) ids.add(s.id);
@@ -1036,7 +1058,7 @@ export function Sidebar({
     }
     for (const group of remoteProjectGroups) for (const session of group.sessions) ids.add(session.id);
     return [...ids];
-  }, [pinnedSessions, visibleRecentSessions, projectEntries, pinnedSessionIds, remoteProjectGroups]);
+  }, [pinnedSessions, visibleRecentSessions, showSessionsSection, sidebarRecentSessionsCollapsed, projectEntries, pinnedSessionIds, remoteProjectGroups]);
 
   /** Handle multi-select click on a session row. Returns true if the click was consumed by multi-select. */
   const handleMultiSelectClick = (event: React.MouseEvent, sessionId: string): boolean => {
@@ -2583,7 +2605,7 @@ export function Sidebar({
 
         {showSessionsSection ? (
           <section
-            className={cx("sidebar-standalone-sessions", !showProjectsSection && "is-fill")}
+            className={cx("sidebar-standalone-sessions", !showProjectsSection && !sidebarRecentSessionsCollapsed && "is-fill")}
             aria-labelledby="sidebar-standalone-sessions-label"
             data-sidebar-session-section="temporary"
           >
@@ -2600,9 +2622,18 @@ export function Sidebar({
                 if (event.button === 2) event.preventDefault();
               }}
             >
-              <span id="sidebar-standalone-sessions-label" className="sidebar-list-label">
-                {t("nav.recentSessions")}
-              </span>
+              <button
+                type="button"
+                className="sidebar-list-disclosure"
+                data-action="toggle-recent-sessions-collapse"
+                aria-expanded={!sidebarRecentSessionsCollapsed}
+                onClick={() => void toggleRecent()}
+              >
+                <IconChevronDown size={12} aria-hidden className={cx("sidebar-disclosure-icon", sidebarRecentSessionsCollapsed && "collapsed")} />
+                <span id="sidebar-standalone-sessions-label" className="sidebar-list-label">
+                  {t("nav.recentSessions")}
+                </span>
+              </button>
               <div className="sidebar-toolbar-actions">
                 {showSessionSort ? (
                   <div className="sidebar-menu-wrap">
@@ -2645,36 +2676,41 @@ export function Sidebar({
                 ) : null}
               </div>
             </div>
-            <div
-              className="sidebar-session-group-body standalone"
-              onScroll={() => {
-                if (sessionMenu || projectMenu || sectionMenu || sortOpen) closeMenus(false);
-              }}
-              onContextMenu={(event) => {
-                if ((event.target as Element).closest?.("[data-sidebar-session-row]")) return;
-                event.preventDefault();
-                event.stopPropagation();
-                openSectionMenu("sessions", event.clientX, event.clientY);
-              }}
-            >
-              {visibleRecentSessions.length > 0 ? (
-                <>
-                  {renderSessionRows(visibleRecentSessions, { global: true })}
-                  {recentNextPageCount > 0 ? (
-                    <button
-                      type="button"
-                      className="sidebar-load-more"
-                      data-action="recent-sessions-load-more"
-                      onClick={() => setRecentSessionsLimit(nextRecentSessionsLimit)}
-                    >
-                      {t("nav.loadMoreCount", { count: recentNextPageCount })}
-                    </button>
-                  ) : null}
-                </>
-              ) : (
-                <div className="sidebar-session-empty">{t("nav.noRecentSessions")}</div>
-              )}
-            </div>
+            {sidebarRecentSessionsCollapsed ? null : (
+              <div
+                className="sidebar-session-group-body standalone"
+                ref={recentBody}
+                style={showProjectsSection ? { maxHeight: `min(${recentSessionsHeight * 29 + 1}px, 45vh)` } : undefined}
+                onScroll={(event) => {
+                  recentScrollTop.current = event.currentTarget.scrollTop;
+                  if (sessionMenu || projectMenu || sectionMenu || sortOpen) closeMenus(false);
+                }}
+                onContextMenu={(event) => {
+                  if ((event.target as Element).closest?.("[data-sidebar-session-row]")) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  openSectionMenu("sessions", event.clientX, event.clientY);
+                }}
+              >
+                {visibleRecentSessions.length > 0 ? (
+                  <>
+                    {renderSessionRows(visibleRecentSessions, { global: true })}
+                    {recentNextPageCount > 0 ? (
+                      <button
+                        type="button"
+                        className="sidebar-load-more"
+                        data-action="recent-sessions-load-more"
+                        onClick={() => setRecentSessionsLimit((limit) => nextRecentSessionsLimit(limit, recentSessionsPageSize))}
+                      >
+                        {t("nav.loadMoreCount", { count: recentNextPageCount })}
+                      </button>
+                    ) : null}
+                  </>
+                ) : (
+                  <div className="sidebar-session-empty">{t("nav.noRecentSessions")}</div>
+                )}
+              </div>
+            )}
           </section>
         ) : null}
 

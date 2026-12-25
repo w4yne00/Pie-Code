@@ -11,7 +11,8 @@ const resolutions = [];
 const scenarios = new Map();
 const events = [];
 const pending = new Map();
-const histories = new Map();
+const archivedHistories = new Map();
+const archiveReads = new Set();
 let dynamicEnabled = true;
 let heldModelResolution;
 let sequence = 0;
@@ -124,8 +125,30 @@ const lines = readNdjsonLines(child.stdout, (line) => {
         assert.equal(heldModelResolution.reply, undefined, "only one authorization reply may be held");
         heldModelResolution.reply = reply;
       } else send(reply);
+    } else if (method === "session.get") {
+      archiveReads.add(params.id);
+      const rows = archivedHistories.get(params.id) ?? [];
+      const messageEnd = Math.min(params.messageBefore ?? rows.length, rows.length);
+      const messageStart = Math.max(0, messageEnd - params.messageLimit);
+      const messageRevision = `fixture-${params.id}`;
+      send({ id: message.id, result: { session: {
+        messages: rows.slice(messageStart, messageEnd),
+        messageStart, messageEnd, messageRevision, hasMoreBefore: messageStart > 0,
+      } } });
+    } else if (method === "session.restoreContext") {
+      // The real Host returns the checkpoint carrier and the active suffix.
+      // Without a checkpoint the complete history is already active.
+      const carrier = archivedHistories.get(params.id)?.at(-1);
+      send({ id: message.id, result: { session: {
+        messages: carrier ? [carrier] : [],
+        compaction: carrier ? {
+          id: "archived-checkpoint", summary: "The inspection finished.", throughMessageId: carrier.id,
+          retainedTail: [], tokensBefore: 100, createdAt: carrier.createdAt,
+        } : null,
+        nextCursor: null, readBytes: carrier ? Buffer.byteLength(JSON.stringify(carrier)) : 0,
+      } } });
     } else {
-      send({ id: message.id, result: method === "session.get" ? { session: { messages: histories.get(params.id) ?? [] } } : {} });
+      send({ id: message.id, result: {} });
     }
   } else if (message.id != null) {
     const entry = pending.get(message.id);
@@ -187,7 +210,7 @@ async function run(id, args, expectedModel, keys = ["fixture/allowed"], sessionI
     ...(inheritCatalog ? [definition("worker", undefined, { inheritTools: true, tools: [] })] : []),
   ];
   const marker = `scenario-${id}`;
-  if (options.history) histories.set(sessionId, options.history);
+  if (options.archivedHistory) archivedHistories.set(sessionId, options.archivedHistory);
   const before = requests.length;
   const scenario = { marker, args: { ...args, task: `Complete fixture ${id}.` } };
   scenarios.set(id, scenario);
@@ -341,11 +364,14 @@ try {
       toolResult: { details: { delegationId: "old-delegation", status: "completed", modelId: "parent" } } },
     { id: "old-child", role: "assistant", content: "Fixture inspected.", status: "complete", createdAt: "2026-09-21T00:00:01.000Z",
       parentToolCallId: "old-task", agentName: "explorer", providerId: "fixture", modelId: "parent" },
+    { id: "archived-carrier", role: "assistant", content: "Inspection complete.", status: "complete",
+      createdAt: "2026-09-21T00:00:02.000Z", providerId: "fixture", modelId: "parent" },
   ];
   await run("resume-private-collision", { agent: "explorer", resume: "old-delegation" }, "parent", [], "resume-restarted", {
-    history: restartedHistory,
+    archivedHistory: restartedHistory,
     bindings: { "fixture/private": { ...model("parent"), id: "private-account", headers: { "x-fixture-account": "private-account" } } },
   });
+  assert.equal(archiveReads.has("resume-restarted"), true, "resume must load archived Task evidence");
   await run("session-inheritance", { agent: "explorer", model: "fixture/parent" }, "parent", []);
   const first = await run("before-revocation", { agent: "explorer", model: "fixture/allowed" }, "allowed", ["fixture/allowed"], "reload");
   const second = await run("after-revocation", { agent: "explorer", model: "fixture/allowed" }, undefined, [], "reload");

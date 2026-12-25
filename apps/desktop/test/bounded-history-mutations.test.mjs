@@ -73,6 +73,7 @@ for (const outcome of ["success", "exception", "reply_started"]) {
   });
 }
 const { registerSessionIpc } = load("../electron/main/ipc/session-ipc.ts", {
+  "../session-cleanup": load("../electron/main/session-cleanup.ts", {}),
   electron: { shell: {} }, "node:fs": fs, "node:path": path, "@pi-desktop/shared": { ErrorCodes, IPC }, "../importers": {}, "../services/session-collaboration": {}, "../bootstrap/remote-hosts.js": {}, "../services/session-search": {},
   "../session-cleanup": load("../electron/main/session-cleanup.ts", {}),
 });
@@ -183,6 +184,7 @@ test("the real store/API/preload/IPC path uploads bounded ids with more than 64 
     "@pi-desktop/shared/startup-animation": { decodeStartupAnimationArgument: () => null },
   });
   const { api } = load("../src/lib/api.ts", {
+    "./sidebar-recent-sessions-settings.ts": load("../src/lib/sidebar-recent-sessions-settings.ts", {}),
     "@pi-desktop/shared": shared, "./plan-history": {}, "./remote-session-safety": safety,
     "./composer-suggestion-message": load("../src/lib/composer-suggestion-message.ts", {}),
     "./remote-ipc-safety": { guardRemoteInvocation() {} },

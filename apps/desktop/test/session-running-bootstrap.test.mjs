@@ -117,3 +117,95 @@ test("an older bootstrap snapshot cannot reintroduce a confirmed deletion", asyn
   assert.equal(state.healthOk, true, state.error);
   assert.deepEqual(state.sessions.map(({ id }) => id), ["running"]);
 });
+
+function runningStatus(overrides = {}) {
+  return {
+    sessionId: "running", isRunning: true, currentTurnId: "turn-1", pendingToolConfirmations: 0,
+    modelSwitch: {
+      turnId: "turn-1", version: 1, providerId: "local", modelId: "B", thinkingLevel: "off", state: "queued",
+    },
+    ...overrides,
+  };
+}
+
+test("a new renderer restores a queued model without waiting for the next event or blocking startup", async () => {
+  const h = harness();
+  const reply = Promise.withResolvers();
+  const reads = [];
+  h.api.getStatus = (id) => { reads.push(id); return reply.promise; };
+  await h.useAppStore.getState().bootstrap();
+  assert.equal(h.useAppStore.getState().ready, true);
+  assert.deepEqual(reads, ["running"]);
+  reply.resolve({ status: runningStatus() });
+  await h.useAppStore.getState().selectSession("running");
+  const state = h.useAppStore.getState();
+  assert.equal(state.activeSessionId, "running");
+  assert.deepEqual(state.agentStatuses.running, runningStatus());
+  assert.equal(state.isRunning, true);
+});
+
+test("a late status read cannot undo an application, completion, or replacement turn", async () => {
+  for (const outcome of ["applied", "ended", "replaced"]) {
+    const h = harness();
+    const reply = Promise.withResolvers();
+    h.api.getStatus = () => reply.promise;
+    await h.useAppStore.getState().bootstrap();
+    const send = (event, turnId = "turn-1") => h.useAppStore.getState().handleAgentEvent({
+      sessionId: "running", ts: 10, turnId, event,
+    });
+    if (outcome === "applied") {
+      const status = runningStatus();
+      status.modelSwitch.state = "applied";
+      send({ type: "status", status });
+    } else {
+      send({ type: "agent_end" });
+      if (outcome === "replaced") send({ type: "agent_start" }, "turn-2");
+    }
+    reply.resolve({ status: runningStatus() });
+    await new Promise(resolve => setImmediate(resolve));
+    const state = h.useAppStore.getState();
+    assert.equal(state.agentStatuses.running?.modelSwitch?.state, outcome === "applied" ? "applied" : undefined, outcome);
+    assert.equal(state.runningSessions.running, outcome !== "ended", outcome);
+  }
+});
+
+test("unavailable or unrelated runtime snapshots cannot attach a switch to a different turn", async () => {
+  for (const status of [
+    null, runningStatus({ sessionId: "other" }), runningStatus({ isRunning: false }),
+    runningStatus({ currentTurnId: "turn-2" }),
+  ]) {
+    const h = harness();
+    h.api.getStatus = async () => {
+      if (!status) throw new Error("offline");
+      return { status };
+    };
+    await h.useAppStore.getState().bootstrap();
+    const state = h.useAppStore.getState();
+    assert.equal(state.healthOk, true);
+    assert.equal(state.runningSessions.running, true);
+    assert.equal(state.agentStatuses.running?.modelSwitch, undefined);
+  }
+});
+
+test("only the latest bootstrap can restore local Desktop turns", async () => {
+  const h = harness(["running", "remote:s", "native-pi:s"]);
+  h.snapshot.sessions.push(
+    { ...h.snapshot.sessions[0], id: "remote:s", source: "remote" },
+    { ...h.snapshot.sessions[0], id: "native-pi:s", source: "pi-native" },
+  );
+  const replies = [Promise.withResolvers(), Promise.withResolvers()];
+  const reads = [];
+  h.api.getStatus = async id => {
+    reads.push(id);
+    return replies[reads.length - 1].promise;
+  };
+  await h.useAppStore.getState().bootstrap();
+  await h.useAppStore.getState().bootstrap();
+  assert.deepEqual(reads, ["running", "running"]);
+  replies[0].resolve({ status: runningStatus() });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.useAppStore.getState().agentStatuses.running, undefined);
+  replies[1].resolve({ status: runningStatus({ currentTurnId: "turn-2", modelSwitch: undefined }) });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.useAppStore.getState().agentStatuses.running.currentTurnId, "turn-2");
+});

@@ -4516,8 +4516,10 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
      tooltip on macOS (`⌥+Enter`) and Windows/Linux (`Alt+Enter`).
   5. Race steering against turn completion, Stop, and a pending plan approval;
      switch sessions while a rejected request is pending.
-  6. Change the next-turn model while running, then steer. Verify the active
-     model and permission configuration remain unchanged.
+  6. Change the model while running, then steer. Verify the current request
+     and its retries keep the original binding, the next normal request uses
+     the accepted selection, and the permission ceiling stays fixed. See
+     [E2E-MODEL-active-request-switch](providers-and-models.md#e2e-model-active-request-switch).
   7. Steer while the parent waits for background delegates; leave them running
      and verify the parent receives the correction before their reports finish.
   8. Reload after completion and simulate a crash after a streaming reply was
@@ -5322,3 +5324,31 @@ Read preparation, and an oversized selection must not send file contents to
 the provider. An oversized selection asks the user to choose a smaller one.
 Unsaved edits, remote files, and non-bundled replacement views cannot add a
 range; ordinary copy and offline PDF preview remain available.
+
+## E2E-CHAT-large-session-isolation
+
+- Run `node scripts/e2e-large-session.mjs` and repeat with `--large` against the
+  task-candidate Host and built Agent runtime. Both variants use isolated data
+  and a loopback provider.
+- The default fixture has 38,410,744 transcript bytes and 82 messages. Verify
+  a complete unwindowed read and an independent append on the same connection.
+  The large fixture contains about 620 MiB. Traverse every physical page and
+  verify that its messages and bodies survive.
+- Open the tail and preceding page. Stop the Host and leave an interrupted
+  checkpoint append in the compacted session and an interrupted message
+  append in the uncheckpointed session. Restart the Host, append a prompt to
+  each session, and continue with a fresh sidecar. The provider receives the
+  preceding valid checkpoint summary, recent Unicode content, and a single
+  copy of the new prompt. Body reads stay under 2 MiB for the compacted
+  fixture. First-time layout indexing is measured separately from body reads.
+- Restore an active history over 8 MiB without a checkpoint. Verify every row's
+  ID, role, and full body in the Host replies consumed by the sidecar. The
+  loopback model's context window fits all active history. Its single provider
+  request includes the earliest and latest markers without native compaction.
+  Tool-pair and checkpoint tests cover carrier semantics. Plugin completion
+  tests exercise context-free metadata and opt-in history through the public
+  plugin API.
+- Transport tests cover the native string ceiling with a small test override,
+  an oversized reply followed by a valid reply in the same chunk, split UTF-8,
+  CRLF, EOF, and continued availability on the same connection.
+- Specs are in `03-runtime/01-ipc-protocol.md`.

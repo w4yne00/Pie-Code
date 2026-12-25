@@ -26,6 +26,7 @@ git history.
 
 | ID | Title | Status |
 |---|---|---|
+| desktop-request-boundary-model-switching | [Desktop model selection at request boundaries](desktop-request-boundary-model-switching.md) | Accepted |
 | codemode-sandbox-boundary | [Codemode sandbox execution boundary](codemode-sandbox-boundary.md) | Accepted |
 | mode-definitions | [User-definable modes as staged workflows](mode-definitions.md) | Proposed |
 | sidebar-layout-recovery | [Recover sidebar layout independently of Chromium storage](sidebar-layout-recovery.md) | Accepted |
@@ -435,3 +436,5 @@ git history.
 | session-owned-file-manager-pages | [Keep an open File Manager editor with its session](session-owned-file-manager-pages.md) | Accepted (issue #57) |
 | browser-deployment-origins | [Scope the embedded browser by deployment](browser-deployment-origins.md) | Accepted |
 | file-manager-positions | [Positioned references in Pie Code File Manager](file-manager-positions.md) | Accepted |
+
+| bounded-session-context-restoration | [Bounded session context restoration](bounded-session-context-restoration.md) | Accepted |

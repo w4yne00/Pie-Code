@@ -439,7 +439,18 @@ to later refresh and inference; the vendor picker does not collect them.
   invalid modes or levels return
   `INVALID_PARAMS`; mode is `plan | goal | agent` and changing any session
   configuration is allowed only while idle and without a pending/queued/running
-  Plan or Goal record
+  Plan or Goal record.
+- `session.configureModel({ id, providerId, modelId, thinkingLevel, turnId?, executionId? })`
+  returns `{ session }`. The required fields are nonblank strings and
+  `thinkingLevel` uses the same level enum as `session.configure`. Extra fields
+  return `INVALID_PARAMS`. The supplied `turnId` must match the running turn
+  exactly, or be omitted while idle. A stale turn returns `INVALID_PARAMS` with
+  `MODEL_SELECTION_TURN_STALE`. Pending approval and queued execution
+  block the write. Running approved execution requires the matching
+  `executionId` and its admitted durable `turnId`. Admission is process-local
+  and ends with turn settlement, execution completion/interruption or deletion.
+  The RPC persists the provider, model and thinking preference and updates
+  `updatedAt`. Desktop owns catalog resolution and separate runtime delivery.
 - `session.moveProject({ sessionId, projectPath })` moves an idle session to a
   project and returns `{ session }` carrying the canonical project path. It
   upserts the project row and updates only `sessions.project_id` and

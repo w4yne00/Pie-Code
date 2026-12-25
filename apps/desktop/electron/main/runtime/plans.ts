@@ -549,6 +549,7 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
       providerId: launch.providerId,
       modelId: launch.modelId,
       ...(launch.projectPath ? { expectedProjectPath: launch.projectPath } : {}),
+      executionId: execution.id,
     });
     turnId = String(turn.turnId || "").trim();
     if (!turnId) throw new Error("execution turn was not created");

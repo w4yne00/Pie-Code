@@ -1,8 +1,8 @@
+import { createSessionModelResolver } from "./session-model-resolution";
 import { join } from "node:path";
 import { desktopFeatures } from "../../../product-features.ts";
 import {
   capabilitiesFromModelConfig,
-  clampThinkingLevel,
   loadCustomSystemPrompt,
   loadInstructionChain,
   loadSubagentDefinitions,
@@ -15,10 +15,8 @@ import {
 import {
   type CommandShellCatalog,
   GEN_UI_DIRECTORY_NAME,
-  imageGenerationBindings,
   isActiveInProject,
   isCommandShellCatalog,
-  isImageOnlyChatModel,
   JEV_API_KEY_SECRET_REF,
   type McpServerRecord,
   type Mode,
@@ -27,7 +25,6 @@ import {
   type Risk,
   type SessionThinkingLevel,
   ErrorCodes as SharedErrorCodes,
-  trustedExtensionAgentKeyFromProviderId,
   type UserSkillRecord,
   type UserSubagentRecord,
 } from "@pi-desktop/shared";
@@ -323,6 +320,28 @@ export function createSessionLaunchRuntime({
     return root;
   }
 
+  async function discoveredContextWindow(provider: RuntimeProvider, modelId: string): Promise<number | undefined> {
+    if (!provider.baseUrl || !runtimeState.host) return undefined;
+    try {
+      const { contextWindow } = await runtimeState.host.call<{ contextWindow: number | null }>(
+        "providers.reportedContextWindow", {
+          providerId: provider.id, modelId,
+          endpoint: { baseUrl: provider.baseUrl, apiStyle: provider.apiStyle ?? "", updatedAt: provider.updatedAt },
+        },
+      );
+      return contextWindow !== null && Number.isSafeInteger(contextWindow) && contextWindow > 0
+        ? contextWindow : undefined;
+    } catch (error) {
+      if (!isHostUnavailable(error)) {
+        logger.app("provider", "warn", "reported context lookup failed", { data: String(error) });
+      }
+      return undefined;
+    }
+  }
+
+  const resolveSessionModel = createSessionModelResolver({ runtimeState, modelsDevCatalog, vendorOAuth,
+    bindingForModel, normalizeThinkingLevel, discoveredContextWindow });
+
   async function resolveAgentRuntimeLaunch(
     sessionId: string,
     session: any,
@@ -345,153 +364,8 @@ export function createSessionLaunchRuntime({
     const commandShell = remoteWorkspace
       ? await remoteBoot!.workspaceCommandShell(remoteWorkspace.hostKey)
       : (await resolveEffectiveCommandShell()).effective!;
-    const providers = await host.call<{ providers: RuntimeProvider[] }>(
-      "providers.list",
-      { includeDisabled: false },
-    );
-    for (const row of providers.providers) modelsDevCatalog.configureAccount(row);
-    const requestedProviderId = overrides.providerId ?? session.providerId;
-    const extensionAgentKey = requestedProviderId
-      ? trustedExtensionAgentKeyFromProviderId(requestedProviderId)
-      : undefined;
-    const provider: RuntimeProvider = extensionAgentKey
-      ? {
-          id: requestedProviderId!,
-          name: "Plugin agent",
-          modelId: overrides.modelId ?? session.modelId,
-          authKind: "none",
-          extensionAgentKey,
-        }
-      : requestedProviderId
-        ? providers.providers.find((item) => item.id === requestedProviderId && item.enabled !== false)!
-        :
-        providers.providers.find((item) => item.id === settings.defaultProviderId) ||
-        providers.providers.find(
-          (item) => item.hasSecret || item.hasOauth || item.authKind === "none",
-        ) ||
-        providers.providers[0];
-    if (!provider) {
-      throw Object.assign(new Error("No provider configured"), {
-        errorCode: ErrorCodes.MODEL_NOT_CONFIGURED,
-      });
-    }
-    modelsDevCatalog.configureAccount(provider);
-    // Plugin-owned agents resolve credentials and transport inside the trusted
-    // extension; the host never reads or injects a secret for them.
-    const isExtensionAgent = Boolean(extensionAgentKey);
-    const isVendorAccount = !isExtensionAgent && provider.authKind === OAUTH_AUTH_KIND;
-    if (overrides.intranetOnly && (isExtensionAgent || isVendorAccount)) {
-      throw Object.assign(new Error("Choose a configured intranet model for Official Enhancements."), {
-        errorCode: "INTRANET_MODEL_REQUIRED",
-      });
-    }
-    const secret = isExtensionAgent || isVendorAccount
-      ? { value: undefined }
-      : await host.call<{ value?: string }>("providers.getSecret", {
-          id: provider.id,
-        });
-    if (!secret.value && !isExtensionAgent && !isVendorAccount && provider.authKind !== "none") {
-      throw Object.assign(new Error("Provider API key missing"), {
-        errorCode: ErrorCodes.PROVIDER_SECRET_MISSING,
-      });
-    }
-    const modelId = isExtensionAgent
-      ? overrides.modelId ?? session.modelId
-      : (provider.id === requestedProviderId
-        ? overrides.modelId ?? session.modelId
-        : undefined) ||
-      (provider.id === settings.defaultProviderId
-        ? settings.defaultModelId
-        : undefined) ||
-      provider.models?.[0]?.id ||
-      provider.defaultModelId;
-    if (!modelId) {
-      throw Object.assign(new Error("No model selected for provider"), {
-        errorCode: ErrorCodes.MODEL_NOT_CONFIGURED,
-      });
-    }
-    // The authenticated collection owns a vendor account's available model IDs
-    // and wire endpoint. models.dev owns metadata; one account can span multiple
-    // wire APIs and gateway catalogs.
-    const vendorBinding = isVendorAccount
-      ? await vendorOAuth
-          .bindingFor(provider.id, modelId)
-          .catch(() => undefined)
-      : undefined;
-    if (isVendorAccount && !vendorBinding) {
-      throw Object.assign(
-        new Error(`Vendor account does not offer model "${modelId}"`),
-        { errorCode: ErrorCodes.MODEL_NOT_CONFIGURED },
-      );
-    }
-    const storedModel = bindingForModel(provider, modelId);
-    const apiStyle = vendorBinding?.apiStyle ?? provider.apiStyle;
-    const baseUrl = vendorBinding?.baseUrl ?? provider.baseUrl;
-    const catalogModelConfig = vendorBinding?.modelConfig ??
-      catalogModelConfigFor(modelsDevCatalog, {
-        providerId: provider.id,
-        vendorKey: provider.vendorKey,
-        baseUrl,
-        apiStyle,
-        modelId,
-      });
-    // The stored binding owns the model's effective capabilities: an explicit
-    // supportsImages/supportsDocuments pin must reach the send path even when
-    // the catalog row (or a catalog miss on a custom provider) disagrees, and
-    // the alias/id spelling a custom endpoint serves must not pick a catalog
-    // row that would undo it (#2120). The subagent path and enrichProvider
-    // already apply the binding; the main session was the one path that
-    // dropped it. Without a stored binding the catalog answer stands.
-    let modelConfig = storedModel
-      ? modelConfigWithBinding(catalogModelConfig, storedModel)
-      : catalogModelConfig;
-    if (storedModel?.contextWindowSource === "catalog" && !isVendorAccount && baseUrl) {
-      try {
-        const { contextWindow } = await host.call<{ contextWindow: number | null }>(
-          "providers.reportedContextWindow",
-          {
-            providerId: provider.id, modelId,
-            endpoint: { baseUrl, apiStyle: apiStyle ?? "", updatedAt: provider.updatedAt },
-          },
-        );
-        if (contextWindow !== null && Number.isSafeInteger(contextWindow) && contextWindow > 0) {
-          modelConfig = {
-            ...modelConfig,
-            contextWindow,
-            catalogContextWindow: contextWindow,
-            limit: { ...modelConfig.limit, context: contextWindow },
-          };
-        }
-      } catch (error) {
-        if (!isHostUnavailable(error)) {
-          logger.app("provider", "warn", "reported context lookup failed", { data: String(error) });
-        }
-      }
-    }
-    // Only a pure image-generation endpoint is rejected: a model the user
-    // marked for image generation that also supports conversation keeps its
-    // chat eligibility (#2253). The catalog row (or a catalog miss on a custom
-    // provider) owns the modalities answer; an unknown custom model stays
-    // chat-eligible.
-    if (isImageOnlyChatModel(
-      imageGenerationBindings(settings.imageGenerationModels, settings.imageGeneration),
-      provider.id,
-      modelId,
-      modelConfig,
-    )) {
-      throw Object.assign(new Error("The image model cannot be used for conversation; select a chat model"), {
-        errorCode: ErrorCodes.MODEL_NOT_CONFIGURED,
-      });
-    }
-    const thinkingCapabilities = capabilitiesFromModelConfig(modelConfig);
-    const thinkingLevel = clampThinkingLevel(
-      thinkingCapabilities,
-      normalizeThinkingLevel(
-        overrides.thinkingLevel ??
-          (provider.id === requestedProviderId ? session.thinkingLevel : undefined) ??
-          storedModel?.defaultThinkingLevel,
-      ),
-    );
+    const { provider, providers, secret, modelId, baseUrl, apiStyle, storedModel, modelConfig, thinkingCapabilities, thinkingLevel } =
+      await resolveSessionModel(sessionId, session, settings, overrides);
     const projectPath =
       typeof session.projectPath === "string" && session.projectPath.trim()
         ? session.projectPath.trim()
@@ -892,5 +766,6 @@ export function createSessionLaunchRuntime({
     loadUserSkillBody,
     resolveEffectiveCommandShell,
     resolveAgentRuntimeLaunch,
+    resolveSessionModel,
   };
 }

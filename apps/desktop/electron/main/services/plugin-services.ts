@@ -1,3 +1,4 @@
+import { OAUTH_AUTH_KIND } from "@pi-desktop/shared";
 import { dialog, globalShortcut, shell, type BrowserWindow } from "electron";
 import { join } from "node:path";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts";
@@ -18,25 +19,18 @@ import {
   type UiMessage,
 } from "@pi-desktop/shared";
 import type {
-  PluginCompleteResult,
   PluginNativeNotificationInput,
   PluginNativeNotificationResult,
   PluginNotificationPermission,
   PluginSessionUserMessagePersisted,
 } from "@pi-desktop/plugin-sdk";
 import {
-  asPluginThinkingLevel,
   listReadyPluginModels,
-  parsePluginModelKey,
-  pluginCompleteContext,
-  pluginSessionContextFromSession,
+  createPluginCompletion,
+  readPluginSessionContext,
 } from "../plugin-agent-complete";
 import type { LegacyPromptEnhancementSettings } from "../plugin-prompt-enhancement-migration";
-import {
-  completeOneShot,
-  resolveIntranetCompletionEndpoint,
-  type RuntimeProviderConfig,
-} from "@pi-desktop/agent-runtime";
+import { resolveIntranetCompletionEndpoint } from "@pi-desktop/agent-runtime";
 import { createFsConsentService } from "../plugin-fs-consent";
 import { pluginWorkspaceInfo, projectFolderPaths } from "../workspace-roots";
 import { createDesktopConsentService } from "../plugin-desktop-consent";
@@ -59,7 +53,7 @@ import { SESSION_SCOPED_EVENTS, sessionEventScopeFilter } from "../plugin-sessio
 import { BrowserPane } from "../browser-view";
 import { BrowserBackingHost } from "../browser-backing-host";
 import { BrowserHost, BROWSER_PLUGIN_ID } from "../browser-host";
-import { OAUTH_AUTH_KIND, type VendorOAuth } from "../oauth";
+import type { VendorOAuth } from "../oauth";
 import type { ClipboardHistory } from "../clipboard-history";
 import type { TurnEndedPayload } from "../runtime/session-coordination";
 import type { HostProcess } from "../host-process";
@@ -416,19 +410,9 @@ export function createPluginServices({
       }
     },
     getSessionContext: async (sessionId, stripToolName) => {
-      if (!getHost()) {
-        throw Object.assign(new Error("host unavailable"), { code: "UNSUPPORTED" });
-      }
-      const detail = await getHost()!.call<{
-        session?: {
-          messages?: UiMessage[];
-          compaction?: import("@pi-desktop/shared").ContextCompactionRecord;
-          providerId?: string;
-          modelId?: string;
-          thinkingLevel?: string;
-        } | null;
-      }>("session.get", { id: sessionId });
-      return pluginSessionContextFromSession(sessionId, detail?.session, stripToolName);
+      const host = getHost();
+      if (!host) throw Object.assign(new Error("host unavailable"), { code: "UNSUPPORTED" });
+      return readPluginSessionContext(host, sessionId, stripToolName);
     },
     session: {
       list: (pluginId, input) => callPluginSessionHost("plugin.session.list", pluginId, input),
@@ -469,72 +453,7 @@ export function createPluginServices({
       listTurns: (pluginId, input) =>
         callPluginSessionHost("plugin.usage.listTurns", pluginId, input),
     },
-    complete: async (input): Promise<PluginCompleteResult> => {
-      if (!getHost()) {
-        throw Object.assign(new Error("host unavailable"), { code: "UNSUPPORTED" });
-      }
-      const parsed = parsePluginModelKey(input.modelKey);
-      if (!parsed) {
-        throw Object.assign(new Error("modelKey must be providerId/modelId"), {
-          code: "INVALID_ARGUMENT",
-        });
-      }
-      const thinkingLevel = asPluginThinkingLevel(input.thinkingLevel);
-      const intranetOnly = input.pluginId === "pi.official-enhancements";
-      const settings = await getHost()!.call<any>("settings.get");
-      const launchSessionId = input.sessionId || `plugin-complete:${crypto.randomUUID()}`;
-      const session = input.sessionId
-        ? (await getHost()!.call<{ session?: any }>("session.get", { id: input.sessionId })).session
-        : {};
-      const launch = await resolveAgentRuntimeLaunch(launchSessionId, session ?? {}, settings, {
-        mode: "agent",
-        providerId: parsed.providerId,
-        modelId: parsed.modelId,
-        thinkingLevel,
-        intranetOnly,
-      });
-      const runtimeProvider = {
-        ...launch.sidecarParams.provider,
-        ...(launch.sidecarParams.provider.authKind === OAUTH_AUTH_KIND
-          ? { resolveAuth: () => vendorOAuth.resolveAuth(launch.providerId) }
-          : {}),
-      } as RuntimeProviderConfig;
-      const sessionContext = input.includeSessionContext
-        ? pluginSessionContextFromSession(
-            String(input.sessionId ?? ""),
-            session,
-            input.stripToolName,
-          )
-        : undefined;
-      const context = pluginCompleteContext({
-        modelKey: input.modelKey,
-        thinkingLevel: input.thinkingLevel,
-        system: input.system,
-        messages: input.messages,
-        includeSessionContext: input.includeSessionContext,
-        sessionContext,
-      });
-      const result = await completeOneShot(
-        runtimeProvider,
-        context,
-        launch.sidecarParams.thinkingLevel,
-        {
-          signal: input.signal,
-          intranetOnly,
-          sessionId: launchSessionId,
-          // Spec 07-plugins/03-plugin-api.md: empty model output answers the
-          // plugin with INVALID_ARGUMENT, not the runtime's internal code.
-          emptyErrorCode: "INVALID_ARGUMENT",
-          emptyErrorMessage: "The model returned no text.",
-        },
-      );
-      return {
-        text: result.text,
-        modelKey: `${launch.providerId}/${launch.modelId}`,
-        thinkingLevel: launch.sidecarParams.thinkingLevel,
-        usage: result.usage,
-      };
-    },
+    complete: createPluginCompletion({ getHost, resolveAgentRuntimeLaunch, vendorOAuth }),
     // A plugin host process dying is contained: contributions are already
     // deregistered by the runtime, we only have to tell the user and the UI.
     onPluginCrash: ({ pluginId, exitCode, exitCodeHex }) => {

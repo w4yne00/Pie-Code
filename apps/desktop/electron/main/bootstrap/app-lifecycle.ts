@@ -269,10 +269,10 @@ export function createApplicationLifecycle({
       });
       return;
     }
-    const icon = source.resize({
-      width: process.platform === "darwin" ? 18 : 16,
-      height: process.platform === "darwin" ? 18 : 16,
-    });
+    // UKUI selects the panel size. Keep enough physical pixels for HiDPI
+    // instead of upscaling the 16px Windows raster in the Linux tray.
+    const size = process.platform === "linux" ? 48 : process.platform === "darwin" ? 18 : 16;
+    const icon = source.resize({ width: size, height: size, quality: "best" });
     if (process.platform === "darwin") icon.setTemplateImage(true);
 
     state.tray = new Tray(icon);

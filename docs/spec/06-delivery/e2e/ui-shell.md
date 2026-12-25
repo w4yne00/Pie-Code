@@ -3748,3 +3748,15 @@ PowerShell-launched fixture; activation must not restore the native outline.
   `apps/desktop/test/app-store-sidebar.test.mjs` and
   `apps/desktop/test/project-create-dialog.test.mjs`; full UI scenario remains
   Draft and is run only when explicitly requested in a capable environment.
+
+## E2E-PIE-APPEARANCE — Offline upgrade, recent sessions and tray (#90)
+
+Start from a 0.24.0 profile with a custom interface font and at least twenty
+unpinned sessions. Verify the same stack after upgrade. Pick independent
+interface, reply and code fonts, restart and inspect Chinese prose, inline
+code and a fenced block. Reset only the reply font and verify the other two
+settings are unchanged. Set Load more to five and load two pages after the
+initial seven rows. Select a row, scroll, change the height, fold and reopen.
+Verify the session, page and scroll position are retained. Restart folded.
+On Kylin ARM64, check the Pie Code tray mark and window activation at target
+UKUI scales in both light and dark themes without network access.

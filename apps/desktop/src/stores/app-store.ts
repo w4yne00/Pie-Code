@@ -32,6 +32,7 @@ import {
   isPendingPlan,
   latestPlanProposal,
 } from "../lib/plan-mode-state";
+import { restoreRunningSessionStatuses } from "./runtime/running-session-status";
 import { settleBootstrapRequests } from "../lib/bootstrap-result";
 import {
   createSessionRuntime,
@@ -157,7 +158,7 @@ const transcriptReading = createTranscriptReadingRuntime(runtimeStoreAccess, api
  */
 let bootstrapGeneration = 0;
 
-export const useAppStore = create<AppState>((set, get) => {
+export const useAppStore = create<AppState>((set, get, store) => {
   storeAccess = { get, set };
   return {
   ...createInitialState(),
@@ -378,17 +379,15 @@ export const useAppStore = create<AppState>((set, get) => {
         planningStates[proposal.sessionId] = "awaiting_approval";
       }
       if (generation !== bootstrapGeneration) return;
+      const running = Object.fromEntries((sessions.runningSessionIds ?? []).filter(id => !removed.has(id)).map(id => [id, true]));
       set((state) => ({
         ready: true,
         version,
         healthOk: health.ok,
         settings,
         sessions: hydratedSessions,
-        runningSessions: {
-          ...Object.fromEntries((sessions.runningSessionIds ?? []).filter((id) => !removed.has(id)).map((id) => [id, true])),
-          // Live start/end events received during bootstrap outrank its snapshot.
-          ...state.runningSessions,
-        },
+        // Live start/end events outrank the earlier inventory.
+        runningSessions: { ...running, ...state.runningSessions },
         providers: providers.providers,
         providerModels: cachedProviderModels,
         workspace: currentWorkspace,
@@ -404,6 +403,7 @@ export const useAppStore = create<AppState>((set, get) => {
         unreadNotificationCount: notifications.unreadCount,
         sessionOutcomes: latestSessionOutcomes(notifications.notifications),
       }));
+      restoreRunningSessionStatuses(store, () => generation === bootstrapGeneration);
 
       // The artifact's surface depends on which plugin views are launchable, and
       // the launcher list is only read after `ready`. Resolve it before the

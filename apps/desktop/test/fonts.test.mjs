@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  applyFontFamilyOverride,
+  fontFamilyPatch,
   buildFontOptions,
   cssFamilyForName,
   readableFontFamily,
 } from "../src/lib/fonts.ts";
 
-const CJK_FALLBACK = `"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
+const CJK_FALLBACK = `"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif`;
 
 test("cssFamilyForName quotes names and escapes single quotes", () => {
   assert.equal(cssFamilyForName("PingFang SC"), "'PingFang SC'");
@@ -67,4 +69,27 @@ test("buildFontOptions treats an empty stored stack as the system default", () =
   assert.equal(options[0].value, "");
   assert.equal(options[0].group, "default");
   assert.ok(options.every((option) => option.group !== "custom"));
+});
+
+test("upgrading the interface stack and resetting one font preserves the other two", () => {
+  const legacy = '"Previous Font", "Noto Sans SC", sans-serif';
+  const properties = new Map();
+  const style = {
+    setProperty: (key, value) => properties.set(key, value),
+    removeProperty: key => properties.delete(key),
+  };
+  const reply = buildFontOptions(["Reply"], undefined)[1].value;
+  const code = buildFontOptions(["Code"], undefined, "mono")[1].value;
+  assert.match(reply, /Noto Sans CJK SC/);
+  assert.match(code, /Noto Sans Mono CJK SC.*monospace$/);
+  const saved = JSON.parse(JSON.stringify({
+    fontFamily: legacy,
+    ...fontFamilyPatch("replyFontFamily", reply),
+    ...fontFamilyPatch("codeFontFamily", code),
+  }));
+  for (const [field, value] of Object.entries(saved)) applyFontFamilyOverride(style, field, value);
+  assert.deepEqual(Object.fromEntries(properties), { "--font-sans": legacy, "--font-reply": reply, "--font-mono": code });
+  assert.deepEqual(fontFamilyPatch("replyFontFamily", ""), { replyFontFamily: "" });
+  applyFontFamilyOverride(style, "replyFontFamily", "");
+  assert.deepEqual(Object.fromEntries(properties), { "--font-sans": legacy, "--font-mono": code });
 });

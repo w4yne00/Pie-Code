@@ -29,6 +29,7 @@ const collaboration = load("../electron/main/services/session-collaboration.ts",
   "../plugin-agent-complete": {},
 });
 const { registerSessionIpc } = load("../electron/main/ipc/session-ipc.ts", {
+  "../session-cleanup": load("../electron/main/session-cleanup.ts", {}),
   electron: { shell: {} },
   "node:fs": fs,
   "node:path": path,
@@ -99,6 +100,7 @@ function rendererApi(invoke) {
     },
   });
   const { api } = load("../src/lib/api.ts", {
+    "./sidebar-recent-sessions-settings.ts": load("../src/lib/sidebar-recent-sessions-settings.ts", {}),
     "@pi-desktop/shared": shared,
     "./composer-suggestion-message": load("../src/lib/composer-suggestion-message.ts", {}),
     "./plan-history": load("../src/lib/plan-history.ts", {}),

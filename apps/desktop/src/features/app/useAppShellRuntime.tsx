@@ -1,3 +1,4 @@
+import { applyFontFamilyOverride } from "../../lib/fonts";
 import { desktopFeatures } from "../../../product-features.ts";
 import {
   type AppMenuCommand,
@@ -607,16 +608,12 @@ export function useAppShellRuntime() {
     return () => mq.removeEventListener("change", onChange);
   }, [settings?.theme, pluginThemes]);
 
-  // Global UI font: the Settings picker stores a CSS `font-family` stack in
-  // `AppSettings.fontFamily`; absent means the built-in token stack.
   useEffect(() => {
-    const root = document.documentElement;
-    if (settings?.fontFamily) {
-      root.style.setProperty("--font-sans", settings.fontFamily);
-    } else {
-      root.style.removeProperty("--font-sans");
-    }
-  }, [settings?.fontFamily]);
+    const style = document.documentElement.style;
+    applyFontFamilyOverride(style, "fontFamily", settings?.fontFamily);
+    applyFontFamilyOverride(style, "replyFontFamily", settings?.replyFontFamily);
+    applyFontFamilyOverride(style, "codeFontFamily", settings?.codeFontFamily);
+  }, [settings?.fontFamily, settings?.replyFontFamily, settings?.codeFontFamily]);
 
   // Global type scale: Settings persists a multiplier in
   // `AppSettings.fontScale`; the `--text-*` ramp multiplies from `--font-scale`.

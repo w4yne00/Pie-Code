@@ -1,3 +1,4 @@
+import { normalizeRecentSessionsPreferences } from "../../../src/lib/sidebar-recent-sessions-settings.ts";
 import {
   ErrorCodes as SharedErrorCodes,
   SESSION_THINKING_LEVELS,
@@ -194,6 +195,7 @@ export function createProviderCatalogRuntime({
       autoCollapseThinking:
         (value as T & { autoCollapseThinking?: unknown }).autoCollapseThinking !== false,
       radialMenu: normalizeRadialMenuPreferences(value.radialMenu),
+      ...normalizeRecentSessionsPreferences(value),
       ...(Object.prototype.hasOwnProperty.call(value, "sidebarModules")
         ? {
             sidebarModules: normalizeSidebarModulePreferences(
