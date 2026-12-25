@@ -280,7 +280,10 @@ type ToolBudgetHealth = {
   user-provided context. `{ path, content }` remains supported for legacy
   callers and returns a memory record without structured entries.
 - `project.groups.list` — returns one host-owned logical group per named
-  project. Existing path-only records are compatibility `legacy` groups.
+  project. The group ID and name remain paired with the stored root even
+  when that directory now links to another project. Historical case aliases
+  without a separate project row may use the verified filesystem spelling.
+  Existing path-only records are compatibility `legacy` groups.
 - `project.group.create({ name, folders })` — validates the display name and
   local directories, stores the ordered roots, and returns the new group
   without changing the active workspace. A non-legacy root cannot belong to a

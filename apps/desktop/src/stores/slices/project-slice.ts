@@ -286,6 +286,26 @@ export function createProjectSlice({
   } | undefined;
   const removingProjectKeys = new Set<string>();
 
+  function warnAfterRemoval(error: unknown) {
+    get().showToast(error instanceof Error ? error.message : String(error), { variant: "warning" });
+  }
+
+  function clearLocalWorkspace(preserveConversation: boolean) {
+    if (!preserveConversation) get().resetWorkPanelContext();
+    set({
+      workspace: null,
+      activeProjectPath: undefined,
+      ...(preserveConversation
+        ? {}
+        : {
+            ...clearSessionPanes(),
+            activeSessionId: undefined,
+            messages: [],
+            isRunning: false,
+          }),
+    });
+  }
+
   async function restoreHostWorkspace() {
     const path = get().workspace?.path;
     const key = normalizeProjectPath(path);
@@ -437,13 +457,24 @@ export function createProjectSlice({
             // Deletion already committed. A missing retained folder must not
             // leave the desktop bound to the removed project.
             if (!removingProjectKeys.has(key)) throw error;
+            warnAfterRemoval(error);
           }
-          if (removingProjectKeys.has(key) && runtime.navigationIntentIsCurrent(intent) &&
-              normalizeProjectPath(get().activeProjectPath) === key) {
+        }
+        const deleting = removingProjectKeys.has(key);
+        const stillActive = () => runtime.navigationIntentIsCurrent(intent) &&
+          normalizeProjectPath(get().activeProjectPath) === key;
+        if (!fallbackPath || (deleting && stillActive())) {
+          try {
             await get().clearProject({ navigationIntent: intent });
+          } catch (error) {
+            if (!deleting) throw error;
+            // Main already attempted to clear the removed workspace. Drop a
+            // stale local binding only if no newer navigation has taken over.
+            if (stillActive()) {
+              clearLocalWorkspace(false);
+            }
+            warnAfterRemoval(error);
           }
-        } else {
-          await get().clearProject({ navigationIntent: intent });
         }
         if (!runtime.navigationIntentIsCurrent(intent)) return;
       }
@@ -505,19 +536,7 @@ export function createProjectSlice({
       const intent = opts?.navigationIntent ?? runtime.beginNavigationIntent();
       const selecting = runtime.isSessionSelectionForIntent(intent);
       const committed = await changeWorkspace(intent, api.clearProject, (_, preserveConversation) => {
-        if (!preserveConversation) get().resetWorkPanelContext();
-        set({
-          workspace: null,
-          activeProjectPath: undefined,
-          ...(preserveConversation
-            ? {}
-            : {
-                ...clearSessionPanes(),
-                activeSessionId: undefined,
-                messages: [],
-                isRunning: false,
-              }),
-        });
+        clearLocalWorkspace(preserveConversation);
         persistCurrentSidebar(get);
         return true;
       });
@@ -577,10 +596,7 @@ export function createProjectSlice({
         const active = get().activeProjectPath;
         if (active && matches(active)) await get().closeProjectPath(active);
         persistCurrentSidebar(get);
-        await get().refreshSessions().catch((error) => {
-          // The Host has already committed. Report the inventory failure separately.
-          get().showToast(String(error), { variant: "warning" });
-        });
+        await get().refreshSessions().catch(warnAfterRemoval);
       } finally {
         for (const removed of keys) removingProjectKeys.delete(removed);
       }

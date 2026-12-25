@@ -1,58 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { stripTypeScriptTypes } from "node:module";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
-import { ErrorCodes, err, ok } from "../../../packages/shared/src/errors.ts";
-import { IPC } from "../../../packages/shared/src/protocol.ts";
+import { ErrorCodes } from "../../../packages/shared/src/errors.ts";
 import { normalizeProjectPath, sessionMatchesProject } from "../src/lib/sidebar-session-groups.ts";
-
-// Exercise the menu, confirm, store, API and IPC callbacks without mounting
-// Electron. The bridge below passes Host errors through the production wrapper.
-const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
-function between(source, start, end) {
-  const from = source.indexOf(start);
-  const to = source.indexOf(end, from + start.length);
-  assert.ok(from >= 0 && to > from, start);
-  return source.slice(from + start.length, to);
-}
-function expression(code, scope) {
-  const js = stripTypeScriptTypes(`const value = (${code});`);
-  return new Function(...Object.keys(scope), `${js}\nreturn value;`)(...Object.values(scope));
-}
-
-const dialog = read("../src/components/ProjectDeleteDialog.tsx");
-const slice = read("../src/stores/slices/project-slice.ts");
-const api = read("../src/lib/api.ts");
-const workspace = read("../electron/main/ipc/workspace-ipc.ts");
-const register = read("../electron/main/ipc/register.ts");
-const wrap = expression("function wrap" + between(register, "function wrap", "\n}").trimEnd() + "\n}", {
-  err, ok, ErrorCodes,
-});
-
-function connect(host, state) {
-  const remove = expression(between(workspace, "handle(IPC.invoke.projectRemove, ", "\n  });") + "\n}", {
-    host, resolve, ErrorCodes, currentWorkspacePath: () => null,
-  });
-  const bridge = (channel, input) => {
-    assert.equal(channel, IPC.invoke.projectRemove);
-    return wrap(() => remove(input));
-  };
-  const invoke = expression("async function invoke" + between(api, "async function invoke", "\n}") + "\n}", {
-    window: { piDesktop: { invoke: bridge } }, guardRemoteInvocation() {},
-  });
-  const removeProject = expression(between(api, "  removeProject: ", ",\n  setProject:"), { invoke, IPC });
-  const create = expression(slice.slice(slice.indexOf("function createProjectSlice(")), {
-    api: { removeProject }, normalizeProjectPath, removeRecentProject() {},
-  });
-  return create({
-    get: () => state,
-    set: (update) => Object.assign(state, update(state)),
-    runtime: { queueWorkspaceAlignment: (fn) => fn() },
-    persistCurrentSidebar() {},
-  }).deleteProject;
-}
+import { between, connect, dialog, expression, read } from "./helpers/project-delete-entry.mjs";
 
 // With PI_DESKTOP_HOST_BIN set, run the same callbacks against a disposable
 // native profile. Keep an independent SQLite snapshot across the request.

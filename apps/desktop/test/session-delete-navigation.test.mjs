@@ -3,6 +3,7 @@ import { register } from "node:module";
 import test from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
 import { IPC } from "@pi-desktop/shared";
+import { confirmRemoval } from "./helpers/project-delete-entry.mjs";
 
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const { useAppStore: store } = await import("../src/stores/app-store.ts");
@@ -631,6 +632,9 @@ test("a rejected project preflight leaves the desktop untouched", async (t) => {
   const before = get();
   await assert.rejects(get().deleteProject("/busy"), /Preflight failed/);
   assert.equal(get(), before);
+  const outcome = await confirmRemoval({ path: "/busy" }, [], get().deleteProject);
+  assert.deepEqual(outcome, { deleted: false, failure: "Preflight failed" });
+  assert.equal(get(), before);
 });
 
 test("a failed refresh after committed removal does not report a failed deletion", async t => {
@@ -641,4 +645,78 @@ test("a failed refresh after committed removal does not report a failed deletion
   await get().deleteProject("/gone");
   assert.equal(get().sessions.length, 0);
   assert.deepEqual(get().openProjectPaths, []);
+});
+
+for (const scenario of ["clear", "onboarding", "fallback", "fallback-and-clear"]) {
+  test("committed project deletion survives failed " + scenario, async t => {
+    const active = session("selected", { projectPath: "/gone" });
+    const warnings = [];
+    const fallback = scenario.startsWith("fallback");
+    let refreshed = false;
+    setup(t, [active], active, {
+      [IPC.invoke.projectRemove]: (_, ipc) => {
+        ipc.remove(active.id);
+        return ok({ removed: true, removedPath: "/gone", sessionsRemoved: 1 });
+      },
+      [IPC.invoke.projectSet]: () => error("Fallback unavailable"),
+      [IPC.invoke.projectClear]: () => scenario.endsWith("clear") ? error("Clear unavailable") : ok({}),
+      [IPC.invoke.appGetOnboarding]: () => scenario === "onboarding" ? error("Onboarding unavailable") : ok({}),
+      [IPC.invoke.sessionList]: () => { refreshed = true; return ok({ sessions: [] }); },
+    }, {
+      activeProjectPath: "/gone", workspace: { path: "/gone", name: "Selected" },
+      openProjectPaths: fallback ? ["/missing", "/gone"] : ["/gone"],
+      showToast(message, options) { warnings.push([message, options.variant]); },
+    });
+    const outcome = await confirmRemoval({ path: "/gone" }, [], get().deleteProject);
+    assert.deepEqual(outcome, { deleted: true, failure: undefined });
+    assert.equal(get().workspace, null);
+    assert.equal(get().activeProjectPath, undefined);
+    assert.equal(get().activeSessionId, undefined);
+    assert.deepEqual(get().messages, []);
+    assert.deepEqual(get().openProjectPaths, fallback ? ["/missing"] : []);
+    assert.equal(refreshed, true);
+    assert.deepEqual(warnings, [
+      ...(fallback ? [["Fallback unavailable", "warning"]] : []),
+      ...(scenario.endsWith("clear") ? [["Clear unavailable", "warning"]] : []),
+      ...(scenario === "onboarding" ? [["Onboarding unavailable", "warning"]] : []),
+    ]);
+  });
+}
+
+test("ordinary workspace close still rejects a failed clear", async t => {
+  const active = session("active", { projectPath: "/active" });
+  setup(t, [active], active, {
+    [IPC.invoke.projectClear]: () => error("Clear unavailable"),
+  }, { activeProjectPath: "/active", workspace: { path: "/active" }, openProjectPaths: ["/active"] });
+  await assert.rejects(get().closeProjectPath("/active"), /Clear unavailable/);
+  assert.equal(get().workspace.path, "/active");
+  assert.deepEqual(get().openProjectPaths, ["/active"]);
+});
+
+test("late onboarding failure after deletion preserves the new workspace", { timeout: 5000 }, async t => {
+  const active = session("gone", { projectPath: "/gone" });
+  const ready = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  const warnings = [];
+  setup(t, [active], active, {
+    [IPC.invoke.projectRemove]: (_, ipc) => {
+      ipc.remove(active.id);
+      return ok({ removed: true, removedPath: "/gone", sessionsRemoved: 1 });
+    },
+    [IPC.invoke.projectClear]: () => ok({}),
+    [IPC.invoke.projectSet]: (path) => ok({ workspace: { path, name: "New" } }),
+    [IPC.invoke.appGetOnboarding]: () => { ready.resolve(); return pending.promise; },
+  }, {
+    activeProjectPath: "/gone", workspace: { path: "/gone" }, openProjectPaths: ["/gone"],
+    showToast(message, options) { warnings.push([message, options.variant]); },
+  });
+  const deleting = get().deleteProject("/gone");
+  await ready.promise;
+  await get().activateProject("/new");
+  pending.resolve(error("Late onboarding failure"));
+  await deleting;
+  assert.deepEqual(warnings, [["Late onboarding failure", "warning"]]);
+  assert.equal(get().workspace.path, "/new");
+  assert.equal(get().activeProjectPath, "/new");
+  assert.deepEqual(get().openProjectPaths, ["/new"]);
 });

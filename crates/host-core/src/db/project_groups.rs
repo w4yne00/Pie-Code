@@ -214,6 +214,28 @@ impl Database {
             .find(|group| group.id == id))
     }
 
+    // Keep a group's stored identity when a directory becomes a link.
+    // Only a proven case alias without its own project row may follow the
+    // filesystem spelling, matching project path reconciliation.
+    fn group_path(&self, raw: &str) -> Result<Option<String>> {
+        let Some(path) = normalize_project_path(raw) else {
+            return Ok(None);
+        };
+        if let Some(canonical) = canonical_project_path(&path) {
+            if path != canonical && path.to_uppercase() == canonical.to_uppercase() {
+                let has_row: bool = self.conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM projects WHERE path=?1)",
+                    [&path],
+                    |row| row.get(0),
+                )?;
+                if !has_row {
+                    return Ok(Some(canonical));
+                }
+            }
+        }
+        Ok(Some(path))
+    }
+
     pub fn list_project_groups(&self) -> Result<Vec<ProjectGroupRecord>> {
         let projects = self.list_projects()?;
         let stored = self.stored_project_groups()?;
@@ -222,14 +244,15 @@ impl Database {
 
         for mut group in stored {
             for root in &mut group.roots {
-                let path = canonical_project_path(&root.path)
+                let path = self
+                    .group_path(&root.path)?
                     .ok_or_else(|| anyhow!("project group root path must not be blank"))?;
                 root.path = path.clone();
                 used_paths.insert(path);
             }
             group.primary_path = group.roots[0].path.clone();
             for path in &group.detached_paths {
-                if let Some(path) = canonical_project_path(path) {
+                if let Some(path) = self.group_path(path)? {
                     used_paths.insert(path);
                 }
             }
@@ -614,21 +637,25 @@ impl Database {
 
     /// Use persisted roots, not the live filesystem projection of the group.
     pub(crate) fn detach_stored_root(&self, path: &str) -> Result<Option<ProjectGroupRecord>> {
-        let Some(current) = self.stored_project_groups()?.into_iter().find(|group| {
-            group
-                .roots
-                .iter()
-                .any(|root| normalize_project_path(&root.path).as_deref() == Some(path))
-        }) else {
+        let mut owner = None;
+        let folded = path.to_uppercase();
+        'groups: for group in self.stored_project_groups()? {
+            for root in &group.roots {
+                let Some(stored) = normalize_project_path(&root.path) else {
+                    continue;
+                };
+                if stored == path
+                    || (stored.to_uppercase() == folded
+                        && self.group_path(&stored)?.as_deref() == Some(path))
+                {
+                    let removed = root.path.clone();
+                    owner = Some((group, removed));
+                    break 'groups;
+                }
+            }
+        }
+        let Some((current, removed)) = owner else {
             return Ok(None);
-        };
-        let Some(removed) = current
-            .roots
-            .iter()
-            .find(|root| normalize_project_path(&root.path).as_deref() == Some(path))
-            .map(|root| root.path.clone())
-        else {
-            return Ok(Some(current));
         };
         let remaining: Vec<String> = current
             .roots
