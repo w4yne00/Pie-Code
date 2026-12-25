@@ -81,6 +81,7 @@ def main():
                        for sid in (first, second, unrelated)}
         database = profile / "pi.sqlite"
         with closing(sqlite3.connect(database)) as conn:
+            current_version = conn.execute("PRAGMA user_version").fetchone()[0]
             canonical_id, canonical = conn.execute("SELECT id,path FROM projects WHERE id=(SELECT project_id FROM sessions WHERE id=?)", (second,)).fetchone()
             assert canonical != alias, (canonical, alias)
             conn.execute("INSERT INTO projects(path,name,created_at,last_opened_at) VALUES(?,?,1,1)", (alias, "Alias"))
@@ -100,7 +101,17 @@ def main():
             if args.expect_bug:
                 assert len(matching) == 2, matching
             else:
-                assert version == 28, version
+                # The Host continues beyond the path migration in this launch.
+                assert version == current_version and version >= 28, version
+                if version > 28:
+                    migrated = database.with_suffix(".sqlite.v28.bak")
+                    assert migrated.is_file(), "Missing post-reconciliation backup"
+                    with closing(sqlite3.connect(migrated)) as conn:
+                        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+                        migrated_owners = dict(conn.execute(
+                            "SELECT id,project_id FROM sessions WHERE id IN (?,?)", (first, second)))
+                    assert migrated_owners == owners, migrated_owners
+                print("Verified v28 alias ownership and final schema", version, flush=True)
                 backup = database.with_suffix(".sqlite.v27.bak")
                 assert backup.exists(), "The schema upgrade did not create its backup"
                 with closing(sqlite3.connect(backup)) as conn:

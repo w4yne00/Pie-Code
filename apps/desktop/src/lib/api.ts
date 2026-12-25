@@ -1189,7 +1189,7 @@ export const api = {
     invoke<{ ok: boolean }>(IPC.invoke.clipboardRecordPaste, { text }),
   clearProject: () => invoke(IPC.invoke.projectClear),
   removeProject: (path: string) =>
-    invoke<{ removed: boolean; sessionsRemoved: number }>(
+    invoke<{ removed: boolean; sessionsRemoved: number; removedPath?: string }>(
       IPC.invoke.projectRemove,
       { path },
     ),

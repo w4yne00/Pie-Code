@@ -15,6 +15,36 @@ pub(super) fn migrate(conn: &Connection, path: &Path, from: i64) -> Result<()> {
     })
 }
 
+/// Uppercase equality only identifies candidates. Even a case-only change
+/// can cross a redirected root or ancestor. Require ordinary directories
+/// along the differing part of the stored spelling before merging owners.
+pub(super) fn same_project_spelling(stored: &str, canonical: &str) -> bool {
+    if stored == canonical {
+        return true;
+    }
+    if stored.to_uppercase() != canonical.to_uppercase() {
+        return false;
+    }
+    let target = Path::new(canonical);
+    Path::new(stored)
+        .ancestors()
+        .take_while(|part| !target.starts_with(part))
+        .all(|part| {
+            let Ok(metadata) = part.symlink_metadata() else {
+                return false;
+            };
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+                if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    return false;
+                }
+            }
+            metadata.is_dir() && !metadata.is_symlink()
+        })
+}
+
 /// Resolve actual filesystem identities, not a platform-wide lowercase guess:
 /// Windows directories and macOS volumes can both be case-sensitive.
 pub(super) fn reconcile_project_paths(conn: &Connection, target: Option<&str>) -> Result<()> {
@@ -52,8 +82,7 @@ pub(super) fn reconcile_project_paths(conn: &Connection, target: Option<&str>) -
             continue;
         }
         if let Some(canonical) = canonical_project_path(&path) {
-            // A retargeted symlink must not redirect an old project's ownership.
-            if normalized.to_uppercase() != canonical.to_uppercase() {
+            if !same_project_spelling(&normalized, &canonical) {
                 continue;
             }
             if target.is_none_or(|target| target == canonical) {
@@ -395,6 +424,15 @@ impl Database {
         let Some(path) = normalize_project_path(raw) else {
             return Ok(None);
         };
+        // A stored spelling is authoritative even after a directory is replaced
+        // with a symlink to a different durable project.
+        if self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE path=?1)",
+            [&path],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Ok(Some(path));
+        }
         let target = canonical_project_path(raw);
         if let Some(target) = target.as_deref() {
             reconcile_project_paths(&self.conn, Some(target))?;

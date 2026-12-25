@@ -463,6 +463,21 @@ impl Database {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// A tombstoned session can retain an obsolete running turn. It still
+    /// needs file cleanup, but cannot own live work during project removal.
+    pub(crate) fn project_has_running_turn(&self, stored_path: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM projects p
+                JOIN sessions s ON s.project_id = p.id
+                JOIN turns t ON t.session_id = s.id
+                WHERE p.path = ?1 AND s.deleted_at IS NULL AND t.status = 'running'
+             )",
+            params![stored_path],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Session ids attached to a project row, including sessions already
     /// marked deleted. Callers delete each session so its transcript files follow.
     pub fn project_session_ids(&self, path: &str) -> Result<Vec<String>> {
@@ -516,10 +531,14 @@ impl Database {
 
     /// Drop the durable memory entry for a project path. A missing entry is
     /// ignored so removing a project stays idempotent.
+    pub(crate) fn delete_stored_project_memory(&self, path: &str) -> Result<()> {
+        self.kv_delete(PROJECT_MEMORY_NAMESPACE, path)
+    }
+
     pub fn delete_project_memory(&self, path: &str) -> Result<()> {
         let path = canonical_project_path(path)
             .ok_or_else(|| anyhow!("project path must not be blank"))?;
-        self.kv_delete(PROJECT_MEMORY_NAMESPACE, &path)
+        self.delete_stored_project_memory(&path)
     }
 
     pub fn set_project_memory(&self, path: &str, content: &str) -> Result<ProjectMemoryRecord> {

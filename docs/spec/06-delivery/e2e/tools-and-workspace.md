@@ -26,8 +26,10 @@ journeys cover successful reads, saves and directory browsing.
 - Create a temporary profile, real `Alpha` directory, two conversations with
   transcript bytes, and an unrelated project/conversation. Seed the historical
   lowercase project row and move one conversation to it while the Host is stopped.
-- Restart: require schema v28 and a v27 backup retaining both original owners,
-  one project, both conversations owned by it, and both
+- Restart: require the current Host schema and a v27 backup retaining both
+  original owners. Verify the unified owners at v28 (in the v28 backup when
+  later migrations run) and after upgrade. Require one project, both
+  conversations owned by it, and both
   transcripts preserved. Delete by the lowercase spelling: require both owned
   conversations/files removed, no reappearing alias row, and the unrelated
   conversation and physical project directory preserved.
@@ -1828,53 +1830,72 @@ journeys cover successful reads, saves and directory browsing.
   preference. Other projects' sessions and transcripts are untouched. If the
   deleted project was active, the workspace falls back to another open project
   or Temporary, and the next launch does not reopen its path. A project whose
-  folder was moved or deleted on disk is still removable. Deleting C is refused
-  with a message and leaves the group unchanged; an unknown host path is removed
-  from the archive and sidebar without a missing-project error. Deleting D
-  while its task runs opens the same dialog with the running sessions named and
-  a stop-and-delete confirm label; cancelling leaves it and its task untouched,
-  while confirming stops exactly those turns before deleting D (see
-  E2E-PROJECT-delete-running-sessions-are-named-and-stopped).
+  folder was moved or deleted on disk is still removable. Repeat through
+  a symlink and with a missing fallback tab. The stored path and requested
+  alias disappear and Temporary opens if the fallback fails. Deleting C removes
+  only its selected root, promotes the remaining root and never counts or stops
+  sibling tasks. A soft-deleted session with a stale running turn does not
+  block removal. A live turn, admitted scheduled run or failed group lookup at
+  Host preflight leaves rows, membership, transcripts and desktop state intact.
+  Both confirmations count hidden archived and scheduled sessions owned by
+  the selected root. Replace A with a symlink to B, then reload the group
+  list. Check A's ID, name, indexed path, confirmation and removal request.
+  Repeat with a legacy B and a named B with live work, through both menus.
+  B keeps its sessions, tasks, group, instructions, memory and source files.
+  Repeat with distinct roots whose uppercase spellings match, redirecting
+  the root or its parent. Compare project owners before and after both list
+  calls, then verify deletion or running-task refusal. Hold the removal RPC
+  while requesting a new workspace. On completion neither automatic fallback
+  nor clearing may supersede the queued switch, even if that switch fails.
+  Inject a late database failure and verify rollback including scratch files.
+  After commit, failed fallback, workspace clearing, onboarding or inventory
+  refresh must warn separately without reporting a failed deletion or
+  retaining the removed workspace. Do not overwrite a newer navigation.
+  An unknown host path is removed from the archive and sidebar without a
+  missing-project error. For D, follow E2E-PROJECT-delete-preserves-live-work.
 - **Specs linked**: `03-runtime/06-host-rpc-protocol.md` §Projects,
   `03-runtime/04-data-storage.md`, `04-ux/08-component-spec.md` §3.9, ADR 0251
 - **Acceptance criterion**: D (workspace), F (persistence), Quality
 - **Milestone**: M6+
 - **Status**: Partially automated — `pnpm test:e2e` covers the host contract
   (project row, owned sessions, on-disk transcripts and scratch, project
-  memory, isolation from other projects, the running-task refusal, the
-  group-root refusal, and the idempotent unknown path), and
+  memory, isolation from other projects, the running-task refusal and the
+  idempotent unknown path). Host unit tests cover root detachment and promotion.
+  The suite
   `pnpm test:e2e:boot` round-trips `pi-desktop/project/remove` through the
   sandboxed preload; the Settings archive → dialog → sidebar journey remains
   Draft
 
-## E2E-PROJECT-delete-running-sessions-are-named-and-stopped
+## E2E-PROJECT-delete-preserves-live-work
 
-- **Preconditions**: a durable project D with one session whose turn is still
-  streaming, reachable both from the sidebar project menu and from Settings →
-  Project archive.
-- **Steps**: from each surface, open D's row menu and choose Delete project
-  without stopping the turn. Expect the confirmation dialog with a
-  running-session line and a stop-and-delete confirm label; press Cancel and
-  expect nothing to change. Open the dialog again and confirm.
-- **Expected**: the menu never replaces the dialog with a bare warning, so the
-  action stays reachable while a task runs. The dialog keeps naming the
-  project, its session count, and the untouched folder; while a turn is live it
-  also names how many sessions are still running, its confirm button reads as
-  stopping them, and that line joins the dialog's `aria-describedby` only while
-  it is rendered. Cancelling deletes nothing and leaves the turn streaming.
-  Confirming stops exactly the listed sessions and only then removes the
-  project, its sessions, their transcripts, and its durable memory, leaving the
-  folder on disk. A turn that starts between the dialog opening and the
-  confirmation is still refused by the host, and the dialog reports that
-  refusal with `project.deleteRunningBlocked` while removing nothing.
+- **Preconditions**: Create two roots in one temporary project group. Keep a
+  turn running on the sibling root. Record sessions, transcripts, task runs,
+  group membership, sidebar state and workspace file contents.
+- **Steps**: From both Settings → Project archive and the sidebar, choose Delete
+  project for the selected root. Cancel, reopen and explicitly confirm. Repeat
+  with a live ordinary turn, a scheduled run admitted before its first turn,
+  a turn started after opening the dialog, and an invalid persisted group
+  that fails Host preflight. Finally retry with only the sibling busy.
+- **Expected**: The dialog shows the selected project, session count, known
+  running count and folder retention notice. Its running line participates in
+  `aria-describedby` only when visible. Cancel, X, Escape and backdrop dismissal
+  send no removal or abort. Confirm sends one `projects.remove` and never
+  aborts a session. The Host rejects live work with `CONFLICT`, displayed as
+  `project.deleteRunningBlocked`. Other preflight errors retain their message.
+  Rejection keeps the dialog open and preserves all recorded data. No automatic
+  retry occurs. With only the sibling busy, explicit removal succeeds for the
+  selected root alone. Sibling work continues and both folders remain intact.
 - **Specs linked**: `03-runtime/06-host-rpc-protocol.md` §Projects,
-  `04-ux/08-component-spec.md` §3.9, ADR 0251, D421, D431
+  `04-ux/08-component-spec.md` §3.9, ADR 0251, D431 as amended for #94
 - **Acceptance criterion**: D (workspace), Quality
 - **Milestone**: M6+
-- **Status**: Partially automated — `apps/desktop/test/project-delete.test.mjs`
-  checks that both menu handlers always open the confirmation dialog without
-  deleting, and that X/Cancel only dismiss while the confirm handler owns the
-  delete call; the rendered Settings/sidebar journey remains Draft
+- **Status**: Partially automated. `apps/desktop/test/project-delete.test.mjs`
+  covers dialog wiring. `apps/desktop/test/project-delete-preflight.test.mjs`
+  exercises both entry points through the IPC boundary. After building shared
+  and host-core, set `PI_DESKTOP_HOST_BIN` to the candidate binary to run
+  the same test with a temporary native profile and SQLite snapshots. Without
+  that variable it uses a Host fixture. Rendered interaction still needs
+  desktop verification.
 
 ## E2E-123: asktool renders rich options, reminds the user, and returns answers
 

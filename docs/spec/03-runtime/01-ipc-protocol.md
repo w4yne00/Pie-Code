@@ -90,6 +90,7 @@ Examples:
 - `pi-desktop/agent/askTool/resolve`
 - `pi-desktop/session/list`
 - `pi-desktop/project/open`
+- `pi-desktop/project/remove`
 - `pi-desktop/project/pickFolders`
 - `pi-desktop/project/clone`
 - `pi-desktop/project/cloneCheckout`
@@ -106,6 +107,11 @@ Examples:
 - `pi-desktop/session/usageCost`
 
 ## 3.1 Logical project groups
+
+`project/remove({ path })` targets one root. The response carries
+`{ removed, sessionsRemoved, removedPath? }`. When the Host confirms removal,
+Main and the renderer clear both the requested spelling and the returned stored
+path. Older Hosts can omit the latter. No related root is implicitly selected.
 
 A project group is the ChatGPT-style project container used by the renderer.
 The host owns its id, display name, ordered roots, primary root, shared memory,

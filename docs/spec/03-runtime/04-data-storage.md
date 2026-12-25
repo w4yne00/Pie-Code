@@ -16,6 +16,9 @@ become available after startup. Missing directories retain their normalized
 spelling until resolution proves an alias. Do not lowercase all Windows/macOS
 paths: case-sensitive directories/volumes remain distinct, remote project ids
 are opaque, and a retargeted symlink must not redirect stored ownership.
+Even when two paths uppercase to the same string, a link at the root or
+in a differing ancestor is not proof of a case alias. Preserve both owners
+if the differing components cannot be verified as ordinary directories.
 After reconciliation, removal prefers an exact stored path before filesystem
 canonicalization. Existing busy checks and permanent-deletion confirmation apply
 to the resulting unified project and all of its sessions.
@@ -1628,7 +1631,7 @@ is the source of truth, the index is derived and self-healing.
 | revision switch | append a full `revision` line for the live branch's own variant (it is about to leave the transcript, so its reference is materialized), read the target branch, atomic transcript rewrite keeping checkpoints whose anchors survive | flip `is_active`, rebuild index rows carrying each surviving message's owning `turn_id`, reset `last_seq` |
 | import | write transcript file | one tx per session: session row + index rows; on failure the file is removed |
 | session delete | remove both session files after row delete | `DELETE FROM sessions` (cascades); Electron main drops that session's outbox entries (D318) |
-| project delete (`projects.remove`) | remove each owned session's files after its row delete | one tx per session (`DELETE FROM sessions`, cascades) plus the project row and its `projectMemory` kv entry; the project folder on disk is never touched |
+| project delete (`projects.remove`) | remove each owned session's files after commit | one transaction for group changes, schedule pauses, session rows and cascades, the project row and its `projectMemory` kv entry; the project folder on disk is never touched |
 | orphaned session restore (boot / `session.appendMessage`, D318) | leave the live JSONL in place | reinsert the missing `sessions` row and rebuild index rows from the file; if the file is also gone, append inserts a stub row under the existing id so the outbox can drain |
 
 Rules: user message durable (fsync'd file line) before the turn starts;

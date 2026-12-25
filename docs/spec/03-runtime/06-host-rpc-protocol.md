@@ -259,15 +259,19 @@ type ToolBudgetHealth = {
   and review files and the project's durable memory, and never touching the
   project folder on disk. The successful result carries the exact removed ids
   as `removedSessionIds` so Electron Main can release transient Agent Host
-  state for those sessions without a list/delete race. Idempotent: an unknown
-  path returns
-  `{ removed: false, sessionsRemoved: 0, removedSessionIds: [] }`. If the path belongs to a stored
+  state for those sessions without a list/delete race. `removedPath` identifies
+  the stored spelling for alias cleanup when `removed` is true. An unknown
+  path returns `removed: false`, zero sessions and an empty ID list. If the path belongs to a stored
   project group, deletion detaches that root in the same flow; deleting the
   primary promotes the first remaining root, and deleting the last root also
   removes the group record. The call is refused (1008 / `CONFLICT`) while any
-  attached session has a running turn, before changing group membership, so a
+  non-deleted session has a running turn or a bound scheduled run is active.
+  Tombstoned sessions still receive file cleanup. Failed preflight rolls back
+  path reconciliation before changing group membership, so a
   live turn never loses the transcript it is writing and a rejected delete
-  leaves the project group unchanged.
+  leaves the project group unchanged. A stored path takes precedence over a
+  retargeted symlink. Group membership, scheduled pauses, session rows, memory
+  and project deletion commit together before any transcript cleanup.
 - `project.memory.get({ path })` — returns the durable memory for the canonical
   project path, or an empty record when no memory has been saved
 - `project.memory.set({ path, entries })` — normalizes and stores visual memory
@@ -276,7 +280,10 @@ type ToolBudgetHealth = {
   user-provided context. `{ path, content }` remains supported for legacy
   callers and returns a memory record without structured entries.
 - `project.groups.list` — returns one host-owned logical group per named
-  project. Existing path-only records are compatibility `legacy` groups.
+  project. The group ID and name remain paired with the stored root even
+  when that directory now links to another project. Historical case aliases
+  without a separate project row may use the verified filesystem spelling.
+  Existing path-only records are compatibility `legacy` groups.
 - `project.group.create({ name, folders })` — validates the display name and
   local directories, stores the ordered roots, and returns the new group
   without changing the active workspace. A non-legacy root cannot belong to a

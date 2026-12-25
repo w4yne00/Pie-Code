@@ -286,6 +286,26 @@ export function createProjectSlice({
   } | undefined;
   const removingProjectKeys = new Set<string>();
 
+  function warnAfterRemoval(error: unknown) {
+    get().showToast(error instanceof Error ? error.message : String(error), { variant: "warning" });
+  }
+
+  function clearLocalWorkspace(preserveConversation: boolean) {
+    if (!preserveConversation) get().resetWorkPanelContext();
+    set({
+      workspace: null,
+      activeProjectPath: undefined,
+      ...(preserveConversation
+        ? {}
+        : {
+            ...clearSessionPanes(),
+            activeSessionId: undefined,
+            messages: [],
+            isRunning: false,
+          }),
+    });
+  }
+
   async function restoreHostWorkspace() {
     const path = get().workspace?.path;
     const key = normalizeProjectPath(path);
@@ -431,9 +451,30 @@ export function createProjectSlice({
       if (isActive) {
         const fallbackPath = nextPaths[nextPaths.length - 1];
         if (fallbackPath) {
-          await get().activateProject(fallbackPath, { navigationIntent: intent });
-        } else {
-          await get().clearProject({ navigationIntent: intent });
+          try {
+            await get().activateProject(fallbackPath, { navigationIntent: intent });
+          } catch (error) {
+            // Deletion already committed. A missing retained folder must not
+            // leave the desktop bound to the removed project.
+            if (!removingProjectKeys.has(key)) throw error;
+            warnAfterRemoval(error);
+          }
+        }
+        const deleting = removingProjectKeys.has(key);
+        const stillActive = () => runtime.navigationIntentIsCurrent(intent) &&
+          normalizeProjectPath(get().activeProjectPath) === key;
+        if (!fallbackPath || (deleting && stillActive())) {
+          try {
+            await get().clearProject({ navigationIntent: intent });
+          } catch (error) {
+            if (!deleting) throw error;
+            // Main already attempted to clear the removed workspace. Drop a
+            // stale local binding only if no newer navigation has taken over.
+            if (stillActive()) {
+              clearLocalWorkspace(false);
+            }
+            warnAfterRemoval(error);
+          }
         }
         if (!runtime.navigationIntentIsCurrent(intent)) return;
       }
@@ -495,19 +536,7 @@ export function createProjectSlice({
       const intent = opts?.navigationIntent ?? runtime.beginNavigationIntent();
       const selecting = runtime.isSessionSelectionForIntent(intent);
       const committed = await changeWorkspace(intent, api.clearProject, (_, preserveConversation) => {
-        if (!preserveConversation) get().resetWorkPanelContext();
-        set({
-          workspace: null,
-          activeProjectPath: undefined,
-          ...(preserveConversation
-            ? {}
-            : {
-                ...clearSessionPanes(),
-                activeSessionId: undefined,
-                messages: [],
-                isRunning: false,
-              }),
-        });
+        clearLocalWorkspace(preserveConversation);
         persistCurrentSidebar(get);
         return true;
       });
@@ -526,47 +555,59 @@ export function createProjectSlice({
     deleteProject: async (path) => {
       const key = normalizeProjectPath(path);
       if (!key) return;
-      const removedSessionIds = get()
-        .sessions.filter(
-          (session) => normalizeProjectPath(session.projectPath) === key,
-        )
-        .map((session) => session.id);
-      // A path the host has no durable row for is not a failure: the local
-      // records cleared below are the only thing that can keep such a row
-      // visible, so an already-removed project still leaves the desktop.
+      const intent = runtime.currentNavigationIntent();
+      const keys = new Set([key]);
+      const matches = (candidate?: string | null) =>
+        keys.has(normalizeProjectPath(candidate) ?? "");
+      // Unknown rows still need local cleanup. Only the Host can identify
+      // which durable path a symlink or other alias actually removed.
       await runtime.queueWorkspaceAlignment(async () => {
-        await api.removeProject(path);
-        removingProjectKeys.add(key);
-        if (normalizeProjectPath(provisionalWorkspace?.previous?.path) === key) {
-          provisionalWorkspace = undefined;
-        }
+        const result = await api.removeProject(path);
+        const stored = normalizeProjectPath(result.removedPath);
+        if (result.removed && stored) keys.add(stored);
+        for (const removed of keys) removingProjectKeys.add(removed);
+        if (matches(provisionalWorkspace?.previous?.path)) provisionalWorkspace = undefined;
       });
       try {
-        for (const id of removedSessionIds) {
-          clearLocalSessionState({ get, set, runtime, withoutRecordKey }, id);
+        for (const session of get().sessions) {
+          if (matches(session.projectPath)) {
+            clearLocalSessionState({ get, set, runtime, withoutRecordKey }, session.id);
+          }
         }
         set((state) => {
           const projectMeta = { ...state.projectMeta };
-          delete projectMeta[key];
           const fileManagerProjects = new Set(state.fileManagerProjects);
-          fileManagerProjects.delete(key);
-          return { projectMeta, fileManagerProjects };
+          for (const removed of keys) {
+            delete projectMeta[removed];
+            fileManagerProjects.delete(removed);
+          }
+          // Remove both spellings before choosing a fallback to avoid reopening an alias.
+          return {
+            projectMeta,
+            fileManagerProjects,
+            openProjectPaths: state.openProjectPaths.filter((item) => !matches(item)),
+            openProjects: state.openProjects.filter((item) => !matches(item.path)),
+          };
         });
         try {
-          removeRecentProject(path);
+          for (const removed of keys) removeRecentProject(removed);
         } catch {
           // Recent projects are a best-effort renderer cache.
         }
-        const isOpen =
-          normalizeProjectPath(get().activeProjectPath) === key ||
-          get().openProjectPaths.some(
-            (openPath) => normalizeProjectPath(openPath) === key,
-          );
-        if (isOpen) await get().closeProjectPath(path);
+        const active = get().activeProjectPath;
+        if (active && matches(active)) {
+          if (runtime.navigationIntentIsCurrent(intent)) {
+            await get().closeProjectPath(active);
+          } else {
+            // A newer navigation may still be queued behind removal. Release
+            // the deleted binding without starting a competing navigation.
+            clearLocalWorkspace(true);
+          }
+        }
         persistCurrentSidebar(get);
-        await get().refreshSessions();
+        await get().refreshSessions().catch(warnAfterRemoval);
       } finally {
-        removingProjectKeys.delete(key);
+        for (const removed of keys) removingProjectKeys.delete(removed);
       }
     },
 

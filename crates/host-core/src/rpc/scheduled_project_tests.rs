@@ -94,6 +94,7 @@ async fn admitted_scheduled_run_blocks_removal_before_a_turn_is_opened() {
     .unwrap_err();
     assert_eq!(rejected.data.unwrap()["errorCode"], "CONFLICT");
     let st = state.lock().await;
+    assert!(scheduled::automation::running(&st.db, task["id"].as_str().unwrap()).unwrap());
     assert!(
         sessions::get_session(&st.db, run["sessionId"].as_str().unwrap())
             .unwrap()
