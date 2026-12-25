@@ -36,7 +36,6 @@ import {
   groupArchiveRows,
   neighborPath,
   nextArchiveOpenPath,
-  sessionMatchesIndexProject,
   type ProjectIndexItem,
   type SessionIndexRecord,
   type SortMode,
@@ -85,13 +84,10 @@ export function ProjectsPage() {
     roots?: ProjectGroupRecord["roots"];
     legacy?: boolean;
   } | null>(null);
-  // `roots` rides along so the dialog can keep deriving the project's live
-  // running sessions while it is open, instead of a snapshot taken on click.
   const [deleteFor, setDeleteFor] = useState<{
     name: string;
     path: string;
     sessionCount: number;
-    roots: ProjectGroupRecord["roots"];
   } | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const [instructionsFor, setInstructionsFor] = useState<{
@@ -231,13 +227,17 @@ export function ProjectsPage() {
   };
 
   /** Always require the explicit confirmation dialog before deleting a project. */
-  const requestDeleteProject = (project: ProjectIndexItem, totalSessions: number) => {
+  const requestDeleteProject = (project: ProjectIndexItem) => {
+    // The archive aggregates a group, but projects.remove detaches just one root.
+    const key = normalizeProjectPath(project.path);
+    const totalSessions = sessions.filter(
+      (session) => normalizeProjectPath(session.projectPath) === key,
+    ).length;
     setMenuFor(null);
     setDeleteFor({
       name: project.name,
       path: project.path,
       sessionCount: totalSessions,
-      roots: project.roots,
     });
   };
 
@@ -284,9 +284,6 @@ export function ProjectsPage() {
     INITIAL_VISIBLE_SESSION_COUNT;
   const visibleSessions = displayedSessions.slice(0, visibleCount);
   const hiddenSessionCount = displayedSessions.length - visibleSessions.length;
-  const totalSessions = project
-    ? (sessionCounts.get(project.path) ?? selectedSessions.related.length)
-    : 0;
   const menuOpen = Boolean(project && menuFor === project.path);
   const selectedActive =
     project != null &&
@@ -592,7 +589,7 @@ export function ProjectsPage() {
                           role="menuitem"
                           className="danger"
                           data-action="delete-project"
-                          onClick={() => requestDeleteProject(project, totalSessions)}
+                          onClick={() => requestDeleteProject(project)}
                         >
                           <IconTrash size={14} />
                           {t("project.delete")}
@@ -689,7 +686,7 @@ export function ProjectsPage() {
           runningSessionIds={sessions
             .filter(
               (session) =>
-                sessionMatchesIndexProject(session, deleteFor) &&
+                normalizeProjectPath(session.projectPath) === normalizeProjectPath(deleteFor.path) &&
                 runningSessions[session.id] === true,
             )
             .map((session) => session.id)}

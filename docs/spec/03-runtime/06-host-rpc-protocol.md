@@ -259,13 +259,15 @@ type ToolBudgetHealth = {
   and review files and the project's durable memory, and never touching the
   project folder on disk. The successful result carries the exact removed ids
   as `removedSessionIds` so Electron Main can release transient Agent Host
-  state for those sessions without a list/delete race. Idempotent: an unknown
-  path returns
-  `{ removed: false, sessionsRemoved: 0, removedSessionIds: [] }`. If the path belongs to a stored
+  state for those sessions without a list/delete race. `removedPath` identifies
+  the stored spelling for alias cleanup when `removed` is true. An unknown
+  path returns `removed: false`, zero sessions and an empty ID list. If the path belongs to a stored
   project group, deletion detaches that root in the same flow; deleting the
   primary promotes the first remaining root, and deleting the last root also
   removes the group record. The call is refused (1008 / `CONFLICT`) while any
-  attached session has a running turn, before changing group membership, so a
+  non-deleted session has a running turn or a bound scheduled run is active.
+  Tombstoned sessions still receive file cleanup. Failed preflight rolls back
+  path reconciliation before changing group membership, so a
   live turn never loses the transcript it is writing and a rejected delete
   leaves the project group unchanged.
 - `project.memory.get({ path })` — returns the durable memory for the canonical

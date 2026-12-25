@@ -431,7 +431,17 @@ export function createProjectSlice({
       if (isActive) {
         const fallbackPath = nextPaths[nextPaths.length - 1];
         if (fallbackPath) {
-          await get().activateProject(fallbackPath, { navigationIntent: intent });
+          try {
+            await get().activateProject(fallbackPath, { navigationIntent: intent });
+          } catch (error) {
+            // Deletion already committed. A missing retained folder must not
+            // leave the desktop bound to the removed project.
+            if (!removingProjectKeys.has(key)) throw error;
+          }
+          if (removingProjectKeys.has(key) && runtime.navigationIntentIsCurrent(intent) &&
+              normalizeProjectPath(get().activeProjectPath) === key) {
+            await get().clearProject({ navigationIntent: intent });
+          }
         } else {
           await get().clearProject({ navigationIntent: intent });
         }
@@ -526,47 +536,50 @@ export function createProjectSlice({
     deleteProject: async (path) => {
       const key = normalizeProjectPath(path);
       if (!key) return;
-      const removedSessionIds = get()
-        .sessions.filter(
-          (session) => normalizeProjectPath(session.projectPath) === key,
-        )
-        .map((session) => session.id);
-      // A path the host has no durable row for is not a failure: the local
-      // records cleared below are the only thing that can keep such a row
-      // visible, so an already-removed project still leaves the desktop.
+      const keys = new Set([key]);
+      const matches = (candidate?: string | null) =>
+        keys.has(normalizeProjectPath(candidate) ?? "");
+      // Unknown rows still need local cleanup. Only the Host can identify
+      // which durable path a symlink or other alias actually removed.
       await runtime.queueWorkspaceAlignment(async () => {
-        await api.removeProject(path);
-        removingProjectKeys.add(key);
-        if (normalizeProjectPath(provisionalWorkspace?.previous?.path) === key) {
-          provisionalWorkspace = undefined;
-        }
+        const result = await api.removeProject(path);
+        const stored = normalizeProjectPath(result.removedPath);
+        if (result.removed && stored) keys.add(stored);
+        for (const removed of keys) removingProjectKeys.add(removed);
+        if (matches(provisionalWorkspace?.previous?.path)) provisionalWorkspace = undefined;
       });
       try {
-        for (const id of removedSessionIds) {
-          clearLocalSessionState({ get, set, runtime, withoutRecordKey }, id);
+        for (const session of get().sessions) {
+          if (matches(session.projectPath)) {
+            clearLocalSessionState({ get, set, runtime, withoutRecordKey }, session.id);
+          }
         }
         set((state) => {
           const projectMeta = { ...state.projectMeta };
-          delete projectMeta[key];
           const fileManagerProjects = new Set(state.fileManagerProjects);
-          fileManagerProjects.delete(key);
-          return { projectMeta, fileManagerProjects };
+          for (const removed of keys) {
+            delete projectMeta[removed];
+            fileManagerProjects.delete(removed);
+          }
+          // Remove both spellings before choosing a fallback to avoid reopening an alias.
+          return {
+            projectMeta,
+            fileManagerProjects,
+            openProjectPaths: state.openProjectPaths.filter((item) => !matches(item)),
+            openProjects: state.openProjects.filter((item) => !matches(item.path)),
+          };
         });
         try {
-          removeRecentProject(path);
+          for (const removed of keys) removeRecentProject(removed);
         } catch {
           // Recent projects are a best-effort renderer cache.
         }
-        const isOpen =
-          normalizeProjectPath(get().activeProjectPath) === key ||
-          get().openProjectPaths.some(
-            (openPath) => normalizeProjectPath(openPath) === key,
-          );
-        if (isOpen) await get().closeProjectPath(path);
+        const active = get().activeProjectPath;
+        if (active && matches(active)) await get().closeProjectPath(active);
         persistCurrentSidebar(get);
         await get().refreshSessions();
       } finally {
-        removingProjectKeys.delete(key);
+        for (const removed of keys) removingProjectKeys.delete(removed);
       }
     },
 

@@ -19,11 +19,7 @@ export function ProjectDeleteDialog({
   onError,
 }: {
   project: { name: string; path: string; sessionCount: number };
-  /**
-   * Sessions of this project whose turn is still live. The host refuses the
-   * bulk delete (and the single session delete) while one exists, so the dialog
-   * names them and stops them as the explicit step its confirm label promises.
-   */
+  /** Advisory only. Host preflight owns the decision to remove a project. */
   runningSessionIds: string[];
   onClose: () => void;
   onDeleted: () => void | Promise<void>;
@@ -32,7 +28,6 @@ export function ProjectDeleteDialog({
   useBlockingOverlay();
   const { t } = useTranslation();
   const deleteProject = useAppStore((s) => s.deleteProject);
-  const abortSession = useAppStore((s) => s.abortSession);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -82,20 +77,13 @@ export function ProjectDeleteDialog({
     busyRef.current = true;
     setBusy(true);
     try {
-      // A live turn still owns its session's tools and transcript, so the host
-      // refuses the bulk delete until every attached session is idle. Stopping
-      // the listed sessions is the step the confirm button names; a turn that
-      // starts after this loop still makes the host refuse with CONFLICT below,
-      // which is why the refusal path stays reachable.
-      for (const sessionId of runningSessionIds) {
-        await abortSession(sessionId);
-      }
+      // A scheduled run can be active before the renderer sees any turn.
+      // Never stop work to make the Host preflight pass.
       await deleteProject(project.path);
       await onDeleted();
     } catch (error) {
-      // The host refuses the delete while a task of this project is running;
-      // show the same localized explanation the menu guard used to show.
-      if ((error as { errorCode?: unknown } | null)?.errorCode === ErrorCodes.CONFLICT) {
+      const failure = error as { code?: string; errorCode?: string } | null;
+      if ((failure?.code ?? failure?.errorCode) === ErrorCodes.CONFLICT) {
         onError(new Error(t("project.deleteRunningBlocked")));
         return;
       }
@@ -174,11 +162,7 @@ export function ProjectDeleteDialog({
             disabled={busy}
             onClick={() => void confirm()}
           >
-            {busy
-              ? t("project.deleting")
-              : runningCount > 0
-                ? t("project.deleteRunningConfirm")
-                : t("project.deleteConfirm")}
+            {busy ? t("project.deleting") : t("project.deleteConfirm")}
           </Button>
         </div>
       </div>

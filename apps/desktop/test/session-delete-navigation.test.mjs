@@ -600,3 +600,35 @@ test("opening an archived project restores its sidebar visibility", { timeout: 5
   assert.equal(get().activeProjectPath, path);
   assert.equal(get().projectMeta[path].archived, false);
 });
+
+test("deleting an alias drops both spellings even with a broken fallback", async (t) => {
+  const active = session("selected", { projectPath: "/canonical" });
+  setup(t, [active], active, {
+    [IPC.invoke.projectRemove]: (_, ipc) => {
+      ipc.remove(active.id);
+      return ok({ removed: true, removedPath: "/canonical", sessionsRemoved: 1 });
+    },
+    [IPC.invoke.projectSet]: () => error("Folder missing"),
+    [IPC.invoke.projectClear]: () => ok({}),
+    [IPC.invoke.appGetOnboarding]: () => ok({}),
+  }, {
+    activeProjectPath: "/canonical",
+    workspace: { path: "/canonical", name: "Selected" },
+    openProjectPaths: ["/missing", "/canonical", "/alias"],
+    projectMeta: { "/alias": { pinned: true }, "/canonical": { archived: true }, "/missing": { pinned: true } },
+  });
+  await get().deleteProject("/alias");
+  assert.equal(get().workspace, null);
+  assert.deepEqual(get().openProjectPaths, ["/missing"]);
+  assert.deepEqual(get().projectMeta, { "/missing": { pinned: true } });
+});
+
+test("a rejected project preflight leaves the desktop untouched", async (t) => {
+  const active = session("busy", { projectPath: "/busy" });
+  setup(t, [active], active, {
+    [IPC.invoke.projectRemove]: () => error("Preflight failed"),
+  }, { activeProjectPath: "/busy", openProjectPaths: ["/busy"] });
+  const before = get();
+  await assert.rejects(get().deleteProject("/busy"), /Preflight failed/);
+  assert.equal(get(), before);
+});
