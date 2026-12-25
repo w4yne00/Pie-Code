@@ -192,6 +192,11 @@ Capability identities use the same normalized paths as lookup, including when
 the project is the data root itself. A collision after normalization aborts
 relocation. Plugin activation scopes follow moved projects regardless of plugin
 source, preserving the mode, enablement, permissions and external project entries.
+When a registered project leaves a scoped parent outside the data root, retain
+that parent and include the moved project path if it would otherwise lose
+coverage. Never grant the entire destination by default. If a moved project
+would gain activation through a destination parent, reject the unpublished
+copy and keep the source active. A positive scope list cannot exclude a child.
 
 Only after validation/relocation succeeds is the flushed bootstrap pointer
 atomically replaced. Errors keep the old profile active and visible in settings;

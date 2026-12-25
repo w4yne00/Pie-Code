@@ -687,3 +687,33 @@ fn plugin_scope_follows_internal_projects_without_moving_external_grants() {
     assert_eq!(fs::read(destination.join(private)).unwrap(), b"{}");
     assert_eq!(read_json(&source.join(registry)), original);
 }
+
+#[test]
+fn refuses_relocation_into_an_unrelated_plugin_scope() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("old");
+    let external = temp.path().join("external");
+    let destination = external.join("data");
+    fs::create_dir_all(source.join("plugins")).unwrap();
+    fs::create_dir_all(source.join("project")).unwrap();
+    let registry = "plugins/registry.json";
+    let original = json!([{
+        "enabled":true, "scope":{"mode":"projects","projects":[external]}
+    }]);
+    fs::write(source.join(registry), original.to_string()).unwrap();
+    let database = Connection::open(source.join("pi.sqlite")).unwrap();
+    database
+        .execute_batch("CREATE TABLE projects(path TEXT UNIQUE);")
+        .unwrap();
+    database
+        .execute(
+            "INSERT INTO projects VALUES (?1)",
+            [source.join("project").to_string_lossy()],
+        )
+        .unwrap();
+    drop(database);
+    copy_directory(&source, &destination);
+    let err = relocate(&source, &destination).unwrap_err();
+    assert!(err.to_string().contains("expand plugin activation"));
+    assert_eq!(read_json(&source.join(registry)), original);
+}
