@@ -116,6 +116,31 @@ test("remote Read/Write tool rows stay readable and retained panes cannot open l
   assert.equal(useAppStore.getState().activeSessionId, "local");
 });
 
+test("an archived plan offers a preview only with remote workspace read access", async (t) => {
+  const ssr = await slotSsr(t);
+  globalThis.window = { piDesktop: { platform: "darwin" }, matchMedia: () => ({ matches: false }) };
+  t.after(() => { delete globalThis.window; });
+  const { useAppStore } = await ssr.load("/src/stores/app-store.ts");
+  const { ToolRow } = await ssr.load("/src/features/chat/transcript/ToolRow.tsx");
+  const { TranscriptDisclosureProvider } = await ssr.load("/src/features/chat/transcript/disclosure.tsx");
+  const message = {
+    id: "archived", role: "tool", toolName: "SubmitPlan", toolStatus: "success",
+    planHistory: { proposal: { sessionId: "s1", title: "Archived", status: "approved",
+      markdown: "Plan", artifact: { relativePath: ".pi/plan/archive.md" } } },
+  };
+  for (const canReadWorkspace of [false, true]) {
+    const session = { ...remote, capabilities: { ...remote.capabilities, canReadWorkspace } };
+    const state = { sessions: [session], activeSessionId: session.id };
+    useAppStore.setState(state);
+    Object.assign(useAppStore.getInitialState(), state);
+    const html = ssr.render(createElement(TranscriptDisclosureProvider, null, createElement(ToolRow, { message })),
+      { sessionId: session.id });
+    const button = html.match(/<button[^>]*plan-history-artifact[^>]*>/)?.[0];
+    assert.ok(button);
+    assert.equal(button.includes("disabled"), !canReadWorkspace);
+  }
+});
+
 test("remote Markdown links remain copyable text and callbacks cannot open local URL targets", async (t) => {
   const ssr = await slotSsr(t, { plugins: [{ name: "markdown-callback-probe", transform(source, id) {
     if (id.endsWith("/components/Markdown.tsx")) return source + "\nexport { Anchor as ProbeAnchor, InlineCode as ProbeInlineCode };";

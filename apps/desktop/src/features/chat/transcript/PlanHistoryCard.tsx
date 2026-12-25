@@ -5,6 +5,7 @@ import type { PlanProposal, UiMessage } from "@pi-desktop/shared";
 import { Badge, Button, Panel } from "../../../components/ui";
 import { Markdown } from "../../../components/Markdown";
 import { useAppStore } from "../../../stores/app-store";
+import { isRemoteSession, sessionAllows } from "../../../lib/remote-session-safety";
 import { preferredFileWorkPanelTab } from "../../../lib/work-panel-tabs";
 import { useSlotSessionId } from "../../../plugins/renderer-slots/use-slots";
 import { disclosureKey, useAutomaticDisclosure } from "./disclosure";
@@ -23,6 +24,11 @@ export function PlanHistoryCard({ message, proposal, onUserInteraction }: {
   const openTab = useAppStore(state => state.openWorkPanelTabForSession);
   const views = useAppStore(state => state.pluginViews);
   const sessionId = useSlotSessionId() || proposal.sessionId;
+  const artifactAllowed = useAppStore((state) => {
+    const session = state.sessions.find((item) => item.id === sessionId);
+    if (session && isRemoteSession(session)) return sessionAllows(session, "canReadWorkspace");
+    return !sessionId?.startsWith("remote:") && localToolsAllowed;
+  });
   const path = proposal.artifact?.relativePath;
   const status = message.planHistory?.proposal.status ?? "unknown";
   const statusKey = ["pending", "approved", "rejected", "expired", "interrupted"].includes(status) ? status : "unknown";
@@ -39,9 +45,9 @@ export function PlanHistoryCard({ message, proposal, onUserInteraction }: {
       </Badge>
       {message.planHistory?.superseded && <Badge>{t("planHistory.superseded")}</Badge>}
     </div>
-    {path && <Button variant="ghost" className="plan-history-artifact" disabled={!localToolsAllowed}
+    {path && <Button variant="ghost" className="plan-history-artifact" disabled={!artifactAllowed}
       aria-label={t(`${kind}.openArtifactLabel`, { path })}
-      onClick={() => { if (!localToolsAllowed) return; onUserInteraction?.(); openTab(sessionId, preferredFileWorkPanelTab(path, views)); }}>
+      onClick={() => { if (!artifactAllowed) return; onUserInteraction?.(); openTab(sessionId, preferredFileWorkPanelTab(path, views)); }}>
       {path}
     </Button>}
     {disclosure.open && <div id={bodyId} className="plan-history-body">

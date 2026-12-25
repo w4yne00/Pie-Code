@@ -149,6 +149,32 @@ async fn office_runtime_is_opt_in_and_follows_the_session_scope() {
             false,
         )
     };
+    let remote_env = || {
+        let state = state.clone();
+        let tx = tx.clone();
+        let path = project.clone();
+        async move {
+            let result = handle_request(
+                state,
+                "tools.workspaceExecute",
+                json!({
+                    "path": path, "sessionId": "remote-owner",
+                    "toolCallId": uuid::Uuid::new_v4().to_string(),
+                    "toolName": "Bash",
+                    "args": { "command": r#"printf '%s\n' "$PATH" "${NODE_PATH-}" "${PYTHONPATH-}" "${PYTHONDONTWRITEBYTECODE-}""# },
+                    "expectedCommandShellId": BASH_ID,
+                    "expectedCommandShellDialect": "posix"
+                }),
+                tx,
+            )
+            .await
+            .unwrap();
+            assert_eq!(result["ok"], true, "{result}");
+            result["content"]["stdout"].as_str().unwrap().to_owned()
+        }
+    };
+    let baseline = remote_env().await;
+    assert!(!baseline.is_empty());
     assert_eq!(probe(temp.clone()).await["content"]["stdout"], "original");
     state
         .lock()
@@ -157,6 +183,7 @@ async fn office_runtime_is_opt_in_and_follows_the_session_scope() {
         .set_enabled("pie.office-runtime", true)
         .unwrap();
     assert_eq!(probe(temp.clone()).await["content"]["stdout"], "pie-office");
+    assert_eq!(remote_env().await, baseline);
     let thumbnail = execute(
         temp.clone(),
         "test \"$PYTHONDONTWRITEBYTECODE\" = 1 && pdftoppm".into(),

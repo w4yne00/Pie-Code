@@ -64,6 +64,36 @@ pub(super) fn session_value(
     )
 }
 
+// Remote bindings are POSIX absolute even when Desktop runs on Windows.
+// Only the remote runner can canonicalize the result and enforce containment.
+fn remote_path_inside(root: &str, path: &str) -> bool {
+    fn components(path: &str) -> Vec<&str> {
+        let mut parts = Vec::new();
+        for part in path.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                _ => parts.push(part),
+            }
+        }
+        parts
+    }
+
+    if !root.starts_with('/') {
+        return false;
+    }
+    let joined;
+    let candidate = if path.starts_with('/') {
+        path
+    } else {
+        joined = format!("{root}/{path}");
+        &joined
+    };
+    components(candidate).starts_with(&components(root))
+}
+
 pub(super) fn requires_external_permission(
     root: Option<&str>,
     tool_name: &str,
@@ -73,16 +103,7 @@ pub(super) fn requires_external_permission(
         && args
             .get("path")
             .and_then(Value::as_str)
-            .is_some_and(|path| {
-                root.is_some_and(|root| {
-                    let candidate = if Path::new(path).is_absolute() {
-                        PathBuf::from(path)
-                    } else {
-                        Path::new(root).join(path)
-                    };
-                    !workspace::lexically_inside(Path::new(root), &candidate.to_string_lossy())
-                })
-            })
+            .is_some_and(|path| root.is_some_and(|root| !remote_path_inside(root, path)))
 }
 
 fn failure(

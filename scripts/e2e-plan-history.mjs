@@ -57,12 +57,12 @@ app.whenReady().then(async () => {
     const workspace = path.join(__dirname, "workspace");
     await fs.mkdir(workspace);
     const { session } = await host.call("session.create", { title: "Plan history", mode: "plan", projectPath: workspace });
-    const submit = async (owner, title, kind = "plan") => {
+    const submit = async (owner, title) => {
       const { turnId } = await host.call("session.beginTurn", { sessionId: owner.id });
-      const { proposal } = await host.call("plans.submit", { sessionId: owner.id, turnId, toolCallId: title, kind,
+      const { proposal } = await host.call("plans.submit", { sessionId: owner.id, turnId, toolCallId: title, kind: "plan",
         title, markdown: "# Exact " + title + "\\n\\n- retain exact bytes  \\n\\nEND-" + title, question: "Proceed?" });
       const message = { id: "tool-" + title, role: "tool", content: "submitted", createdAt: proposal.createdAt,
-        toolName: kind === "goal" ? "SubmitGoal" : "SubmitPlan", toolCallId: title,
+        toolName: "SubmitPlan", toolCallId: title,
         toolResult: { details: { proposal } }, toolStatus: "success" };
       await host.call("session.appendMessage", { sessionId: owner.id, turnId, message });
       if (await fs.readFile(path.join(workspace, proposal.artifact.relativePath), "utf8") !== proposal.markdown) throw new Error("artifact bytes changed");
@@ -109,9 +109,32 @@ app.whenReady().then(async () => {
       await fs.writeFile(path.join(process.env.PI_DESKTOP_E2E_EVIDENCE_DIR, "plan-history.png"), (await window.webContents.capturePage()).toPNG());
     }
     const { session: goal } = await host.call("session.create", { title: "Goal history", mode: "goal", projectPath: workspace });
-    const goalSubmission = await submit(goal, "goal", "goal");
-    await resolve(goalSubmission.proposal, "reject");
-    await host.call("session.endTurn", { turnId: goalSubmission.proposal.turnId, createNotification: false });
+    // Staged Goal no longer admits new SubmitGoal calls. Seed a historical
+    // approval only in this stopped, disposable Host, as in the migration E2E.
+    const { turnId } = await host.call("session.beginTurn", { sessionId: goal.id });
+    const markdown = "# Exact goal\\n\\nEND-goal";
+    const relativePath = ".pi/goal/archive.md";
+    await fs.mkdir(path.join(workspace, ".pi/goal"), { recursive: true });
+    await fs.writeFile(path.join(workspace, relativePath), markdown);
+    const now = Date.now();
+    await host.call("session.appendMessage", { sessionId: goal.id, turnId, message: {
+      id: "tool-goal", role: "tool", content: "submitted", createdAt: new Date(now).toISOString(),
+      toolName: "SubmitGoal", toolCallId: "goal", toolStatus: "success",
+    } });
+    await host.call("session.endTurn", { turnId, createNotification: false });
+    await host.stop();
+    const db = new (require("node:sqlite").DatabaseSync)(path.join(__dirname, "data", "pi.sqlite"));
+    try {
+      db.prepare("INSERT INTO plan_approvals (request_id, session_id, turn_id, tool_call_id, kind, " +
+        "plan_json, title, question, status, action, created_at, updated_at, resolved_at, " +
+        "artifact_relative_path, artifact_sha256, artifact_size_bytes, version) " +
+        "VALUES ('legacy-goal', ?, ?, 'goal', 'goal', ?, 'goal', 'Proceed?', 'rejected', 'reject', ?, ?, ?, ?, ?, ?, 2)")
+        .run(goal.id, turnId, markdown, now, now, now, relativePath,
+          require("node:crypto").createHash("sha256").update(markdown).digest("hex"), Buffer.byteLength(markdown));
+    } finally {
+      db.close();
+    }
+    await host.start();
     const goals = await probe("planHistoryLoad", goal.id, ["rejected"], "zh-CN");
     await host.call("session.appendCompaction", { sessionId: session.id, compaction: { id: "history-compaction",
       summary: "Earlier planning condensed", throughMessageId: second.message.id, tokensBefore: 100, createdAt: new Date().toISOString() } });

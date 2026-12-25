@@ -10,7 +10,9 @@ import { mkdtemp, mkdir, writeFile, rm, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { register } from "node:module";
+import { register, syncBuiltinESMExports } from "node:module";
+import fs from "node:fs/promises";
+import { mock } from "node:test";
 register(new URL("../apps/desktop/test/helpers/ts-import-hooks.mjs", import.meta.url));
 const { IPC } = await import("../packages/shared/dist/index.js");
 const { createRemoteHostsBoot } = await import("../apps/desktop/electron/main/bootstrap/remote-hosts.ts");
@@ -164,6 +166,25 @@ try {
   const transcript = await route(IPC.invoke.sessionGet, { id: session.id });
   assert.ok(JSON.stringify(transcript.session.messages).includes("REMOTE_MVP_OK"));
   await assert.rejects(route(IPC.invoke.fsRead, { sessionId: session.id, path: "../outside" }));
+  const archive = ".pi/plan/archive.md";
+  const local = join(root, "desktop");
+  for (const folder of [project, local]) {
+    await mkdir(join(folder, ".pi/plan"), { recursive: true });
+    await writeFile(join(folder, archive), folder === project ? "Archived on Host" : "Local decoy");
+  }
+  const reads = mock.method(fs, "readFile");
+  syncBuiltinESMExports();
+  try {
+    const preview = await router.route(IPC.invoke.fsRead, [{ sessionId: session.id, path: archive }]);
+    assert.equal(preview.remote, true);
+    assert.equal(preview.value.content, "Archived on Host");
+    await assert.rejects(route(IPC.invoke.fsRead, { sessionId: session.id, path: "../desktop/" + archive }));
+  } finally {
+    const localReads = reads.mock.calls.filter(({ arguments: [file] }) => String(file).endsWith(archive));
+    reads.mock.restore();
+    syncBuiltinESMExports();
+    assert.equal(localReads.length, 0, "the Desktop must never read a local plan");
+  }
   await route(IPC.invoke.workspaceDiff, { sessionId: session.id });
   await boot.removeHost("fixture");
   await assert.rejects(route(IPC.invoke.agentPrompt, { sessionId: session.id, content: "must not run locally" }), { errorCode: "AGENT_UNAVAILABLE" });

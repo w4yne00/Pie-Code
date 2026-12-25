@@ -466,6 +466,20 @@ browser milestones are scheduled.
   turn execute once, in the Host project only; stale routing never falls back
   locally. Snapshot recovery restores pending requests and clears peer-resolved
   cards. Local workspace/model state is unchanged.
+- **Archived plan**: Place different files at the same relative path locally
+  and on the loopback Host. Explicitly open the plan history artifact with
+  and without the File Manager preference. Only Host bytes appear in a
+  read-only preview. Check missing read access, traversal, an escaping symlink
+  and disconnection. None may trigger a local read. Switch sessions and
+  return without replaying the request. See `remote-plan-artifact.test.mjs`
+  for routing. Resolve a nonempty directory and a preview in either order,
+  including a failure of either request. Revoke access during and after reads,
+  including review diffs. Check that stale data, errors and loading state
+  disappear and cannot return on regrant or session switch. See
+  `remote-workspace-lifecycle.test.mjs` for these transitions,
+  `remote-unified-chat.test.mjs` and
+  `remote-plan-preview-user-path.test.mjs` for rendering and interaction,
+  and `scripts/e2e-remote-mvp.mjs` for the packaged loopback Host.
 - **Compatibility coverage**: Existing remote Agent session routing remains
   covered by `remote-mvp-renderer.test.mjs`; the Settings inventory exposes no
   session-list or new-session controls. New projects follow E2E-REMOTE-HOME.
@@ -494,6 +508,10 @@ browser milestones are scheduled.
   in remote transport. Only locally admitted workspace tools execute on Host.
   Equal paths on two hosts or on Desktop never collide. Failed calls never
   execute locally or replay automatically. Existing remote histories remain readable.
+  Check POSIX root boundaries for relative, absolute, parent and case-distinct
+  paths independently of the Desktop OS. The Host still denies out-of-root
+  reads. Compare the remote Bash path and Python/Node environment before and
+  after enabling the local Office Runtime. Only local Bash should change.
 - **Specs**: `02-architecture/05-remote-agent-control.md`, `04-ux/01-ui-ia.md`,
   ADR `local-agent-remote-workspace-tools`.
 - **Acceptance / milestone**: Local Agent remote-workspace execution; additive
