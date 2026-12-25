@@ -8,12 +8,20 @@ boundaries must keep that split clear as upstream packages evolve.
 
 ## 2. Current ownership
 
-The sidecar pins `@earendil-works/pi-agent-core`, `pi-ai`, and
-`pi-coding-agent` together at exactly `1.5.2`; Desktop's `pi-ai` and `pi-mcp`
-development dependencies use the same release. Target-release package patches
-remain narrow compatibility deltas and are listed with their audited behavior
-in `docs/project/pi-150-adoption.md` and updated for 1.5.2 in
-`docs/project/pi-152-adoption.md`.
+The sidecar pins `@earendil-works/pi-agent-core`, `pi-ai`, `pi-codemode` and
+`pi-coding-agent` to 1.10.0. Desktop's `pi-ai` and `pi-mcp` and the transitive
+schema, telemetry and TUI packages follow the same release. The sidecar build
+checks its emitted chunks for a single Pi AI and Undici (8.12.4) instance.
+Desktop tooling may resolve other peer contexts outside those chunks.
+
+The three patches follow upstream PI-Desktop 814b2ae76. Preserve the
+Responses strict-mode fallback and phase signatures, Chat Completions
+reasoning replay, typed local errors, and Native compaction projection.
+DeepSeek Flash and GPT-6.2 records now come from the installed package.
+Use the bundled image model's API for OpenRouter. A manual OpenRouter ID
+without metadata continues to use chat completions. Never retry a billed
+image call through another route. No new public catalog, sign-in, telemetry,
+hosted search, memory or Codemode feature is enabled by this upgrade.
 
 - `@earendil-works/pi-agent-core` supplies the agent loop and its stable agent,
   event, and tool types. Agent Runtime owns desktop-specific compaction,
@@ -42,10 +50,13 @@ in `docs/project/pi-150-adoption.md` and updated for 1.5.2 in
   host-core checkpoint-compaction path, and durable session store do not use
   the package's AgentSession.
 - Native Pi sessions use pi-coding-agent's SDK-managed identity, whose
-  attribution follows that SDK's install-telemetry setting. The Desktop-owned
+  patched request builder still honors the effective legacy
+  `enableInstallTelemetry: false` preference without rewriting user settings.
+  The offline launcher also forces attribution off with `PI_TELEMETRY=0`.
+  Other Native sessions retain the SDK identity. The Desktop-owned
   main and delegated Agent paths use the explicit identity above.
 
-The extension shim is a versioned compatibility subset, not the full 1.5.2
+The extension shim is a versioned compatibility subset, not the full 1.10.0
 coding-agent API. Its legacy `VERSION` marker remains sourced from
 `TRUSTED_EXTENSION_KERNEL_VERSION` and intentionally identifies the modeled
 0.87.1 extension surface.

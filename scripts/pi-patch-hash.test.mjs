@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const patchDependencyCheck = join(here, "check-pi-dependencies.mjs");
 const patchCheck = join(here, "check-pi-patches.mjs");
 
-const TARGET = "1.5.2";
+const TARGET = "1.10.0";
 const PATCHED = [
   {
     name: "@earendil-works/pi-agent-core",
@@ -22,7 +23,6 @@ const PATCHED = [
     name: "@earendil-works/pi-ai",
     markers: ["hostedSearch", "withLocalRequestErrors", "AnthropicOAuthTokenError", "Retry-After"],
     extra: [
-      '+{"openai-completions":{"chat:deepseek-flash":{"baseUrl":"https://api.deepseek.com","compat":{"supportsMidConvoSystemMessages":true}}}}',
       "diff --git a/dist/index.d.ts b/dist/index.d.ts",
       "diff --git a/dist/types.d.ts b/dist/types.d.ts",
       "diff --git a/dist/providers/compat-schema.d.ts b/dist/providers/compat-schema.d.ts",
@@ -34,7 +34,7 @@ const PATCHED = [
   },
   {
     name: "@earendil-works/pi-coding-agent",
-    markers: ["hostedSearchReplayProjection", "estimateProjectedContextTokens"],
+    markers: ["hostedSearchReplayProjection", "estimateProjectedContextTokens", "enableInstallTelemetry === false"],
     extra: "+export declare function estimateProjectedContextTokens(",
   },
 ];
@@ -48,7 +48,13 @@ const RELEASE_AGE_EXCLUDE = [
   "pi-telemetry",
   "pi-tui",
 ].map((name) => `@earendil-works/${name}@${TARGET}`);
-const HASH = `${"0".repeat(63)}1`;
+function patchContents(entry) {
+  return [entry.markers.join("\n"), entry.extra].filter(Boolean).join("\n");
+}
+
+function patchHash(name) {
+  return createHash("sha256").update(patchContents(PATCHED.find(entry => entry.name === name))).digest("hex");
+}
 
 function patchPath(name) {
   return `patches/${name.replace("@earendil-works/", "@earendil-works__")}@${TARGET}.patch`;
@@ -89,9 +95,9 @@ function write(root, path, contents) {
   writeFileSync(file, contents);
 }
 
-function snapshotSection(root, names, hash) {
+function snapshotSection(names, hash) {
   return `lockfileVersion: '9.0'\n\nsnapshots:\n${
-    names.map((name) => `  '${name}@${TARGET}(patch_hash=${hash})': {}`).join("\n")
+    names.map((name) => `  '${name}@${TARGET}(patch_hash=${hash ?? patchHash(name)})': {}`).join("\n")
   }\n`;
 }
 
@@ -102,8 +108,7 @@ function snapshotSection(root, names, hash) {
 function workspace({
   shorten = true,
   storeNames = PATCHED.map((entry) => entry.name),
-  storeHash = HASH,
-  lockHash = HASH,
+  lockHash,
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "pi-desktop-patches-"));
 
@@ -111,7 +116,7 @@ function workspace({
     dir,
     "packages/agent-runtime/package.json",
     JSON.stringify({
-      dependencies: Object.fromEntries([...PATCHED.map((e) => e.name), "@earendil-works/pi-mcp"].map((n) => [n, TARGET])),
+      dependencies: Object.fromEntries([...PATCHED.map((e) => e.name), "@earendil-works/pi-codemode"].map((n) => [n, TARGET])),
     }),
   );
   write(
@@ -121,11 +126,12 @@ function workspace({
       devDependencies: { "@earendil-works/pi-ai": TARGET, "@earendil-works/pi-mcp": TARGET },
     }),
   );
-  write(dir, "pnpm-lock.yaml", snapshotSection(dir, PATCHED.map((entry) => entry.name), lockHash));
-  write(dir, "node_modules/.pnpm/lock.yaml", snapshotSection(dir, storeNames, storeHash));
+  write(dir, "pnpm-lock.yaml", snapshotSection(PATCHED.map((entry) => entry.name), lockHash) +
+    RELEASE_AGE_EXCLUDE.filter(id => !PATCHED.some(entry => id === `${entry.name}@${TARGET}`)).map((name) => `  '${name}': {}\n`).join(""));
+  write(dir, "node_modules/.pnpm/lock.yaml", snapshotSection(storeNames));
 
   for (const entry of PATCHED) {
-    write(dir, patchPath(entry.name), [entry.markers.join("\n"), entry.extra].filter(Boolean).join("\n"));
+    write(dir, patchPath(entry.name), patchContents(entry));
   }
   // pnpm-workspace.yaml maps each patch, which is what check-pi-patches reads.
   const workspaceYaml = PATCHED.map(
@@ -142,16 +148,20 @@ function workspace({
     symlinkSync(relative(dirname(from), to), from, "dir");
   };
   for (const name of PATCHED.map((entry) => entry.name)) {
-    const entryDir = join(dir, storeEntryDir(name, storeHash, shorten), "node_modules", name);
+    const entryDir = join(dir, storeEntryDir(name, patchHash(name), shorten), "node_modules", name);
     write(dir, relative(dir, join(entryDir, "package.json")), JSON.stringify({ name, version: TARGET }));
     link(join(dir, "packages/agent-runtime/node_modules", name), entryDir);
   }
   for (const [scope, name] of [
+    ["packages/agent-runtime", "@earendil-works/pi-codemode"],
     ["apps/desktop", "@earendil-works/pi-ai"],
     ["apps/desktop", "@earendil-works/pi-mcp"],
   ]) {
     write(dir, `${scope}/node_modules/${name}/package.json`, JSON.stringify({ name, version: TARGET }));
   }
+  write(dir, "packages/agent-runtime/node_modules/@earendil-works/pi-ai/dist/providers/data/deepseek.json",
+      '{"openai-completions":{"chat:deepseek-flash":{"baseUrl":"https://api.deepseek.com","compat":{"supportsMidConvoSystemMessages":true}}}}',
+  );
   return dir;
 }
 
@@ -204,7 +214,7 @@ test("check-pi-dependencies still rejects an install with no patched snapshot", 
 });
 
 test("check-pi-patches rejects an installed patch hash that pnpm-lock.yaml does not record", () => {
-  const dir = workspace({ storeHash: HASH, lockHash: "f".repeat(64) });
+  const dir = workspace({ lockHash: "f".repeat(64) });
   try {
     const result = run(patchCheck, dir);
     assert.equal(result.code, 1);
@@ -220,6 +230,30 @@ test("check-pi-patches rejects a package that is not installed as a patched inst
     const result = run(patchCheck, dir);
     assert.equal(result.code, 1);
     assert.match(result.stderr, /is not installed as a patched instance/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("rejects a stale transitive Pi release alongside the target", () => {
+  const dir = workspace();
+  try {
+    writeFileSync(join(dir, "pnpm-lock.yaml"), "  '@earendil-works/pi-schema@1.5.2': {}\n", { flag: "a" });
+    const result = run(patchDependencyCheck, dir);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /pi-schema@1.5.2/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("rejects a patch edited after the last install", () => {
+  const dir = workspace();
+  try {
+    writeFileSync(join(dir, patchPath(PATCHED[0].name)), "\nchanged", { flag: "a" });
+    const result = run(patchCheck, dir);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /patch content/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

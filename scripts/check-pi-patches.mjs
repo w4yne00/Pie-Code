@@ -8,6 +8,7 @@
  *   node scripts/check-pi-patches.mjs --root <dir>
  *   pnpm check:pi-patches
  */
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +26,7 @@ function parseArgs(argv) {
 }
 
 const root = parseArgs(process.argv.slice(2));
-const targetVersion = "1.5.2";
+const targetVersion = "1.10.0";
 const entries = [
   {
     name: "@earendil-works/pi-agent-core",
@@ -43,7 +44,7 @@ const entries = [
     name: "@earendil-works/pi-coding-agent",
     patch: `patches/@earendil-works__pi-coding-agent@${targetVersion}.patch`,
     packagePath: "packages/agent-runtime/node_modules/@earendil-works/pi-coding-agent",
-    markers: ["hostedSearchReplayProjection", "estimateProjectedContextTokens"],
+    markers: ["hostedSearchReplayProjection", "estimateProjectedContextTokens", "enableInstallTelemetry === false"],
   },
 ];
 const workspace = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
@@ -68,6 +69,10 @@ for (const entry of entries) {
   if (patchHashes.length === 0) {
     throw new Error(`${entry.name}@${targetVersion} is not installed as a patched instance`);
   }
+  const hash = createHash("sha256").update(patchText).digest("hex");
+  if (patchHashes.some(installed => installed !== hash)) {
+    throw new Error(`${entry.name} installed hash differs from patch content`);
+  }
   const unlocked = patchHashes.filter(
     (patchHash) => !lockfile.includes(`${entry.name}@${targetVersion}(patch_hash=${patchHash}`),
   );
@@ -79,18 +84,15 @@ for (const entry of entries) {
 }
 
 const piAiPatch = readFileSync(join(root, entries[1].patch), "utf8");
-const patchedDeepseekCatalogLine = piAiPatch
-  .split("\n")
-  .find((line) => line.startsWith('+{"openai-completions":') && line.includes('"chat:deepseek-flash"'));
-if (!patchedDeepseekCatalogLine) {
-  throw new Error("Pi AI patch is missing its DeepSeek Flash transcript-capability record");
-}
-const patchedDeepseekCatalog = JSON.parse(patchedDeepseekCatalogLine.slice(1));
+// Pi now ships this capability directly. Audit what the runtime loads.
+const deepseekCatalog = JSON.parse(readFileSync(
+  join(root, entries[1].packagePath, "dist/providers/data/deepseek.json"), "utf8",
+));
 if (
-  patchedDeepseekCatalog["openai-completions"]?.["chat:deepseek-flash"]?.baseUrl !== "https://api.deepseek.com" ||
-  patchedDeepseekCatalog["openai-completions"]?.["chat:deepseek-flash"]?.compat?.supportsMidConvoSystemMessages !== true
+  deepseekCatalog["openai-completions"]?.["chat:deepseek-flash"]?.baseUrl !== "https://api.deepseek.com" ||
+  deepseekCatalog["openai-completions"]?.["chat:deepseek-flash"]?.compat?.supportsMidConvoSystemMessages !== true
 ) {
-  throw new Error("Pi AI patch must scope mid-conversation system support to the published DeepSeek Flash endpoint");
+  throw new Error("Pi AI must scope mid-conversation system support to the published DeepSeek Flash endpoint");
 }
 for (const declarationPath of [
   "dist/index.d.ts",
