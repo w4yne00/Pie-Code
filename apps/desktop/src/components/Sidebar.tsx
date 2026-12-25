@@ -33,6 +33,7 @@ import {
   getGlobalPinnedSessions,
   normalizeProjectPath,
   sessionArchived,
+  sessionMatchesProject,
   sessionPinned,
 } from "../lib/sidebar-session-groups";
 import {
@@ -2849,10 +2850,10 @@ export function Sidebar({
           project={{
             name: deleteProjectFor.name,
             path: deleteProjectFor.path,
-            sessionCount: deleteProjectFor.sessions.length,
+            sessionCount: sessions.filter((session) => sessionMatchesProject(session, deleteProjectFor.path)).length,
           }}
-          runningSessionIds={deleteProjectFor.sessions
-            .filter((session) => runningSessions[session.id] === true)
+          runningSessionIds={sessions
+            .filter((session) => sessionMatchesProject(session, deleteProjectFor.path) && runningSessions[session.id] === true)
             .map((session) => session.id)}
           onClose={() => setDeleteProjectFor(null)}
           onDeleted={() => {

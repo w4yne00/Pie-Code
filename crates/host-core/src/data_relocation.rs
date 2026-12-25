@@ -249,7 +249,9 @@ fn rewrite_capability_state(path: &Path, roots: &Roots) -> Result<()> {
                 .as_deref()
                 .and_then(|path| roots.remap(path))
             {
-                identity.project_path = Some(project);
+                // Match CapabilityState lookup even for an empty suffix or native separators.
+                identity.project_path =
+                    Some(crate::agent_capabilities::normalize_project_path(&project));
                 changed = true;
                 serde_json::to_string(&identity)?
             } else {
@@ -344,12 +346,14 @@ pub fn relocate(source: &Path, destination: &Path) -> Result<()> {
             rewrite_capability_state(&capabilities.join(format!("{name}.json")), &roots)?;
         }
     }
+    let projects = relocate_database(&roots)?;
     let plugins = roots.destination.join("plugins");
     if regular_directory(&plugins)? {
-        rewrite_json(&plugins.join("registry.json"), |value| {
+        rewrite_json_checked(&plugins.join("registry.json"), |value| {
             let mut changed = false;
             if let Some(entries) = value.as_array_mut() {
                 for entry in entries {
+                    changed |= relocate_scope(entry, &roots, &projects)?;
                     if matches!(
                         entry.get("source").and_then(Value::as_str),
                         Some("installed" | "marketplace")
@@ -360,11 +364,55 @@ pub fn relocate(source: &Path, destination: &Path) -> Result<()> {
                     }
                 }
             }
-            changed
+            Ok(changed)
         })?;
     }
-    relocate_database(&roots)?;
     Ok(())
+}
+
+// Use the exact database spellings. An external parent can continue to cover
+// its other projects while a child moves out of that parent's subtree.
+fn relocate_scope(entry: &mut Value, roots: &Roots, projects: &[(String, String)]) -> Result<bool> {
+    use crate::activation::{normalize_project_path, ActivationMode, ActivationScope};
+
+    let Some(scope) = entry.get_mut("scope") else {
+        return Ok(false);
+    };
+    if scope.get("projects").is_none() {
+        return Ok(false);
+    }
+    let mut previous: ActivationScope =
+        serde_json::from_value(scope.clone()).context("parse plugin activation scope")?;
+    if previous.projects.is_empty() {
+        return Ok(false);
+    }
+    // ScopeControl restores the saved selection when leaving global mode.
+    // Compare that selection independently; only the paths are written back.
+    previous.mode = ActivationMode::Projects;
+    let mut next = previous.clone();
+    for path in &mut next.projects {
+        if let Some(mapped) = roots.remap(path) {
+            *path = normalize_project_path(&mapped);
+        }
+    }
+    for (old, new) in projects {
+        if previous.matches(Some(old)) && !next.matches(Some(new)) {
+            next.projects.push(normalize_project_path(new));
+        }
+    }
+    // A destination under another selected parent can silently activate a
+    // plugin. A positive path list cannot express an exception for this child.
+    if projects
+        .iter()
+        .any(|(old, new)| !previous.matches(Some(old)) && next.matches(Some(new)))
+    {
+        bail!("relocation would expand plugin activation to another project");
+    }
+    if next == previous {
+        return Ok(false);
+    }
+    scope["projects"] = serde_json::to_value(next.projects)?;
+    Ok(true)
 }
 
 fn column_exists(connection: &Connection, table: &str, column: &str) -> Result<bool> {
@@ -378,10 +426,11 @@ fn column_exists(connection: &Connection, table: &str, column: &str) -> Result<b
     Ok(false)
 }
 
-fn relocate_database(roots: &Roots) -> Result<()> {
+fn relocate_database(roots: &Roots) -> Result<Vec<(String, String)>> {
+    let mut projects = Vec::new();
     let path = roots.destination.join("pi.sqlite");
     if !regular_file(&path)? {
-        return Ok(());
+        return Ok(projects);
     }
     for extension in ["pi.sqlite-wal", "pi.sqlite-shm"] {
         regular_file(&roots.destination.join(extension))?;
@@ -424,7 +473,12 @@ fn relocate_database(roots: &Roots) -> Result<()> {
                     }
                 })
             };
-            if let Some(next) = next {
+            // A stationary registration can fall under a newly moved scope,
+            // even when its directory no longer exists.
+            if table == "projects" {
+                projects.push((text.clone(), next.as_ref().unwrap_or(&text).clone()));
+            }
+            if let Some(next) = next.filter(|path| path != &text) {
                 transaction.execute(
                     &format!("UPDATE {table} SET {column} = ?1 WHERE {column} = ?2"),
                     params![next, text],
@@ -481,5 +535,5 @@ fn relocate_database(roots: &Roots) -> Result<()> {
     if busy != 0 {
         bail!("relocated database checkpoint is busy");
     }
-    Ok(())
+    Ok(projects)
 }

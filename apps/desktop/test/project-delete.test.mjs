@@ -15,7 +15,6 @@ const DELETE_KEYS = [
   "deleteRunningBlocked",
   "deleteRunning_one",
   "deleteRunning_other",
-  "deleteRunningConfirm",
   "deleteConfirm",
   "deleteMenuConfirm",
   "deleteCancel",
@@ -131,7 +130,7 @@ test("the delete dialog is a labelled modal that blocks cancel while busy", () =
   assert.match(dialogSource, /disabled=\{busy\}/);
   assert.match(
     dialogSource,
-    /busy\s*\?\s*t\("project\.deleting"\)\s*:\s*runningCount > 0\s*\?\s*t\("project\.deleteRunningConfirm"\)\s*:\s*t\("project\.deleteConfirm"\)/,
+    /busy\s*\?\s*t\("project\.deleting"\)\s*:\s*t\("project\.deleteConfirm"\)/,
   );
 });
 
@@ -161,7 +160,7 @@ test("both project menus expose a destructive delete action", () => {
       sidebarSource.indexOf('id: "toggle-project-archive"'),
     "Sidebar orders delete after archive",
   );
-  assert.match(projectsSource, /sessionCount: totalSessions/);
+  assert.match(dialogProps(projectsSource), /sessionCount: sessions\.filter/);
   assert.match(projectsSource, /setDeleteFor\(\{/);
   assert.match(
     projectsSource,
@@ -170,7 +169,7 @@ test("both project menus expose a destructive delete action", () => {
 
   assert.doesNotMatch(projectsSource, /t\("project\.close"\)/);
   assert.doesNotMatch(sidebarSource, /t\("project\.close"\)/);
-  assert.match(sidebarSource, /sessionCount: deleteProjectFor\.sessions\.length/);
+  assert.match(sidebarSource, /sessionCount: sessions\.filter/);
   assert.match(sidebarSource, /onError=\{reportError\}/);
 });
 
@@ -197,8 +196,10 @@ test("both project delete menus require an explicit confirmation dialog", () => 
     assert.match(source, /<ProjectDeleteDialog/, `${surface} renders the dialog`);
   }
 
-  assert.match(requestBlock(projectsSource), /sessionCount: totalSessions/);
-  assert.match(requestBlock(projectsSource), /roots: project\.roots/);
+  for (const source of [projectsSource, sidebarSource]) {
+    assert.doesNotMatch(dialogProps(source), /sessionMatchesIndexProject/);
+    assert.match(dialogProps(source), /sessionMatchesProject\(session, /);
+  }
   assert.match(requestBlock(sidebarSource), /setDeleteProjectFor\(entry\)/);
 });
 
@@ -224,25 +225,11 @@ test("the delete dialog names the running sessions and asks for an explicit conf
   assert.match(dialogSource, /t\("project\.deleteRunning", \{ count: runningCount \}\)/);
   // The description lists the line only while the line is actually rendered.
   assert.match(dialogSource, /runningCount > 0 \? " project-delete-dialog-running" : ""/);
-  assert.match(dialogSource, /t\("project\.deleteRunningConfirm"\)/);
-  assert.ok(
-    dialogSource.indexOf('t("project.deleteRunningConfirm")') <
-      dialogSource.indexOf('t("project.deleteConfirm")'),
-    "the running label is offered instead of the plain confirm label",
-  );
+  assert.doesNotMatch(dialogSource, /deleteRunningConfirm/);
 });
 
-test("the delete dialog stops the running sessions before it deletes the project", () => {
-  assert.match(dialogSource, /const abortSession = useAppStore\(\(s\) => s\.abortSession\)/);
-  const confirmBlock =
-    dialogSource.match(/const confirm = async \(\) => \{[\s\S]*?\n  \};/)?.[0] ?? "";
-  assert.ok(confirmBlock, "confirm handler exists");
-  const loop = confirmBlock.indexOf("for (const sessionId of runningSessionIds)");
-  const abortCall = confirmBlock.indexOf("await abortSession(sessionId)");
-  const deleteCall = confirmBlock.indexOf("await deleteProject(project.path)");
-  assert.ok(loop >= 0, "the confirm handler stops the running sessions");
-  assert.ok(abortCall > loop, "each running session is aborted");
-  assert.ok(deleteCall > abortCall, "the delete is awaited only after every stop");
+test("confirmation never aborts a session before Host preflight", () => {
+  assert.doesNotMatch(dialogSource, /abortSession/);
 });
 
 test("deleting a project still explains a host-side running-task refusal", () => {
@@ -282,14 +269,12 @@ test("the running-session copy is translated in every shipped catalog", () => {
   const englishBlock = projectBlock(catalogs.get("en"));
   assert.equal(
     projectValue(englishBlock, "deleteRunning_one"),
-    "{{count}} session in this project is still running. Deleting the project stops it.",
+    "{{count}} session in this project is still running.",
   );
-  assert.equal(projectValue(englishBlock, "deleteRunningConfirm"), "Stop tasks and delete");
   assert.deepEqual(placeholders(projectValue(englishBlock, "deleteRunning_other")), ["count"]);
-  assert.deepEqual(placeholders(projectValue(englishBlock, "deleteRunningConfirm")), []);
   assert.equal(
-    projectValue(projectBlock(catalogs.get("zh-CN")), "deleteRunningConfirm"),
-    "停止任务并删除",
+    projectValue(projectBlock(catalogs.get("zh-CN")), "deleteRunning_one"),
+    "该项目中还有 {{count}} 个会话正在运行。",
   );
   assert.deepEqual(
     placeholders(projectValue(projectBlock(catalogs.get("zh-TW")), "deleteRunning_one")),
@@ -348,7 +333,7 @@ test("the delete dialog reports success once and localizes the busy refusal", ()
   assert.equal((confirmBlock.match(/onError\(/g) ?? []).length, 2);
   // The host refuses with CONFLICT while a task runs; the dialog must show the
   // same localized explanation the menu guard uses instead of the raw message.
-  assert.match(confirmBlock, /errorCode === ErrorCodes\.CONFLICT/);
+  assert.match(confirmBlock, /=== ErrorCodes\.CONFLICT/);
   assert.match(
     confirmBlock,
     /onError\(new Error\(t\("project\.deleteRunningBlocked"\)\)\)/,

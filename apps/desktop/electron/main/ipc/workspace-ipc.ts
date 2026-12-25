@@ -554,25 +554,38 @@ export function registerWorkspaceIpc({
     if (!host) throw new Error("host unavailable");
     // Deletion only touches host records, so a project whose folder was moved
     // or deleted on disk stays deletable: deliberately no existence check.
-    const projectPath = requestedPath.startsWith("remote-project:") ? requestedPath : resolve(requestedPath);
+    const pathKey = (path: string) => path.startsWith("remote-project:") ? path : resolve(path);
+    const projectPath = pathKey(requestedPath);
     const result = (await host.call("projects.remove", {
       path: projectPath,
-    })) as { removed?: boolean; sessionsRemoved?: number; removedSessionIds?: unknown };
+    })) as { removed?: boolean; sessionsRemoved?: number; removedPath?: string; removedSessionIds?: unknown };
     const removed = Boolean(result?.removed);
     if (removed && Array.isArray(result?.removedSessionIds)) {
       for (const id of result.removedSessionIds) {
-        if (typeof id === "string") await onSessionRemoved(id);
+        if (typeof id !== "string") continue;
+        try {
+          await onSessionRemoved(id);
+        } catch {
+          console.warn("Session release failed after project removal");
+        }
       }
     }
     const workspacePath = currentWorkspacePath();
-    if (removed && workspacePath && (workspacePath.startsWith("remote-project:") ? workspacePath : resolve(workspacePath)) === projectPath) {
+    const workspaceKey = workspacePath && pathKey(workspacePath);
+    const removedKey = result?.removedPath && pathKey(result.removedPath);
+    if (removed && workspaceKey && (workspaceKey === projectPath || workspaceKey === removedKey)) {
       // Leaving the host bound to a deleted project would re-create it on boot.
       setCurrentWorkspacePath(null);
-      await host.call("workspace.clear");
+      try {
+        await host.call("workspace.clear");
+      } catch {
+        console.warn("Workspace clear failed after project removal");
+      }
     }
     return {
       removed,
       sessionsRemoved: Number(result?.sessionsRemoved ?? 0),
+      ...(removed && result.removedPath ? { removedPath: result.removedPath } : {}),
     };
   });
 

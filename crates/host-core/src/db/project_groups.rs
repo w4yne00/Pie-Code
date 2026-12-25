@@ -214,6 +214,30 @@ impl Database {
             .find(|group| group.id == id))
     }
 
+    // Keep a group's stored identity when a directory becomes a link.
+    // Only a proven case alias without its own project row may follow the
+    // filesystem spelling, matching project path reconciliation.
+    fn group_path(&self, raw: &str) -> Result<Option<String>> {
+        let Some(path) = normalize_project_path(raw) else {
+            return Ok(None);
+        };
+        if let Some(canonical) = canonical_project_path(&path) {
+            if path != canonical
+                && super::project_path_migration::same_project_spelling(&path, &canonical)
+            {
+                let has_row: bool = self.conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM projects WHERE path=?1)",
+                    [&path],
+                    |row| row.get(0),
+                )?;
+                if !has_row {
+                    return Ok(Some(canonical));
+                }
+            }
+        }
+        Ok(Some(path))
+    }
+
     pub fn list_project_groups(&self) -> Result<Vec<ProjectGroupRecord>> {
         let projects = self.list_projects()?;
         let stored = self.stored_project_groups()?;
@@ -222,14 +246,15 @@ impl Database {
 
         for mut group in stored {
             for root in &mut group.roots {
-                let path = canonical_project_path(&root.path)
+                let path = self
+                    .group_path(&root.path)?
                     .ok_or_else(|| anyhow!("project group root path must not be blank"))?;
                 root.path = path.clone();
                 used_paths.insert(path);
             }
             group.primary_path = group.roots[0].path.clone();
             for path in &group.detached_paths {
-                if let Some(path) = canonical_project_path(path) {
+                if let Some(path) = self.group_path(path)? {
                     used_paths.insert(path);
                 }
             }
@@ -612,30 +637,27 @@ impl Database {
         })
     }
 
-    /// Removes one root from a stored group as part of that project's delete
-    /// (#1358). The caller preflights running sessions and then deletes this
-    /// project's sessions as part of the same RPC flow. Unlike
-    /// `update_project_group`, this may remove the fixed primary root; the
-    /// first remaining root becomes primary. Removing the last root deletes
-    /// the group record.
-    pub fn remove_project_from_group(
-        &self,
-        id: &str,
-        path: &str,
-    ) -> Result<Option<ProjectGroupRecord>> {
-        let Some(current) = self.group_by_id(id.trim())? else {
-            return Err(anyhow!("project group not found"));
-        };
-        if current.legacy {
-            return Ok(Some(current));
+    /// Use persisted roots, not the live filesystem projection of the group.
+    pub(crate) fn detach_stored_root(&self, path: &str) -> Result<Option<ProjectGroupRecord>> {
+        let mut owner = None;
+        let folded = path.to_uppercase();
+        'groups: for group in self.stored_project_groups()? {
+            for root in &group.roots {
+                let Some(stored) = normalize_project_path(&root.path) else {
+                    continue;
+                };
+                if stored == path
+                    || (stored.to_uppercase() == folded
+                        && self.group_path(&stored)?.as_deref() == Some(path))
+                {
+                    let removed = root.path.clone();
+                    owner = Some((group, removed));
+                    break 'groups;
+                }
+            }
         }
-        let Some(removed) = current
-            .roots
-            .iter()
-            .find(|root| root.path == path)
-            .map(|root| root.path.clone())
-        else {
-            return Ok(Some(current));
+        let Some((current, removed)) = owner else {
+            return Ok(None);
         };
         let remaining: Vec<String> = current
             .roots

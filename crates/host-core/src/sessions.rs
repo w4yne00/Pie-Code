@@ -2139,17 +2139,22 @@ pub fn configure_session_with_mode_snapshot(
     session_summary(db, id)
 }
 
-pub fn delete_session(db: &Database, id: &str) -> Result<bool> {
+pub(crate) fn delete_session_row(db: &Database, id: &str) -> Result<bool> {
     let n = db
         .conn()
         .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
         .execute(params![id])?;
-    if n > 0 {
+    Ok(n > 0)
+}
+
+pub fn delete_session(db: &Database, id: &str) -> Result<bool> {
+    let deleted = delete_session_row(db, id)?;
+    if deleted {
         // Here rather than in the RPC handler so every deletion path (UI,
         // failed scheduled-run cleanup) also drops the transcript files.
         transcripts::remove_session_files(db.data_dir(), id);
     }
-    Ok(n > 0)
+    Ok(deleted)
 }
 
 pub fn normalize_session_title(title: &str) -> Result<String> {

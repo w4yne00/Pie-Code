@@ -170,6 +170,11 @@ fn historical_group_case_alias_keeps_its_context_and_remains_addressable() {
         db.get_project_group_instructions(&group.id).unwrap(),
         "Preserve group instructions"
     );
+    db.detach_stored_root(&canonical).unwrap();
+    assert!(db
+        .stored_project_group_for_path(&canonical)
+        .unwrap()
+        .is_none());
 }
 
 #[cfg(unix)]

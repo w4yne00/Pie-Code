@@ -3455,9 +3455,14 @@ that was sitting at the bottom — including after the turn had finished.
 ## 2026-09-16 — The delete dialog, not the menu, owns the running-task refusal (#360, D431)
 
 - The menus refused Delete project with a transient warning and returned before `ProjectDeleteDialog` mounted, so a project with one live task could not be deleted at all (#360).
-- Both menus now always open the dialog with the live running ids, and confirming aborts exactly those sessions before `deleteProject`; the host 1008 / `CONFLICT` guard and the `project.deleteRunningBlocked` fallback are unchanged.
+- **Historical behavior, superseded below:** Both menus opened the dialog with the live running ids, and confirmation aborted exactly those sessions before `deleteProject`; the host 1008 / `CONFLICT` guard and the `project.deleteRunningBlocked` fallback are unchanged.
 
-See ADR 0251, D421, E2E-PROJECT-delete-running-sessions-are-named-and-stopped.
+- **Amended for Pie Code #94**: Both menus retain explicit confirmation and
+  the running count. Confirmation sends only the removal request. The Host
+  refuses active work before mutation, including scheduled runs without a
+  visible turn. Stopping work requires a separate user action.
+
+See ADR 0251, D421, E2E-PROJECT-delete-preserves-live-work.
 
 ## 2026-09-16 — Plugin `workspace` fs roots follow the calling session (D432)
 

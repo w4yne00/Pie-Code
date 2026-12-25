@@ -283,8 +283,11 @@ may be retained while exactly one workspace supplies the visible shell context.
   Delete is chosen from its menu. Only the dialog's explicit Delete button
   removes the project; X, Cancel, Escape, or clicking the backdrop dismisses it
   without changing anything. The dialog names the project and session count,
-  leaves the folder on disk untouched, and names/stops live sessions only after
-  the user confirms. Sidebar overflow menus stay inside the window; a tall menu
+  leaves the folder on disk untouched, and shows the known running count.
+  Confirmation submits removal without aborting any session. The Host rejects
+  live turns and admitted scheduled runs even when no turn is visible yet.
+  Rejection keeps the dialog open for cancellation or a later explicit retry.
+  Sidebar overflow menus stay inside the window; a tall menu
   scrolls within the available viewport so its last action remains reachable.
 - **Create branch** snapshots an idle conversation's complete active
   transcript into an independent session in the same project/Temporary scope.
