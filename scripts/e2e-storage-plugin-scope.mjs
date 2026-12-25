@@ -148,6 +148,21 @@ try {
   execFileSync(binary, ["--relocate-data", source, dest]);
   await profile(dest, host => exercise(host, dest, "moved"));
   await profile(dest, host => exercise(host, dest, "reopened"));
+  // Keep a second cold copy in global mode, as selected by ScopeControl.
+  const remembered = join(root, "remembered/data");
+  await profile(source, async host => {
+    await host.call("plugins.setScope", { id, mode: "global", projects: [parent, external] });
+  });
+  await cp(source, remembered, { recursive: true });
+  execFileSync(binary, ["--relocate-data", source, remembered]);
+  await profile(remembered, async host => {
+    const saved = (await host.call("plugins.list")).plugins.find(item => item.id === id);
+    assert.equal(saved.scope.mode, "global");
+    assert.equal(saved.enabled, true);
+    await host.call("plugins.setScope", { id, mode: "projects", projects: saved.scope.projects });
+    await exercise(host, remembered, "selected-again");
+  });
+  await profile(remembered, host => exercise(host, remembered, "selected-reopened"));
 } finally {
   await rm(root, { recursive: true, force: true });
 }

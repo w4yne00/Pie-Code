@@ -373,7 +373,7 @@ pub fn relocate(source: &Path, destination: &Path) -> Result<()> {
 // Use the exact database spellings. An external parent can continue to cover
 // its other projects while a child moves out of that parent's subtree.
 fn relocate_scope(entry: &mut Value, roots: &Roots, projects: &[(String, String)]) -> Result<bool> {
-    use crate::activation::{normalize_project_path, ActivationScope};
+    use crate::activation::{normalize_project_path, ActivationMode, ActivationScope};
 
     let Some(scope) = entry.get_mut("scope") else {
         return Ok(false);
@@ -381,8 +381,14 @@ fn relocate_scope(entry: &mut Value, roots: &Roots, projects: &[(String, String)
     if scope.get("projects").is_none() {
         return Ok(false);
     }
-    let previous: ActivationScope =
+    let mut previous: ActivationScope =
         serde_json::from_value(scope.clone()).context("parse plugin activation scope")?;
+    if previous.projects.is_empty() {
+        return Ok(false);
+    }
+    // ScopeControl restores the saved selection when leaving global mode.
+    // Compare that selection independently; only the paths are written back.
+    previous.mode = ActivationMode::Projects;
     let mut next = previous.clone();
     for path in &mut next.projects {
         if let Some(mapped) = roots.remap(path) {
@@ -467,10 +473,12 @@ fn relocate_database(roots: &Roots) -> Result<Vec<(String, String)>> {
                     }
                 })
             };
-            if let Some(next) = next {
-                if table == "projects" {
-                    projects.push((text.clone(), next.clone()));
-                }
+            // A stationary registration can fall under a newly moved scope,
+            // even when its directory no longer exists.
+            if table == "projects" {
+                projects.push((text.clone(), next.as_ref().unwrap_or(&text).clone()));
+            }
+            if let Some(next) = next.filter(|path| path != &text) {
                 transaction.execute(
                     &format!("UPDATE {table} SET {column} = ?1 WHERE {column} = ?2"),
                     params![next, text],

@@ -254,7 +254,12 @@
   The plugin scope fixture exercises real Node plugin tools before and after
   revocation, cold restart, restoring an offline copy and moving out of a
   selected parent. Verify internal and external reads, denied writes and
-  unavailable tools in an excluded project. Rust covers destination conflicts.
+  unavailable tools in an excluded project. Repeat after restoring a global
+  plugin's saved project selection and reopening the Host. Register a missing
+  descendant at the destination and verify that an expanding copy fails before
+  publication, source fingerprints match and the original sessions reopen.
+  Rust also covers inherited and explicit selections, disabled plugins,
+  unchanged rows, empty lists and conflicts after switching back.
   `storage-maintenance.test.mjs` and Rust `data_relocation` tests cover rollback
   and path/filesystem boundaries.
 

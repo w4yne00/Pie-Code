@@ -69,6 +69,11 @@ try {
   await sourceHost.call("workspace.set", { path: insideProject });
   await sourceHost.call("project.memory.set", { path: insideProject, content: "Durable project memory" });
   const { session: projectSession } = await sourceHost.call("session.create", { title: "Project binding", projectPath: insideProject });
+  // Register a descendant of the future destination, then remove its folder.
+  const conflict = join(scratch, "conflict");
+  const stale = join(conflict, "data/projects/local-project/missing");
+  await mkdir(stale, { recursive: true });
+  const { session: staleSession } = await sourceHost.call("session.create", { projectPath: stale, title: "Unavailable project" });
   await sourceHost.call("workspace.set", { path: externalProject });
   await sourceHost.call("session.appendMessage", { sessionId: session.id, message: {
     id: randomUUID(), role: "user", content: `Historical path: ${pasted}`, createdAt: new Date().toISOString(),
@@ -115,6 +120,7 @@ try {
   }
   await checkScope(sourceHost, source.data);
   await closeGracefully(sourceHost);
+  await rm(join(conflict, "data"), { recursive: true });
   await put(join(source.data, "plugins/data/storage-e2e/state.json"), '{"keep":"private plugin state"}');
   await put(join(source.data, "cache/disposable.bin"), "disposable host cache");
   await put(join(source.data, "attachments/blob"), "durable attachment bytes");
@@ -128,6 +134,27 @@ try {
   }
   const beforeData = await fingerprint(source.data);
   const beforeBrowser = await fingerprint(source.browser);
+  const rejectStages = [];
+  await assert.rejects(storage.migrateFiles({
+    source, target: conflict, anchor: source.browser, id: randomUUID(),
+    progress: value => rejectStages.push(value.stage),
+    relocate: (oldRoot, newRoot) => promisify(execFile)(binary, ["--relocate-data", oldRoot, newRoot]),
+  }), /expand plugin activation/);
+  assert(!rejectStages.includes("complete"));
+  assert.deepEqual(await fingerprint(source.data), beforeData);
+  assert.deepEqual(await fingerprint(source.browser), beforeBrowser);
+  const reopened = new Host(binary, source.data, isolated);
+  try {
+    await reopened.start();
+    await checkScope(reopened, source.data);
+    assert.equal((await reopened.call("session.get", { id: staleSession.id })).session.projectPath, stale);
+    assert.equal((await reopened.call("session.get", { id: session.id })).session.messages[0].attachments[0].ref, pasted);
+    await closeGracefully(reopened);
+  } finally {
+    await reopened.stop();
+  }
+  console.log("PASS rejected conflicting copy, unchanged source fingerprints and reopened original sessions");
+  const resumedData = await fingerprint(source.data);
   const stages = [];
   let relocations = 0;
   const next = await storage.migrateFiles({ source, target, anchor: source.browser, id: randomUUID(),
@@ -140,7 +167,7 @@ try {
   });
   assert.equal(relocations, 1);
   for (const stage of ["scanning", "copying", "verifying", "relocating", "complete"]) assert(stages.includes(stage), stage);
-  assert.deepEqual(await fingerprint(source.data), beforeData, "old data profile stays byte-identical");
+  assert.deepEqual(await fingerprint(source.data), resumedData, "old data profile stays byte-identical");
   assert.deepEqual(await fingerprint(source.browser), beforeBrowser, "old browser profile stays byte-identical");
   const movedPasted = join(next.data, "scratch", session.id, "pasted/input.txt");
   assert.equal(await readFile(movedPasted, "utf8"), "preserved user document");

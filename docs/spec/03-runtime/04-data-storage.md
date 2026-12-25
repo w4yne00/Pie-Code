@@ -194,9 +194,13 @@ relocation. Plugin activation scopes follow moved projects regardless of plugin
 source, preserving the mode, enablement, permissions and external project entries.
 When a registered project leaves a scoped parent outside the data root, retain
 that parent and include the moved project path if it would otherwise lose
-coverage. Never grant the entire destination by default. If a moved project
-would gain activation through a destination parent, reject the unpublished
-copy and keep the source active. A positive scope list cannot exclude a child.
+coverage. Compare every registered project, including unchanged paths and
+unavailable directories, without updating unchanged project rows. Compare
+nonempty saved selections in project mode even while global or disabled, so
+switching back restores the same coverage. Preserve empty selections. If any
+project would gain coverage through a destination parent or a moved selection,
+reject the unpublished copy and keep the source active. A positive scope list
+cannot exclude a child.
 
 Only after validation/relocation succeeds is the flushed bootstrap pointer
 atomically replaced. Errors keep the old profile active and visible in settings;

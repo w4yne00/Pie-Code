@@ -1,3 +1,5 @@
+mod scope;
+
 use super::*;
 use crate::{db::Database, secrets::SecretStore, sessions};
 use serde_json::json;
