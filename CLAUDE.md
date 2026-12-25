@@ -1,12 +1,12 @@
 # CLAUDE.md
 
-Policy-Sync: 2026-12-22.1
+Policy-Sync: 2026-12-25.1
 
 Instructions for Claude Code CLI and Claude Cowork on PI-Desktop.
 
 **Authoritative policy:** [`AGENTS.md`](AGENTS.md). Read it before any non-trivial change. If this file and `AGENTS.md` disagree, follow `AGENTS.md`. Domain specs under `docs/spec/` remain authoritative for product behavior, protocols, and security boundaries.
 
-**Mirror sync:** This file condenses `AGENTS.md` for Claude Code. When policy changes, update both files, keep the shared non-negotiables aligned, and set the same `Policy-Sync:` token in both. Enforced by `pnpm check:agent-policy` (`scripts/check-agent-policy-sync.mjs`).
+**Mirror sync:** This file condenses `AGENTS.md` for Claude Code. On every edit to either file, update both, keep shared rules aligned and bump `Policy-Sync:` to the same revision. Enforced by `pnpm check:agent-policy` (`scripts/check-agent-policy-sync.mjs`).
 
 PI-Desktop is released software with real users. Treat every change as production maintenance, not prototype work.
 
@@ -316,7 +316,7 @@ Before finishing:
 
 1. Run the targeted validation set for the change.
 2. Review the complete diff (`git diff`). No secrets, no unrelated files.
-3. Commit with Conventional Commits, English, one logical commit when practical:
+3. Commit only when the user asks. Use Conventional Commits, English, one logical commit when practical:
 
 ```text
 feat(composer): add model selection shortcut

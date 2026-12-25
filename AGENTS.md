@@ -1,32 +1,14 @@
 # AGENTS.md
 
-Policy-Sync: 2026-12-22.1
+Policy-Sync: 2026-12-25.1
 
-Mandatory rules for AI coding agents working in PI-Desktop.
+This file governs AI coding agents in PI-Desktop. `CLAUDE.md` mirrors
+its non-negotiables for Claude Code / Cowork. Keep both in sync per § 19
+(`scripts/check-agent-policy-sync.mjs`).
 
-`CLAUDE.md` is the Claude Code / Claude Cowork entry point and a condensed
-mirror of the non-negotiables in this file. This file is authoritative.
-When you change either file, update the other so the non-negotiables stay
-aligned, and set the same `Policy-Sync:` token in both. The gate is
-`pnpm check:agent-policy` (`scripts/check-agent-policy-sync.mjs`).
-
-PI-Desktop is released software with real users. Treat every change as
-production maintenance, not prototype work.
-
-Optimize for, in order:
-
-1. Correctness
-2. User data safety
-3. Security
-4. Backward compatibility
-5. Architectural integrity
-6. Testability
-7. Maintainability
-8. Delivery speed
-
-> Optimize for changing the system safely, not merely changing it quickly.
-
----
+Treat changes as production maintenance. Prioritize correctness, user
+data safety, security, backward compatibility, architectural integrity,
+testability, maintainability and delivery speed, in that order.
 
 ## 0. Interaction Language
 
@@ -36,188 +18,91 @@ Optimize for, in order:
   strings, protocol field names, and repository documentation in English.
 - GitHub issue / PR discussion follows the original author's language.
 
----
-
 ## 1. Read Before You Change
 
 Before non-trivial work:
 
-1. Run `git status --short` and confirm the workspace state. Preserve
-   changes from the user and other agents.
-2. Locate the affected packages and read the nearest `AGENTS.md` in each
-   target directory (deeper files can tighten root rules; on conflict the
-   closest file to the target wins).
-3. Read the target package's `README.md`, the relevant ADRs under
-   `docs/adr/`, and the source and tests around the change point. Note
-   the current behavior and the invariants that must hold.
-4. Read the applicable domain spec:
-   * `docs/spec/00-baseline.md`
-   * relevant documents under `docs/spec/`
-5. For development and validation policy, read:
+1. Run `git status --short`, confirm workspace state and protect others' work.
+2. Identify affected packages. Read the nearest `AGENTS.md` for each
+   target (closer rules may tighten these and win conflicts), package
+   `README.md`, relevant `docs/adr/` entries, surrounding code and tests.
+   Identify current behavior and invariants.
+3. Read `docs/spec/00-baseline.md`, relevant specs under `docs/spec/` and
+   the development and validation policies:
    * `docs/spec/06-delivery/03-ai-development-workflow.md`
    * `docs/spec/06-delivery/04-e2e-test-plan.md`
    * `docs/spec/06-delivery/05-change-checklist.md`
-6. Decide "direct change" vs "refactor first" per § 6, and identify which
-   risks require automated tests per § 12.
+4. Decide whether to refactor first (§ 6) and identify risks requiring
+   automated tests (§ 12).
 
-Source of truth is the current code, `package.json`, type definitions,
-schemas, and executable scripts. When documentation contradicts the
-implementation, verify first and call out the drift in delivery.
-
-Only ask the user when different interpretations would materially change
-public contracts, user-visible behavior, data compatibility, or produce
-irreversible effects. Otherwise proceed on a minimal, reversible
-assumption and state it clearly.
+Verify actual behavior against code, `package.json`, types, schemas,
+tests and executable scripts. Report documentation drift at delivery.
+Ask only if interpretations materially affect public contracts, visible
+behavior, data compatibility or irreversible outcomes. Otherwise state
+and use the smallest reversible assumption.
 
 ### Workflow policy precedence
 
-`AGENTS.md` is the top-level repository policy for AI-agent development
-workflow. Domain specifications remain authoritative for product
-behavior, architecture, protocol contracts, persistence semantics,
-security boundaries, and acceptance criteria.
-
-If a delivery document conflicts with the branch / worktree / integration
-/ E2E workflow defined in this file:
-
-1. do not silently choose one
-2. treat the conflict as documentation drift
-3. follow the workflow in this file
-4. update the conflicting document as part of the same change when
-   authorized
-
-In particular, do not merge task code into local `main` merely because
-an older document describes local-main E2E integration.
-
----
+Domain specs govern product behavior, architecture, protocols, persistence,
+security and acceptance. This file governs agent workflow. Flag conflicting
+branch, worktree, integration or E2E instructions as drift, follow this
+file and correct the document in the same change when authorized.
 
 ## 2. Instruction Scope
 
-Do not maintain per-file lists in this root file. Route to the nearest
-`AGENTS.md`, the package `README.md`, and the tests instead.
-
-Common scoped rules:
-
-| Area | Rules |
-| --- | --- |
-| Electron main process | `apps/desktop/electron/AGENTS.md` |
-| Renderer & UI | `apps/desktop/src/AGENTS.md` |
-| Rust host-core | `crates/host-core/AGENTS.md` |
-| Node agent runtime | `packages/agent-runtime/AGENTS.md` |
-| Plugin SDK | `packages/plugin-sdk/AGENTS.md` |
-| Shared contracts | `packages/shared/AGENTS.md` |
-| IPC surface | `apps/desktop/electron/ipc/AGENTS.md` |
-
-Directories without a local `AGENTS.md` follow this file, the package
-README, existing tests, and current code patterns.
-
----
+Keep per-file lists out of root policy. Check for local `AGENTS.md` in
+Electron main (`apps/desktop/electron/`), IPC (`apps/desktop/electron/main/ipc/`),
+renderer (`apps/desktop/src/`), `crates/host-core/`, `packages/agent-runtime/`,
+`packages/plugin-sdk/` and `packages/shared/`. Where absent, follow this
+file, the package README, tests and existing code patterns.
 
 ## 3. Preserve Existing Behavior by Default
 
-Unless the task explicitly requires behavior to change:
-
-* do not remove existing functionality
-* do not change user-visible behavior
-* do not change default values
-* do not change persisted data semantics
-* do not change IPC / RPC contracts
-* do not change Plugin SDK contracts
-* do not weaken security or permissions
-* do not introduce breaking changes
-
-Refactoring must be behavior-preserving by default. Never hide a
-behavior change inside a `refactor` commit.
-
-If a breaking change is truly required, document:
-
-* what breaks
-* why it is necessary
-* affected surfaces
-* migration path
-* compatibility impact
-
----
+Unless the task explicitly requires behavior to change, preserve features,
+user-visible behavior, defaults, persisted semantics, IPC/RPC and Plugin SDK
+contracts, security, permissions and compatibility. Refactors preserve
+behavior by default. Never hide behavior changes in a `refactor` commit.
+Document any necessary break, rationale, affected surfaces, migration
+path and compatibility impact.
 
 ## 4. Respect the Architecture
 
 Frozen process model:
 
 ```text
-Renderer
-   ↓
-Preload IPC
-   ↓
-Electron Main
-   ↓
-Rust Host Core / Node Agent Runtime
-   ↓
-pi-ai / pi-agent-core
+Renderer → Preload IPC → Electron Main → Rust Host Core / Node Agent Runtime → pi-ai / pi-agent-core
 ```
 
-Ownership:
-
-```text
-Renderer       = UI and interaction
-Electron Main  = thin orchestrator
-Rust Host Core = persistence and authoritative host/native state
-Agent Runtime  = agent execution
-Plugin SDK     = extension contract
-Shared         = cross-boundary contracts and schemas
-```
-
-Mandatory boundaries:
-
-* Renderer must not access SQLite directly.
-* Renderer must not depend on Electron Main implementation internals.
-* SQLite is owned exclusively by Rust host-core.
-* Agent execution must not move into the renderer.
+* Renderer owns UI and interaction. No direct SQLite access, Electron
+  Main implementation dependencies or agent execution.
 * Electron Main must remain a thin orchestrator.
-* `packages/shared` must not depend on desktop implementation code.
-* Plugin permission and sandbox boundaries must not be bypassed.
+* SQLite is owned exclusively by Rust host-core, which owns persistence
+  and authoritative host/native state.
+* Agent Runtime owns execution. Plugin SDK defines extension contracts.
+  Never bypass plugin permissions or sandbox boundaries.
+* `packages/shared` owns cross-boundary contracts and schemas and must
+  remain independent of desktop implementation code.
 
 Changing a frozen architecture, public interface, data ownership model,
 or security boundary requires an ADR.
 
-### ADR discipline
-
-- An ADR records the context, trade-offs, and consequences of a
-  decision. It is **not** a contract, spec, or plan, and it is not by
-  itself proof of how current code must behave.
-- The source of truth for behavior is the code, public types, schemas,
-  tests, and mechanical checks. When ADRs disagree with the
-  implementation, verify current behavior first; if the ADR is stale,
-  update it in the same change.
-- To change frozen architecture, propose alternatives and migration
-  impact to the user first, then implement, then record a new ADR.
-  Do not change only the ADR to claim behavior has changed.
-
----
+ADRs record context, trade-offs and consequences. They cannot substitute
+for contracts, specs, plans or proof of behavior. Verify against § 1,
+public types and mechanical checks. Update stale ADRs in the same change.
+For frozen architecture, present alternatives and migration impact to
+the user first, implement, then record a new ADR.
 
 ## 5. Multi-Agent Isolation Is Mandatory
 
-Assume multiple agents work concurrently.
+Assume concurrency. Every development request follows
+`1 request = 1 branch + 1 dedicated worktree`.
 
-Every development request uses:
-
-```text
-1 request = 1 branch + 1 dedicated worktree
-```
-
-The primary checkout and local `main` are coordination surfaces, not
-development workspaces.
-
-### Never
-
-* develop directly on `main`
-* develop in the primary checkout
-* merge unvalidated task code into local `main`
-* use local `main` as a temporary integration branch
-* reuse another task's worktree
-* modify another agent's branch
-* delete another agent's branch or worktree
-* reset or discard unrelated work
-* include unrelated changes in your task
-* depend on uncommitted work from another worktree
+* Never develop directly on `main` or in the primary checkout. Reserve
+  both for coordination. Never use local `main` for temporary integration
+  or merge unvalidated code there.
+* Never reuse another task's worktree, modify or delete another agent's
+  branch or worktree, depend on uncommitted work elsewhere, or reset,
+  discard or include unrelated work.
 
 ### Start from current `main`
 
@@ -232,16 +117,14 @@ git worktree add \
 cd <worktree-path>
 ```
 
-All implementation, targeted validation, conflict resolution, and
-task-candidate E2E happen inside the task's dedicated worktree.
+Implement, validate, resolve conflicts and run task-candidate E2E only
+in this worktree.
 
 ### E2E environment reuse
 
-Task-candidate E2E runs from the dedicated request worktree but reuses the
-host development environment already provisioned in the primary checkout.
-Reuse the host Node/pnpm toolchain, compatible `node_modules`, Electron,
-Rust/Cargo targets, package-manager stores, build caches, and ignored local
-configuration by reference or link when needed.
+Reuse the primary checkout's host Node/pnpm toolchain, compatible
+`node_modules`, Electron, Rust/Cargo targets, package stores, build caches
+and ignored configuration by reference or link as needed.
 
 Do not run `pnpm install`, `npm install`, or create a second dependency or
 runtime environment solely to execute E2E. Keep only mutable test state
@@ -252,46 +135,34 @@ record that reason. Clean CI and release runners may install from lockfiles.
 
 ### Shared install teardown
 
-A worktree that shares the primary checkout's `node_modules` also shares
-its pnpm bin shims. Shims written from inside the worktree record absolute
-worktree paths, so removing the worktree silently breaks `tsc`, `electron`,
-`vitest`, `electron-builder`, and every other package script in the primary
-checkout.
-
-Before removing a worktree, confirm no shim still references one:
+Shared `node_modules` can leave pnpm shims pointing to absolute worktree
+paths, breaking primary scripts including `tsc`, `electron`, `vitest` and
+`electron-builder`. Before removing any worktree run:
 
 ```bash
 grep -h "worktrees/" node_modules/.bin/* apps/*/node_modules/.bin/* \
   packages/*/node_modules/.bin/* | grep -v "^# cmd-shim-target="
 ```
 
-The command must print nothing. If it does, rewrite the offending shims
-back to the primary checkout path, then verify `tsc --version` and
-`electron --version` actually run. Never delete the worktree first and
-leave the shared shims dangling.
+Require empty output. Otherwise rewrite offending shims to the primary
+checkout path and verify `tsc --version` and `electron --version` run
+before removal.
 
 ### Before candidate validation
 
-Refresh the task against the latest remote `main`.
-
-For a private branch that has not been pushed or shared:
+Refresh against latest remote `main`. For private, unpushed branches:
 
 ```bash
 git fetch origin main
 git rebase origin/main
 ```
 
-If the branch has already been shared and rewriting history would be
-unsafe, do not force-push merely to rebase. Use a non-destructive
-integration strategy or rely on the PR integration candidate per § 16.
-
-Resolve conflicts inside your own worktree. Never resolve task conflicts
-by modifying the primary checkout.
+If rewriting shared history is unsafe, integrate non-destructively or
+rely on the PR integration candidate (§ 16). Never force-push.
 
 ### Before opening or updating a PR
 
-The request head must contain the latest `origin/main`. `origin/main`
-must be an ancestor of that head:
+Do not open or update a PR that is behind `origin/main`. Verify ancestry:
 
 ```bash
 git fetch origin main
@@ -299,10 +170,8 @@ git merge-base --is-ancestor origin/main HEAD
 pnpm check:pr-base
 ```
 
-If that fails, refresh in the task worktree (`git rebase origin/main` on
-a private branch; a non-destructive merge when rewriting history would
-be unsafe), then re-run the check. Do not open or update a PR that is
-behind `origin/main`.
+On failure, refresh in the task worktree (private rebase or safe merge
+as above) and repeat the checks.
 
 ### Fixed delivery order
 
@@ -323,100 +192,56 @@ behind `origin/main`.
 14. remove the worktree and merged local branch
 ```
 
-Do not insert `merge task → local main` between steps 6 and 8. The task
-branch itself becomes the local integration candidate by incorporating
-the latest `origin/main`. Do not open or update a PR that is behind
-`origin/main`.
+Never insert `merge task → local main` before task-candidate E2E, even
+if older delivery docs suggest it. See § 16 for both validation stages.
 
-A task-candidate E2E result is valid only when its tested commit and
-base revision are known. The PR integration gate then protects against
-`main` changing between local candidate validation and final merge.
+## 6. Small, Coherent Changes and When to Refactor
 
----
+Prefer the simplest maintainable change with one purpose, clear ownership,
+easy review and rollback. Necessary structural work has feature priority.
+Avoid unrelated refactors, cleanup, mass formatting, dependency upgrades,
+giant commits and wholesale rewrites.
 
-## 6. Small, Coherent Changes — and When to Refactor
+### Refactor first
 
-The goal is the simplest, clearest, long-term maintainable solution
-inside the current task scope. Structural changes that the task actually
-needs have the same priority as feature work.
+Start with incremental, behavior-preserving extraction if any condition
+is verified in scope:
 
-Prefer:
+* Placement violates package boundaries, dependency direction, public
+  exports or ownership, or duplicates rules, state, transitions or paths.
+* A mixed-responsibility module would gain state, protocol, data source
+  or side effect.
+* Structure can eliminate special branches, temporary flags, compatibility
+  patches, circular dependencies, catch-all `Options` or string conventions.
+* I/O, globals or a large UI tree prevent reliable tests of selection,
+  validation, state or error mapping. Extract pure logic first.
+* Another provider, host, backend, protocol version or policy extends a
+  growing switch chain.
+* A patch leaves the underlying ownership, lifecycle, concurrency or
+  error propagation failure intact.
+* A contract or persisted model needs versioning, adaptation or migration
+  before it can evolve.
 
-```text
-small diff · clear responsibility · one coherent purpose
-easy review · easy rollback
-```
+### Keep changes direct
 
-Avoid:
-
-* feature + unrelated refactor
-* drive-by cleanup
-* mass formatting
-* unrelated dependency upgrades
-* giant commits
-* big-bang rewrites
-
-Use incremental, behavior-preserving extraction for large refactors.
-Every intermediate stage must remain buildable and testable.
-
-### Refactor when
-
-Any of the following, verifiable within the task scope, means refactor
-first (or make it the first stage of implementation):
-
-* New behavior in the current location would violate package boundaries,
-  dependency direction, public exports, or clear ownership.
-* The same rule / state / transition would be duplicated across
-  locations, creating a second source of truth or parallel execution
-  path.
-* The target module already mixes multiple responsibilities and this
-  change adds more state, protocol, data source, or side effect.
-* A direct fix requires special branches, temporary flags,
-  compatibility patches, circular deps, catch-all `Options`, or
-  stringly-typed conventions that a structural change would eliminate.
-* Core selection / validation / state / error mapping cannot be tested
-  reliably because of I/O, global state, or a large UI tree; extraction
-  of pure logic first is required to build a real test.
-* The change adds a known variation axis (new provider, host, storage
-  backend, protocol version, policy) and the existing switch chain
-  keeps growing.
-* The bug root cause is unclear state ownership, resource lifecycle,
-  concurrency control, or error propagation, and a surface-level fix
-  would leave the same class of failure in place.
-* A public contract or persisted model can no longer evolve without
-  first introducing a version boundary, adapter, or migration path.
-
-### Do not refactor when
-
-* It is only personal taste, naming, or formatting; the current shape
-  is clear, correct, and consistent with repo conventions.
-* The change is local, logic is direct, ownership is correct, tests are
-  easy, and no duplication / coupling / special path would be added.
-* You are speculating about a future need — no second implementation,
-  real variation axis, or committed roadmap exists today.
-* The finding is unrelated to the current task and does not block a
-  correct implementation. Report it in delivery instead.
-* The benefit cannot be justified by dependency simplification,
-  responsibility narrowing, duplication removal, testability, or a
-  clear reduction in future extension cost.
-* Refactoring would drag in unrelated public API, user-visible, data
-  format, or large migration changes. Shrink the scope; if it truly
-  cannot be avoided, brief the user before continuing.
+Skip taste, naming or formatting refactors of clear, correct, conventional
+code. Keep local, direct, well-owned, testable changes local if they add
+no duplication, coupling or special paths. Avoid speculative needs without
+a second implementation, real variation or committed roadmap. Require
+simpler dependencies, narrower responsibility, less duplication, better
+testability or clearly cheaper extension. Report unrelated nonblockers
+at delivery. Narrow scope to avoid unrelated API, UX, data format or large
+migration changes. Brief the user first if unavoidable.
 
 ### When you do refactor
 
-1. Name the structural problem being removed, the invariants preserved,
-   the scope, and the completion criteria.
-2. Split behavior-preserving structural change from behavior change into
-   stages that can be verified separately: establish tests or a baseline
-   first, then refactor, then implement.
-3. Remove replaced paths, temporary adapters, and dead code created
-   during the change. Do not leave old and new implementations coexisting.
-4. If the refactor crosses packages, public contracts, or data
-   migration boundaries, brief the user on rationale, alternatives,
-   risks, and validation plan before implementing.
-
----
+1. State the structural problem, invariants, scope and completion criteria.
+   Before crossing packages, public contracts or data migration boundaries,
+   brief the user on rationale, alternatives, risks and validation.
+2. Establish tests or a baseline, refactor, then change behavior separately.
+   Keep each stage buildable, testable and independently verifiable.
+3. Remove replaced paths, temporary adapters and resulting dead code.
+   Never leave parallel implementations.
 
 ## 7. Architecture Ratchet
 
@@ -453,8 +278,6 @@ Keep entry files thin: registration, routing, exports, wiring. Business
 rules, parsing, state, and side effects live behind existing
 responsibility boundaries.
 
----
-
 ## 8. State, UI, and Host Responsibilities
 
 ### Renderer stores
@@ -486,8 +309,6 @@ filesystem responsibilities separated when they represent distinct
 concerns. Do not create abstraction layers without a real
 responsibility boundary.
 
----
-
 ## 9. Async and Lifecycle Safety
 
 For changes involving sessions, transcripts, agents, plans, plugins,
@@ -510,8 +331,6 @@ child processes, sidecars, plugin services.
 
 Check cleanup on: reload, disable, uninstall, project switch, session
 switch, window close, restart, shutdown.
-
----
 
 ## 10. Compatibility and Persistence
 
@@ -541,8 +360,6 @@ restart / recovery → partially completed operations
 
 Data migration must not depend on the user manually deleting application
 state.
-
----
 
 ## 11. Security, AI Boundaries, and Error Handling
 
@@ -590,17 +407,11 @@ elevation of host capability.
 * Unexpected failures remain observable and diagnosable without leaking
   sensitive information.
 
----
-
 ## 12. Testing Is Part of Implementation
 
-Testing is decided by behavior risk, regression likelihood, and whether
-static checks can prove correctness — not by diff size. Before coding,
-list the observable behaviors this change alters or must preserve,
-including the representative user path in the affected feature, then
-pick the lowest test level that would actually fail on regression.
-
-Never finish the code and then argue "the change is small, skip tests."
+Before coding, list changed and preserved observable behaviors and the
+representative user path. Assess risk, regression likelihood and static
+proof. Choose the lowest level that would catch a regression.
 
 ### Minimum bar by task type
 
@@ -613,75 +424,61 @@ Never finish the code and then argue "the change is small, skip tests."
 | UI interaction change | Component / interaction tests; use targeted Electron E2E only for real cross-process risk. Do not run `verify:ui:*` unless the user asks |
 | Docs / copy / no-logic config | Verify links, paths, commands, and facts; no unit tests required |
 
-### Must add or update tests when
+### Required coverage
 
-* Fixing a reproducible bug or regression — write a test that fails on
-  the old code first, then fix, then green.
-* Adding or changing observable behavior, business rules, branches,
-  state transitions, error handling, or degradation paths.
-* Any new / changed feature must, beyond targeted branch tests, cover
-  the representative user path through the affected feature — a real
-  sequence of user actions, state transitions, and visible results, not
-  only extracted pure functions or isolated exception branches. If an
-  existing integration / component / contract test already covers it,
-  actually run it and cite the mapping in delivery.
-* Changing public API, tool / prompt schema, IPC / RPC, events,
-  serialization, persisted format, migration, or cross-package contract.
-* Changing permission, security boundary, external input validation,
-  file paths, credential handling, or other high-consequence logic.
-* Async races, retry, timeout, cancellation, concurrency, resource
-  ownership, or init / dispose lifecycle.
-* Refactors crossing responsibility or module boundaries where type
-  checking is not enough to prove event order and side effects are
-  unchanged.
-* UI render conditions, user input, form submission, keyboard / pointer
-  interaction, focus, accessible semantics, routing, async loading, or
-  error recovery on important surfaces.
+Add or update tests for:
 
-If code is hard to test **because** of mixed responsibilities, I/O
-coupling, or global state, refactor per § 6 to create testable seams
-first. "Currently hard to test" is not an excuse to skip tests.
+* Reproducible bugs or regressions. Fail on old code before fixing,
+  then confirm green.
+* Observable behavior, rules, branches, state transitions, errors or
+  degradation. For each new or changed feature, cover both branches
+  and a representative sequence of user actions, state changes and
+  visible results. Run and cite any existing integration, component
+  or contract test used for this path.
+* Public APIs, tool/prompt schemas, IPC/RPC, events, serialization,
+  persisted formats, migrations and cross-package contracts.
+* Permissions, security boundaries, external validation, file paths,
+  credentials and other high-consequence logic.
+* Races, retries, timeouts, cancellation, concurrency, resource ownership,
+  initialization and disposal.
+* Cross-module or responsibility shifts where types cannot prove event
+  order and side effects.
+* Important UI rendering conditions, input, submission, keyboard/pointer
+  interaction, focus, accessibility, routing, async loading and recovery.
 
-### May skip new tests when
+If mixed responsibilities, I/O or globals block testing, refactor first
+(§ 6). Difficulty never excuses missing coverage.
 
-New tests may be omitted (verification is still required) only when:
+### Exceptions for new tests
 
-* Pure docs, comments, spelling, no-logic copy, or type declaration
-  tidy-ups with no runtime effect.
-* Pure visual styling, design tokens, or static asset swaps that do
-  not affect interaction, responsive usability, accessible semantics,
-  or content layout.
-* Generated files updated mechanically from a verified source; test
-  the generator or source, not the generated output.
-* Behavior-preserving mechanical refactor already covered by existing
-  tests, no new branches / states / boundaries — actually run those
-  tests and cite the coverage.
-* Branchless thin exports, type re-forwarders, or DI wiring whose
-  errors are caught by typecheck, architecture guards, or existing
-  contract tests.
+Verification remains mandatory. Omit new tests only for:
 
-"Diff is small", "no time", "manually clicked through", "typecheck
-passed", or "full tests are slow" are not reasons to skip tests. When
-you skip, state the basis, the alternative verification you ran, and
-the residual risk in delivery.
+* Docs, comments, spelling, no-logic copy or type declaration
+  cleanup without runtime effects.
+* Styling, tokens or static assets with no impact on interaction,
+  responsive usability, accessibility or content layout.
+* Mechanical generation from verified sources. Test the source or generator.
+* Mechanical behavior-preserving refactors with no new branches, states
+  or boundaries. Run existing covering tests and cite coverage.
+* Branchless thin exports, type forwarding or DI wiring covered by
+  typecheck, architecture guards or contract tests.
+
+Small diffs, time pressure, manual clicks, passing typecheck or slow
+suites never justify skipping. Report the basis, alternative verification
+performed and residual risk.
 
 ### Test level and quality
 
-* Pure compute / selection / validation / state → fast unit tests.
-* Public boundaries → contract tests.
-* Cross-module flows → integration tests.
-* E2E only for real browser / Electron / process / filesystem / network
-  boundaries that lower layers cannot prove.
-* User-path tests enter from a user-reachable entry point or the
-  nearest component / service public interface. Use real internal
-  wiring; mock only at real external boundaries.
-* Assert on observable behavior and stable contracts. Do not lock down
-  private implementations, incidental call counts, fragile DOM
-  hierarchies, or large snapshots.
-* Mock only at real external edges. Do not mock all internal
-  collaborators and then assert on the mocks.
-* Use controlled clocks, fixed inputs, and explicit sync points for
-  time / random / concurrency / retry. No arbitrary `sleep`.
+* Unit-test pure computation, selection, validation and state. Use contract
+  tests at public boundaries and integration tests across modules.
+  Reserve E2E for real browser, Electron, process, filesystem or network
+  boundaries lower levels cannot prove.
+* Start user paths at a reachable entry or nearest public component/service
+  interface. Use real internal wiring and mock only external edges.
+* Assert observable behavior and stable contracts. Avoid private details,
+  incidental call counts, fragile DOM hierarchies and large snapshots.
+* Control clocks, fix inputs and synchronize concurrency and retries
+  explicitly. No arbitrary `sleep`.
 
 ### Command surface
 
@@ -698,52 +495,27 @@ cargo test -p host-core --locked
 cargo clippy -p host-core --all-targets
 ```
 
-The exact set follows the surface changed. Do not run unrelated
-expensive validation for ceremony when a narrower gate is authoritative,
-and do not skip an applicable gate merely because narrower tests passed.
+Run every applicable gate, avoiding unrelated expensive checks. Never
+report skipped checks as passed.
 
-Never report a skipped command as passing.
-
-`verify:ui:*` starts or attaches to a Desktop instance and must only run
-when the user explicitly asks in the current task. UI / icon / style /
-main-renderer changes do not by themselves authorize it, and do not ask
-the user just because the change is UI-shaped.
-
----
+`verify:ui:*` starts or attaches to Desktop. Run only on explicit request
+in the current task. UI, icon, style or main-renderer changes alone
+neither authorize it nor warrant asking.
 
 ## 13. Specs Stay Synchronized
 
-Observable behavior changes must update the relevant spec.
-
-Changes to architecture, public interfaces, data ownership, security
-boundaries, or frozen decisions require an ADR when appropriate.
-
-User-visible or protocol-visible behavior changes update the
-corresponding E2E scenario documentation.
-
-Pure behavior-preserving refactors normally do not require product-spec
-changes.
-
-Development-workflow or validation-policy changes synchronize the
-relevant files under `docs/spec/06-delivery/`.
-
-Do not intentionally leave contradictory workflow instructions in the
-repository.
-
----
+Observable behavior changes must update the relevant spec. Update E2E
+scenarios for user-visible or protocol-visible changes. Follow § 4 for
+ADRs, including frozen decisions where applicable. Behavior-preserving
+refactors normally need no product-spec changes. Sync workflow or
+validation policy changes under `docs/spec/06-delivery/`. Never knowingly
+leave contradictory workflow instructions.
 
 ## 14. GitHub Issue Intake
 
-A linked issue is an intake request, not proof that the reported
-problem exists.
-
-Before implementation:
-
-1. Fetch the issue.
-2. Read title, body, comments, labels, and state.
-3. Verify the claim against current code.
-4. For bugs, reproduce or provide concrete evidence.
-5. For features, verify the requested behavior is actually missing.
+Before implementing, fetch the linked issue, read title, body, comments,
+labels and state, and verify against current code. Reproduce bugs or
+provide concrete evidence. Confirm requested features are missing.
 
 For bug reports, classify:
 
@@ -761,8 +533,6 @@ it only when the conclusion is clear and the task authorizes issue
 management. If verification is inconclusive, report what was checked
 and leave it open. Do not implement first and investigate later.
 
----
-
 ## 15. GitHub Pull Request Intake
 
 **Temporary PR type scope (effective 2026-09-26).** Outside contributions
@@ -776,125 +546,41 @@ and automated agent work they direct — keep every change type. The
 restriction is lifted by removing this paragraph and R6.1 in
 `docs/spec/06-delivery/03-ai-development-workflow.md`.
 
-For a linked pull request, fetch it first. Do not replace the
-contributor's work until the review below is complete.
+Fetch linked PRs first. Complete review before replacing any work.
+The PR must fix the reported root cause with the smallest coherent change.
 
-A sound direction is not enough to land. Independently verify that the
-change must fix the reported root cause with the smallest coherent
-change:
+1. Independently verify the problem per § 14.
+2. Confirm the diff removes the original failure. Symptom fixes, docs,
+   config tests, extra files, refactors or partial workarounds cannot
+   substitute for a complete fix.
+3. If incomplete, neither approve nor merge. Comment with evidence in
+   the PR language. Prefer minimal completion of a viable approach.
+   Do not rewrite or silently reimplement unless asked to take over.
+4. If verified and complete, preserve work and authorship. Never
+   force-push contributor branches or demand restarts for minor issues.
+   Defer missing specs, extra tests, i18n, naming or formatting only
+   when unnecessary to prove the fix (§ 12). Make only minimal landing
+   fixes for blockers that would break `main`.
 
-1. The reported problem is real (same bar as § 14).
-2. The diff removes that failure mode at the root — not a nearby
-   symptom, a docs-only restatement, a config contract test, or a
-   partial workaround that leaves the original path intact.
-3. Extra files, refactors, and spec theater do not compensate for an
-   incomplete fix.
+Merge drafts only when explicitly authorized or marked ready.
 
-If (2) or (3) fail:
+### Landing blockers
 
-* do not merge
-* do not approve as "direction is fine, follow up later"
-* comment with the evidence in the pull request's language
-* prefer a minimal completion of the author's approach when that
-  approach can actually reach the root cause
-* do not rewrite from scratch, force-push, or silently reimplement
-  unless the user asks to take the work over
-
-If (1)–(3) hold:
-
-* preserve the contributor's work and authorship
-* do not force-push a contributor's branch
-* do not ask them to restart for minor style / completeness issues
-* missing specs, extra tests, i18n, naming, or formatting are
-  follow-up only when they are not required to prove the root-cause
-  fix (see § 12)
-* make only minimal landing fixes when a landing blocker would
-  break `main`
-
-Do not merge a draft PR unless explicitly authorized or marked ready.
-
-Landing blockers:
-
-* build failure
-* typecheck failure
-* relevant test failure
-* required E2E failure
-* merge conflict
-* PR head does not contain the latest `origin/main`
-* data corruption risk
-* security violation
-* secret leakage
-* privilege / sandbox bypass
-* unresolved incompatible protocol change
-* does not actually fix the reported root cause
-* larger than the smallest coherent fix without a stated reason
-
-A sound idea does not override a failing landing gate.
-
-### Two validation stages
-
-```text
-Task Candidate Validation
-        ↓
-PR Integration Validation
-```
-
-Task Candidate Validation runs in the request worktree after the
-request branch incorporates the latest available `origin/main`.
-
-PR Integration Validation verifies the actual code that is about to
-land, using:
-
-* GitHub PR merge ref
-* merge queue candidate
-* equivalent synthetic merge commit
-* another trusted integration candidate produced from current target
-  `main`
-
-Do not require the task to be merged into local `main` to perform E2E.
-
-A PR head commit and an integration candidate are equivalent only when
-they produce the same executable tree against the relevant target
-`main`. If `main` changed after task-candidate validation, the old
-local result remains useful evidence but does not by itself prove the
-new integration candidate.
-
----
+* Failed build, typecheck, relevant tests or required E2E.
+* Merge conflicts or PR head missing latest `origin/main`.
+* Data corruption risk, security violations, secret leakage, privilege
+  or sandbox bypass, unresolved incompatible protocol changes.
+* Unfixed root cause or unexplained excess scope.
 
 ## 16. E2E Validates Integration Candidates, Not Branch Names
 
-E2E validates executable integration state. It does **not** validate
-whether Git reports the current branch name as `main`.
-
-The invariant:
-
-```text
-latest applicable main + task changes = candidate executable state
-```
-
-not:
-
-```text
-current branch name == main
-```
-
 ### 16.1 Task-candidate E2E
 
-Every code-bearing change runs relevant E2E suites against a candidate
-that contains:
-
-1. the request's commits
-2. the latest `origin/main` incorporated at candidate preparation
-3. all conflict resolutions required to combine them
-
-Normally:
-
-```bash
-git fetch origin main
-git rebase origin/main
-```
-
-then E2E from the same task worktree.
+For every code-bearing change, follow § 5 to refresh the request branch.
+Run relevant suites in that worktree against the task commits, latest
+`origin/main` at preparation and all conflict resolutions. Never modify
+local `main` to create a candidate. Results require known tested and base
+revisions and apply only to the commit tested.
 
 Record:
 
@@ -906,15 +592,14 @@ Result:
 Environment:
 ```
 
-An E2E result applies only to the commit that actually ran. Do not
-modify local `main` to create this candidate.
-
 ### 16.2 PR integration E2E
 
-The final landing decision uses PR integration E2E, run against the
-integration candidate defined above.
-
----
+Base final landing on E2E of the actual integration candidate against
+current target `main`. Use the GitHub PR merge ref, merge queue candidate,
+equivalent synthetic merge commit or another trusted integration candidate.
+PR head is equivalent only with the same executable tree against the
+relevant base. If `main` advances, earlier task results alone cannot
+validate the new candidate.
 
 ## 17. Git Hygiene and Commit Messages
 
@@ -954,8 +639,6 @@ command.
 * Do not force-push. If a rebase conflict lands in a file not touched
   by this task, stop and hand back to the user.
 
----
-
 ## 18. Delivery Report
 
 At the end of a task, state briefly:
@@ -968,8 +651,6 @@ At the end of a task, state briefly:
 
 Do not claim a test, build, or manual verification passed when it was
 not actually executed.
-
----
 
 ## 19. Maintaining This File
 
