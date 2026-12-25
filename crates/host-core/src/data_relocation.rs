@@ -249,7 +249,9 @@ fn rewrite_capability_state(path: &Path, roots: &Roots) -> Result<()> {
                 .as_deref()
                 .and_then(|path| roots.remap(path))
             {
-                identity.project_path = Some(project);
+                // Match CapabilityState lookup even for an empty suffix or native separators.
+                identity.project_path =
+                    Some(crate::agent_capabilities::normalize_project_path(&project));
                 changed = true;
                 serde_json::to_string(&identity)?
             } else {
@@ -350,6 +352,20 @@ pub fn relocate(source: &Path, destination: &Path) -> Result<()> {
             let mut changed = false;
             if let Some(entries) = value.as_array_mut() {
                 for entry in entries {
+                    // Activation belongs to the project, independent of the plugin's install source.
+                    if let Some(projects) = entry
+                        .pointer_mut("/scope/projects")
+                        .and_then(Value::as_array_mut)
+                    {
+                        for project in projects {
+                            if let Some(path) = project.as_str().and_then(|path| roots.remap(path))
+                            {
+                                *project =
+                                    Value::String(crate::activation::normalize_project_path(&path));
+                                changed = true;
+                            }
+                        }
+                    }
                     if matches!(
                         entry.get("source").and_then(Value::as_str),
                         Some("installed" | "marketplace")

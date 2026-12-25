@@ -179,7 +179,7 @@ Rust's offline `--relocate-data <old-root> <copied-root>` mode owns structured
 path relocation in the copied SQLite index, transcripts/revisions/checkpoints,
 outbox, installed plugin registry and agent capability metadata. It does not boot
 RPC, upgrade schemas, recover turns, or sweep scratch or visualizations. It changes only known
-path-bearing fields under the old root. External projects, dev/builtin plugins,
+path-bearing fields under the old root. External projects, dev/builtin plugin paths,
 narrative text, commands, source code, secrets, and arbitrary plugin-private formats
 are preserved. Credentials and their machine key migrate as bytes with their
 permissions. SQLite ownership stays exclusively in Rust.
@@ -188,6 +188,10 @@ Relocated project database paths and project-memory/instruction keys retain the
 repository's normalized project-path spelling. In particular, Windows migration
 must not turn slash-normalized lookup keys into mixed-separator keys that make
 existing project memory appear empty after reopening the Host.
+Capability identities use the same normalized paths as lookup, including when
+the project is the data root itself. A collision after normalization aborts
+relocation. Plugin activation scopes follow moved projects regardless of plugin
+source, preserving the mode, enablement, permissions and external project entries.
 
 Only after validation/relocation succeeds is the flushed bootstrap pointer
 atomically replaced. Errors keep the old profile active and visible in settings;

@@ -481,13 +481,22 @@ fn project_capability_overrides_follow_the_moved_project_without_changing_global
 
 #[test]
 fn refuses_colliding_project_capability_keys_without_losing_an_override() {
+    assert_capability_collision("project");
+}
+
+#[test]
+fn refuses_colliding_root_capability_keys_after_normalization() {
+    assert_capability_collision("");
+}
+
+fn assert_capability_collision(suffix: &str) {
     use crate::agent_capabilities::{CapabilityLevel, CapabilityState};
     let temporary = tempfile::tempdir().unwrap();
     let source = temporary.path().join("old");
     let destination = temporary.path().join("new");
     fs::create_dir_all(&source).unwrap();
     let mut original = CapabilityState::new(&source, "skills");
-    for project in [source.join("project"), destination.join("project")] {
+    for project in [source.join(suffix), destination.join(suffix)] {
         original
             .set_enabled(
                 "skills",
@@ -608,4 +617,73 @@ fn encoded_tool_images_remain_lossless_in_all_relocated_file_kinds() {
             1
         );
     }
+}
+
+#[test]
+fn root_project_keeps_both_denials_and_explicit_grants_after_reopening() {
+    use crate::agent_capabilities::{CapabilityLevel::Global, CapabilityState};
+
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("custom/data");
+    let destination = temp.path().join("new/data");
+    let mut state = CapabilityState::new(&source, "skills");
+    state
+        .set_enabled("skills", Global, "limited", None, false)
+        .unwrap();
+    state
+        .set_enabled("skills", Global, "limited", source.to_str(), true)
+        .unwrap();
+    state
+        .set_enabled("skills", Global, "blocked", source.to_str(), false)
+        .unwrap();
+
+    copy_directory(&source, &destination);
+    relocate(&source, &destination).unwrap();
+    for root in [&source, &destination] {
+        let reopened = CapabilityState::new(root, "skills");
+        assert!(!reopened.enabled("skills", Global, "blocked", root.to_str()));
+        assert!(reopened.enabled("skills", Global, "limited", root.to_str()));
+        assert!(!reopened.enabled(
+            "skills",
+            Global,
+            "limited",
+            temp.path().join("other").to_str()
+        ));
+    }
+}
+
+#[test]
+fn plugin_scope_follows_internal_projects_without_moving_external_grants() {
+    use crate::activation::ActivationScope;
+
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("custom/data");
+    let destination = temp.path().join("new/data");
+    let external = temp.path().join("custom/data-other");
+    let private = "plugins/data/example/settings.json";
+    fs::create_dir_all(source.join("plugins/data/example")).unwrap();
+    fs::create_dir_all(source.join("project")).unwrap();
+    fs::write(source.join(private), b"{}").unwrap();
+    let registry = "plugins/registry.json";
+    let original = json!([{
+        "id":"example", "name":"Example", "version":"1.0.0", "status":"enabled",
+        "source":"installed", "path":source.join("plugins/installed/example"),
+        "enabled":true, "permissions":["fs.read"],
+        "scope":{"mode":"projects","projects":[source.join("project"),external]}
+    }]);
+    fs::write(source.join(registry), original.to_string()).unwrap();
+    copy_directory(&source, &destination);
+    relocate(&source, &destination).unwrap();
+
+    let moved = read_json(&destination.join(registry));
+    let scope: ActivationScope = serde_json::from_value(moved[0]["scope"].clone()).unwrap();
+    assert!(scope.matches(destination.join("project").to_str()));
+    assert!(scope.matches(external.to_str()));
+    assert!(!scope.matches(source.join("project").to_str()));
+    assert!(!scope.matches(destination.join("project-other").to_str()));
+    assert!(!scope.matches(None));
+    assert_eq!(moved[0]["permissions"], original[0]["permissions"]);
+    assert_eq!(moved[0]["enabled"], true);
+    assert_eq!(fs::read(destination.join(private)).unwrap(), b"{}");
+    assert_eq!(read_json(&source.join(registry)), original);
 }
