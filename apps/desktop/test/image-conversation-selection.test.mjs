@@ -207,7 +207,7 @@ test("launch succeeds with a dual-capability image-marked model and keeps the im
   assert.deepEqual(bindingCalls, [["images", dualCapability.modelId]]);
   assert.deepEqual([...calls].sort(), [
     "agents.active", "agents.disabledBuiltins", "commandShells.list",
-    "mcp.active", "providers.getSecret", "providers.list",
+    "mcp.active", "providers.list",
     "skills.active", "skills.disabledBuiltins",
   ]);
 });
