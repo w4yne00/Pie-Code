@@ -242,7 +242,8 @@
   browser state remain readable. These retry fixtures are not full-payload
   deletion tests and retain their synthetic profiles.
 - **Coverage:** `pnpm test:e2e:storage` runs `e2e-storage-settings.mjs`,
-  `e2e-storage-migration.mjs`, `e2e-storage-bootstrap.mjs`,
+  `e2e-storage-migration.mjs`, `e2e-storage-plugin-scope.mjs`,
+  `e2e-storage-bootstrap.mjs`,
   `e2e-storage-directory.mjs`, `e2e-storage-files.mjs`, and
   `e2e-storage-backup-lock.mjs`. The first uses the
   production renderer/API with only preload mocked; the latter suites run real
@@ -250,6 +251,15 @@
   intercepts relaunch to inspect its result, then explicitly starts another isolated
   child; it does not launch the user's desktop. The same bootstrap harness
   exercises missing-default recovery without showing native dialogs.
+  The plugin scope fixture exercises real Node plugin tools before and after
+  revocation, cold restart, restoring an offline copy and moving out of a
+  selected parent. Verify internal and external reads, denied writes and
+  unavailable tools in an excluded project. Repeat after restoring a global
+  plugin's saved project selection and reopening the Host. Register a missing
+  descendant at the destination and verify that an expanding copy fails before
+  publication, source fingerprints match and the original sessions reopen.
+  Rust also covers inherited and explicit selections, disabled plugins,
+  unchanged rows, empty lists and conflicts after switching back.
   `storage-maintenance.test.mjs` and Rust `data_relocation` tests cover rollback
   and path/filesystem boundaries.
 

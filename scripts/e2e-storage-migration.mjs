@@ -21,7 +21,10 @@ const scratch = await realpath(await mkdtemp(join(tmpdir(), "pi-storage-migratio
 const source = { data: join(scratch, "old-data"), browser: join(scratch, "old-browser") };
 const target = join(scratch, "destination");
 const pluginSource = join(scratch, "plugin-source");
-const sourceHost = new Host(binary, source.data);
+const home = join(scratch, "home");
+await mkdir(home);
+const isolated = { env: { HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: join(home, "agent") } };
+const sourceHost = new Host(binary, source.data, isolated);
 let destinationHost;
 const storageBundle = join(scratch, "storage.mjs");
 
@@ -66,6 +69,11 @@ try {
   await sourceHost.call("workspace.set", { path: insideProject });
   await sourceHost.call("project.memory.set", { path: insideProject, content: "Durable project memory" });
   const { session: projectSession } = await sourceHost.call("session.create", { title: "Project binding", projectPath: insideProject });
+  // Register a descendant of the future destination, then remove its folder.
+  const conflict = join(scratch, "conflict");
+  const stale = join(conflict, "data/projects/local-project/missing");
+  await mkdir(stale, { recursive: true });
+  const { session: staleSession } = await sourceHost.call("session.create", { projectPath: stale, title: "Unavailable project" });
   await sourceHost.call("workspace.set", { path: externalProject });
   await sourceHost.call("session.appendMessage", { sessionId: session.id, message: {
     id: randomUUID(), role: "user", content: `Historical path: ${pasted}`, createdAt: new Date().toISOString(),
@@ -76,10 +84,43 @@ try {
     attachments: [{ kind: "file", name: "input.txt", ref: pasted }] });
   await sourceHost.call("settings.set", { language: "zh-CN", theme: "light", enterToSend: false });
   await sourceHost.call("secrets.set", { secretRef: "secret:e2e-storage-fixture", value: "temporary-fixture-credential" });
-  await put(join(pluginSource, "manifest.json"), JSON.stringify({ schemaVersion: 1, id: "storage-e2e", name: "Storage fixture", version: "1.0.0", main: "main.js", permissions: [] }));
+  await put(join(pluginSource, "manifest.json"), JSON.stringify({ schemaVersion: 1, id: "storage-e2e", name: "Storage fixture", version: "1.0.0", main: "main.js", permissions: ["fs.read.workspace", "fs.write.workspace"] }));
   await put(join(pluginSource, "main.js"), "module.exports = {};");
-  await sourceHost.call("plugins.installFromPath", { path: pluginSource, enable: false });
+  await assert.rejects(
+    sourceHost.call("plugins.installFromPath", { path: pluginSource, enable: true, grantedPermissions: ["fs.read.workspace"] }),
+    { errorCode: "PLUGIN_PERMISSION_DENIED" },
+  );
+  await sourceHost.call("plugins.installFromPath", {
+    path: pluginSource, enable: true, grantedPermissions: ["fs.read.workspace", "fs.write.workspace"],
+  });
+  await sourceHost.call("plugins.revokePermissions", { id: "storage-e2e", permissions: ["fs.write.workspace"] });
+  await sourceHost.call("plugins.setScope", {
+    id: "storage-e2e", mode: "projects", projects: [insideProject, externalProject],
+  });
+  for (const id of ["limited", "blocked"]) {
+    await sourceHost.call("skills.create", {
+      id, level: "global", shape: "directory", name: id, description: "Migration scope fixture",
+      body: "# Migration fixture", enabled: id === "blocked",
+    });
+    await sourceHost.call("skills.setEnabled", {
+      id, level: "global", projectPath: source.data, enabled: id === "limited",
+    });
+  }
+  async function checkScope(host, data) {
+    const { plugins } = await host.call("plugins.list");
+    const plugin = plugins.find((entry) => entry.id === "storage-e2e");
+    assert.deepEqual(plugin.permissions, ["fs.read.workspace"]);
+    assert.equal(plugin.scope.mode, "projects");
+    assert.deepEqual([...plugin.scope.projects].sort(), [join(data, "projects/local-project"), externalProject].sort());
+    for (const projectPath of [data, externalProject]) {
+      const { skills } = await host.call("skills.active", { projectPath });
+      assert.equal(skills.some((s) => s.id === "limited"), projectPath === data);
+      assert.equal(skills.some((s) => s.id === "blocked"), projectPath !== data);
+    }
+  }
+  await checkScope(sourceHost, source.data);
   await closeGracefully(sourceHost);
+  await rm(join(conflict, "data"), { recursive: true });
   await put(join(source.data, "plugins/data/storage-e2e/state.json"), '{"keep":"private plugin state"}');
   await put(join(source.data, "cache/disposable.bin"), "disposable host cache");
   await put(join(source.data, "attachments/blob"), "durable attachment bytes");
@@ -93,6 +134,27 @@ try {
   }
   const beforeData = await fingerprint(source.data);
   const beforeBrowser = await fingerprint(source.browser);
+  const rejectStages = [];
+  await assert.rejects(storage.migrateFiles({
+    source, target: conflict, anchor: source.browser, id: randomUUID(),
+    progress: value => rejectStages.push(value.stage),
+    relocate: (oldRoot, newRoot) => promisify(execFile)(binary, ["--relocate-data", oldRoot, newRoot]),
+  }), /expand plugin activation/);
+  assert(!rejectStages.includes("complete"));
+  assert.deepEqual(await fingerprint(source.data), beforeData);
+  assert.deepEqual(await fingerprint(source.browser), beforeBrowser);
+  const reopened = new Host(binary, source.data, isolated);
+  try {
+    await reopened.start();
+    await checkScope(reopened, source.data);
+    assert.equal((await reopened.call("session.get", { id: staleSession.id })).session.projectPath, stale);
+    assert.equal((await reopened.call("session.get", { id: session.id })).session.messages[0].attachments[0].ref, pasted);
+    await closeGracefully(reopened);
+  } finally {
+    await reopened.stop();
+  }
+  console.log("PASS rejected conflicting copy, unchanged source fingerprints and reopened original sessions");
+  const resumedData = await fingerprint(source.data);
   const stages = [];
   let relocations = 0;
   const next = await storage.migrateFiles({ source, target, anchor: source.browser, id: randomUUID(),
@@ -105,7 +167,7 @@ try {
   });
   assert.equal(relocations, 1);
   for (const stage of ["scanning", "copying", "verifying", "relocating", "complete"]) assert(stages.includes(stage), stage);
-  assert.deepEqual(await fingerprint(source.data), beforeData, "old data profile stays byte-identical");
+  assert.deepEqual(await fingerprint(source.data), resumedData, "old data profile stays byte-identical");
   assert.deepEqual(await fingerprint(source.browser), beforeBrowser, "old browser profile stays byte-identical");
   const movedPasted = join(next.data, "scratch", session.id, "pasted/input.txt");
   assert.equal(await readFile(movedPasted, "utf8"), "preserved user document");
@@ -113,7 +175,7 @@ try {
     assert.equal(await readlink(join(next.data, "scratch", session.id, "absolute-link")), movedPasted);
     assert.equal((await lstat(join(next.data, "secrets/.machine-key"))).mode & 0o777, 0o600);
   }
-  destinationHost = new Host(binary, next.data);
+  destinationHost = new Host(binary, next.data, isolated);
   await destinationHost.start();
   const { session: restored } = await destinationHost.call("session.get", { id: session.id });
   assert.equal(restored.messages[0].attachments[0].ref, movedPasted);
@@ -130,7 +192,15 @@ try {
   assert.equal(credential, "temporary-fixture-credential");
   const { plugins } = await destinationHost.call("plugins.list");
   assert.equal(plugins.find((plugin) => plugin.id === "storage-e2e").path, join(next.data, "plugins/installed/storage-e2e"));
+  await checkScope(destinationHost, next.data);
   await closeGracefully(destinationHost);
+  const rollback = new Host(binary, source.data, isolated);
+  try {
+    await rollback.start();
+    await checkScope(rollback, source.data);
+  } finally {
+    await rollback.stop();
+  }
   const critical = ["pi.sqlite", "sessions", "secrets", "scratch", "attachments", "plugins/data", "logs"];
   const preserved = await Promise.all(critical.map((name) => fingerprint(join(next.data, name))));
   await storage.clearCaches(next);
