@@ -222,7 +222,9 @@ impl Database {
             return Ok(None);
         };
         if let Some(canonical) = canonical_project_path(&path) {
-            if path != canonical && path.to_uppercase() == canonical.to_uppercase() {
+            if path != canonical
+                && super::project_path_migration::same_project_spelling(&path, &canonical)
+            {
                 let has_row: bool = self.conn.query_row(
                     "SELECT EXISTS(SELECT 1 FROM projects WHERE path=?1)",
                     [&path],

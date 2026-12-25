@@ -26,8 +26,10 @@ journeys cover successful reads, saves and directory browsing.
 - Create a temporary profile, real `Alpha` directory, two conversations with
   transcript bytes, and an unrelated project/conversation. Seed the historical
   lowercase project row and move one conversation to it while the Host is stopped.
-- Restart: require schema v28 and a v27 backup retaining both original owners,
-  one project, both conversations owned by it, and both
+- Restart: require the current Host schema and a v27 backup retaining both
+  original owners. Verify the unified owners at v28 (in the v28 backup when
+  later migrations run) and after upgrade. Require one project, both
+  conversations owned by it, and both
   transcripts preserved. Delete by the lowercase spelling: require both owned
   conversations/files removed, no reappearing alias row, and the unrelated
   conversation and physical project directory preserved.
@@ -1840,6 +1842,11 @@ journeys cover successful reads, saves and directory browsing.
   list. Check A's ID, name, indexed path, confirmation and removal request.
   Repeat with a legacy B and a named B with live work, through both menus.
   B keeps its sessions, tasks, group, instructions, memory and source files.
+  Repeat with distinct roots whose uppercase spellings match, redirecting
+  the root or its parent. Compare project owners before and after both list
+  calls, then verify deletion or running-task refusal. Hold the removal RPC
+  while requesting a new workspace. On completion neither automatic fallback
+  nor clearing may supersede the queued switch, even if that switch fails.
   Inject a late database failure and verify rollback including scratch files.
   After commit, failed fallback, workspace clearing, onboarding or inventory
   refresh must warn separately without reporting a failed deletion or

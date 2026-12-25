@@ -555,6 +555,7 @@ export function createProjectSlice({
     deleteProject: async (path) => {
       const key = normalizeProjectPath(path);
       if (!key) return;
+      const intent = runtime.currentNavigationIntent();
       const keys = new Set([key]);
       const matches = (candidate?: string | null) =>
         keys.has(normalizeProjectPath(candidate) ?? "");
@@ -594,7 +595,15 @@ export function createProjectSlice({
           // Recent projects are a best-effort renderer cache.
         }
         const active = get().activeProjectPath;
-        if (active && matches(active)) await get().closeProjectPath(active);
+        if (active && matches(active)) {
+          if (runtime.navigationIntentIsCurrent(intent)) {
+            await get().closeProjectPath(active);
+          } else {
+            // A newer navigation may still be queued behind removal. Release
+            // the deleted binding without starting a competing navigation.
+            clearLocalWorkspace(true);
+          }
+        }
         persistCurrentSidebar(get);
         await get().refreshSessions().catch(warnAfterRemoval);
       } finally {

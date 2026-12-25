@@ -16,6 +16,9 @@ become available after startup. Missing directories retain their normalized
 spelling until resolution proves an alias. Do not lowercase all Windows/macOS
 paths: case-sensitive directories/volumes remain distinct, remote project ids
 are opaque, and a retargeted symlink must not redirect stored ownership.
+Even when two paths uppercase to the same string, a link at the root or
+in a differing ancestor is not proof of a case alias. Preserve both owners
+if the differing components cannot be verified as ordinary directories.
 After reconciliation, removal prefers an exact stored path before filesystem
 canonicalization. Existing busy checks and permanent-deletion confirmation apply
 to the resulting unified project and all of its sessions.

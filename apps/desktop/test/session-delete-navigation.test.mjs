@@ -720,3 +720,51 @@ test("late onboarding failure after deletion preserves the new workspace", { tim
   assert.equal(get().activeProjectPath, "/new");
   assert.deepEqual(get().openProjectPaths, ["/new"]);
 });
+
+for (const scenario of ["clear", "fallback", "switch", "switch with fallback", "failed switch"]) {
+  test("workspace navigation during deletion: " + scenario, { timeout: 5000 }, async t => {
+    const fallback = scenario.includes("fallback");
+    const switching = scenario.includes("switch");
+    const failed = scenario === "failed switch";
+    const active = session("gone", { projectPath: "/gone" });
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const writes = [];
+    const warnings = [];
+    setup(t, [active], active, {
+      [IPC.invoke.projectRemove]: async (_, ipc) => {
+        started.resolve();
+        await release.promise;
+        ipc.remove(active.id);
+        return ok({ removed: true, removedPath: "/gone", sessionsRemoved: 1 });
+      },
+      [IPC.invoke.projectSet]: path => {
+        writes.push(path);
+        return failed ? error("New project unavailable") : ok({ workspace: { path, name: path } });
+      },
+      [IPC.invoke.projectClear]: () => { writes.push(null); return ok({}); },
+      [IPC.invoke.appGetOnboarding]: () => ok({}),
+    }, {
+      activeProjectPath: "/gone", workspace: { path: "/gone" },
+      openProjectPaths: fallback ? ["/fallback", "/gone"] : ["/gone"],
+      showToast(message) { warnings.push(message); },
+    });
+    const removing = confirmRemoval({ path: "/gone" }, [], get().deleteProject);
+    await started.promise;
+    const opening = switching ? get().switchProjectPath("/new") : Promise.resolve();
+    assert.equal(get().activeProjectPath, "/gone");
+    assert.deepEqual(writes, []);
+    release.resolve();
+    const [outcome] = await Promise.all([
+      removing, failed ? assert.rejects(opening, /New project unavailable/) : opening,
+    ]);
+    assert.deepEqual(outcome, { deleted: true, failure: undefined });
+    const requested = switching ? "/new" : fallback ? "/fallback" : null;
+    assert.deepEqual(writes, [requested]);
+    const expected = failed ? null : requested;
+    assert.equal(get().activeProjectPath, expected ?? undefined);
+    assert.equal(get().workspace?.path ?? null, expected);
+    assert.equal(get().openProjectPaths.includes("/gone"), false);
+    assert.deepEqual(warnings, []);
+  });
+}

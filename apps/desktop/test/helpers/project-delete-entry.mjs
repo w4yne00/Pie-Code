@@ -4,6 +4,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { resolve } from "node:path";
 import { ErrorCodes, err, ok } from "../../../../packages/shared/src/errors.ts";
 import { IPC } from "../../../../packages/shared/src/protocol.ts";
+import { createNavigationIntentController } from "../../src/lib/navigation-intent.ts";
 import { normalizeProjectPath } from "../../src/lib/sidebar-session-groups.ts";
 
 // Exercise the menu, confirm, store, API and IPC callbacks without mounting
@@ -44,10 +45,15 @@ function connect(host, state) {
   const create = expression(slice.slice(slice.indexOf("function createProjectSlice(")), {
     api: { removeProject }, normalizeProjectPath, removeRecentProject() {},
   });
+  const intents = createNavigationIntentController();
   return create({
     get: () => state,
     set: (update) => Object.assign(state, update(state)),
-    runtime: { queueWorkspaceAlignment: (fn) => fn() },
+    runtime: {
+      queueWorkspaceAlignment: (fn) => fn(),
+      currentNavigationIntent: intents.snapshot,
+      navigationIntentIsCurrent: intents.isCurrent,
+    },
     persistCurrentSidebar() {},
   }).deleteProject;
 }

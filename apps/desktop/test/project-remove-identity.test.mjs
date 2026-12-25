@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -64,22 +64,41 @@ async function removeFromEntry(host, surface, a, b, one, two, running) {
 for (const scenario of [
   "page-plain", "page-busy-plain", "page-group", "page-busy-group",
   "sidebar-plain", "sidebar-busy-plain", "sidebar-group", "sidebar-busy-group",
+  "folded-idle", "folded-busy-group", "folded-parent-busy-group", "folded-selected-running",
   "redirect", "other-running", "selected-running", "other-scheduled", "selected-scheduled", "rollback", "alias",
 ]) {
   test(`projects.remove preserves stored ownership: ${scenario}`, {
     skip: !process.env.PI_DESKTOP_HOST_BIN || process.platform === "win32",
   }, async t => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "stored-project-")));
-    const [a, b, moved, alias, data] = ["A", "B", "moved", "alias", "data"].map(p => join(dir, p));
+    const [moved, alias, data] = ["moved", "alias", "data"].map(p => join(dir, p));
     const host = new Host(process.env.PI_DESKTOP_HOST_BIN, data, { env: { HOME: dir } });
     let db;
     t.after(async () => { db?.close(); await host.stop(); rmSync(dir, { recursive: true, force: true }); });
+    const folded = scenario.startsWith("folded-");
+    const parentLink = scenario.includes("-parent-");
+    let left = join(dir, "A"), right = join(dir, "B");
+    if (folded) {
+      // Prefer the literal case pair. On case-insensitive APFS the dotless i
+      // can still name a distinct directory with the same uppercase key.
+      const pair = [["Alpha", "alpha"], ["AlphaI", "alphaı"]].find(([first, second]) => {
+        mkdirSync(join(dir, first));
+        return !existsSync(join(dir, second));
+      });
+      if (!pair) return t.skip("No independent uppercase-equivalent directories");
+      [left, right] = pair.map(name => join(dir, name));
+      mkdirSync(right);
+      assert.notEqual(realpathSync(left), realpathSync(right));
+      assert.equal(left.toUpperCase(), right.toUpperCase());
+      t.diagnostic("Independent roots: " + pair.join(" / "));
+    }
+    const [a, b] = [left, right].map(path => parentLink ? join(path, "repo") : path);
     await host.start();
     db = new DatabaseSync(join(data, "pi.sqlite"));
     const call = (method, args) => host.call(method, args);
     const rows = table => db.prepare("SELECT * FROM " + table + (table === "kv" ? " ORDER BY ns,key" : " ORDER BY id")).all();
     async function seed(path, name) {
-      mkdirSync(path);
+      mkdirSync(path, { recursive: true });
       writeFileSync(join(path, "source"), name);
       const plain = name === "B" && scenario.endsWith("-plain");
       if (!plain) await call("project.group.create", { name, folders: [path] });
@@ -106,20 +125,29 @@ for (const scenario of [
       await call("scheduled.run", { id: two.task });
     }
     const redirect = scenario !== "alias" && scenario !== "rollback";
-    if (redirect) { renameSync(a, moved); symlinkSync(b, a); }
+    if (redirect) { renameSync(left, moved); symlinkSync(right, left); }
     if (scenario === "alias") symlinkSync(a, alias);
     const scratch = (await call("session.getScratchPath", { sessionId: one.session })).path;
     mkdirSync(scratch, { recursive: true });
     writeFileSync(join(scratch, "pending"), "keep");
     const snapshot = () => ["projects", "sessions", "turns", "scheduled_tasks", "task_runs", "kv"].map(rows);
     const before = snapshot();
+    if (folded) {
+      assert.equal(before[0].length, 2);
+      const { groups } = await call("project.groups.list", {});
+      assert.deepEqual(snapshot(), before, "listing groups changed stored ownership");
+      assert.equal(groups.find(group => group.id === one.group)?.primaryPath, a);
+      assert.equal(groups.find(group => group.id === two.group)?.primaryPath, b);
+      await call("projects.list", {});
+      assert.deepEqual(snapshot(), before, "listing projects changed stored ownership");
+    }
     const remove = () => call("projects.remove", { path: scenario === "alias" ? alias : a });
     if (scenario === "rollback") {
       db.exec("CREATE TRIGGER fail_delete BEFORE DELETE ON projects BEGIN SELECT RAISE(ABORT,'injected failure'); END;");
       await assert.rejects(remove(), /injected failure/);
       assert.deepEqual(snapshot(), before);
       assert.equal(readFileSync(join(scratch, "pending"), "utf8"), "keep");
-    } else if (scenario.startsWith("selected")) {
+    } else if (scenario.includes("selected")) {
       await assert.rejects(remove(), { errorCode: "CONFLICT" });
       assert.deepEqual(snapshot(), before);
     } else {
@@ -127,6 +155,13 @@ for (const scenario of [
       assert.equal(result.removedPath, a);
       assert.deepEqual(result.removedSessionIds, [one.session]);
       const after = snapshot();
+      if (folded) {
+        assert.deepEqual(after[0].map(row => row.path), [b]);
+        assert.ok(!after[1].some(row => row.id === one.session));
+        const { groups } = await call("project.groups.list", {});
+        assert.deepEqual(groups.map(group => [group.id, group.primaryPath]), [[two.group, b]]);
+        assert.deepEqual(snapshot(), after);
+      }
       for (const [index, key] of [[0, "path"], [1, "id"], [3, "id"]]) {
         const survivor = before[index].find(r => r[key] === [b, two.session, null, two.task][index]);
         assert.ok(survivor);
@@ -145,7 +180,7 @@ for (const scenario of [
         assert.deepEqual(after[5].filter(r => r.ns === ns), [keep]);
       }
     }
-    assert.equal(readFileSync(join(redirect ? moved : a, "source"), "utf8"), "A");
+    assert.equal(readFileSync(join(redirect ? moved : left, parentLink ? "repo" : "", "source"), "utf8"), "A");
     assert.equal(readFileSync(join(b, "source"), "utf8"), "B");
   });
 }
