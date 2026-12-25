@@ -53,13 +53,17 @@ try {
     outfile: join(temp, "agent-runtime/sidecar.js"), bundle: true, platform: "node", format: "esm",
     define: { PI_BUNDLED_NODE: "true" },
     banner: { js: `import { createRequire as __piCreateRequire } from 'node:module'; const require = __piCreateRequire(import.meta.url);
-import __certificateProbeTls from 'node:tls';
+import __certificateProbeTls from 'node:tls';` },
+    // Observe the initialized sidecar after its additive CA merge. Node
+    // reserializes PEM, so compare certificate identities across the merge.
+    footer: { js: `
 { const tls = __certificateProbeTls; const { X509Certificate: __ProbeCert } = require('node:crypto');
-const defaults = new Set(tls.getCACertificates('default')); const now = Date.now();
+const fingerprint = pem => new __ProbeCert(pem).fingerprint256;
+const defaults = new Set(tls.getCACertificates('default').map(fingerprint)); const now = Date.now();
 // An OS store is a cache and keeps expired entries; a merged expired anchor can
 // never verify anything, so only the usable roots are expected in the defaults.
 const usable = tls.getCACertificates('system').filter(c=>{ try { return new Date(new __ProbeCert(c).validTo).getTime() > now } catch { return true } });
-process.stdout.write(JSON.stringify({jsonrpc:'2.0',method:'test.trust',params:{systemCount:tls.getCACertificates('system').length,usableSystemCount:usable.length,systemIncluded:usable.every(c=>defaults.has(c)),extraIncluded:tls.getCACertificates('extra').every(c=>defaults.has(c))}})+'\\n'); }` },
+process.stdout.write(JSON.stringify({jsonrpc:'2.0',method:'test.trust',params:{systemCount:tls.getCACertificates('system').length,usableSystemCount:usable.length,systemIncluded:usable.every(c=>defaults.has(fingerprint(c))),extraIncluded:tls.getCACertificates('extra').every(c=>defaults.has(fingerprint(c)))}})+'\\n'); }` },
   });
   await build({ entryPoints: [join(root, "scripts/e2e/provider-certificate-sidecar.ts")],
     outfile: join(temp, "parent.mjs"), bundle: true, platform: "node", format: "esm",

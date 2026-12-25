@@ -5,7 +5,12 @@ import type { AgentEventEnvelope } from "@pi-desktop/shared";
 Object.defineProperty(process, "resourcesPath", { value: process.argv[2] });
 const sidecar = new AgentSidecar((text) => process.stderr.write(text));
 sidecar.setHost({
-  async call<T>() { return { session: { messages: [] } } as T; },
+  async call<T>(method: string) {
+    if (method === "session.restoreContext") {
+      return { session: { messages: [], readBytes: 0, overflow: false, omittedMessages: 0 } } as T;
+    }
+    return { session: { messages: [] } } as T;
+  },
   onNotification: () => () => {}, onExit: () => () => {},
 });
 let trust:
