@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const koEntries: ChangelogEntry[] = [
   {
+    version: "0.25.0",
+    highlights: [
+      "Linux에서 글꼴과 최근 세션 목록을 맞춤 설정할 수 있습니다.",
+      "창이 응답하지 않을 때 초안을 복구할 수 있습니다.",
+      "오프라인 Pi 런타임이 1.10.0으로 업데이트되었습니다.",
+    ],
+  },
+  {
     version: "0.24.0",
     highlights: [
       "중단된 세션을 더 안정적으로 복구합니다.",

@@ -242,10 +242,10 @@ async function newProjectSession({ evaluate, invoke }, path) {
   const { sessions } = await invoke(IPC.invoke.sessionList);
   const existing = new Set(sessions.map(session => session.id));
   await waitFor(() => evaluate(`(() => {
-    const button = [...document.querySelectorAll('[data-nav="new-task"]')].find(item => item.getClientRects().length);
-    if (!button) return false;
+    const button = document.querySelector(${JSON.stringify(group + ' .sidebar-session-group-add')});
+    if (!button?.getClientRects().length) return false;
     button.click(); return true;
-  })()`), 20_000, "New Task");
+  })()`), 20_000, "New Task in " + path);
   let session;
   await waitFor(async () => {
     const { sessions } = await invoke(IPC.invoke.sessionList);

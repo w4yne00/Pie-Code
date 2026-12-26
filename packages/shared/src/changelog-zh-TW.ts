@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhTWEntries: ChangelogEntry[] = [
   {
+    version: "0.25.0",
+    highlights: [
+      "在 Linux 上自訂字型和最近的工作階段清單。",
+      "視窗停止回應後可復原草稿。",
+      "離線 Pi 執行環境已升級至 1.10.0。",
+    ],
+  },
+  {
     version: "0.24.0",
     highlights: [
       "工作階段意外中斷後能更可靠地復原。",

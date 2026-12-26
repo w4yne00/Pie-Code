@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhCNEntries: ChangelogEntry[] = [
   {
+    version: "0.25.0",
+    highlights: [
+      "Linux 下可自定义字体和最近会话列表。",
+      "窗口无响应后恢复时可保留草稿。",
+      "离线 Pi 运行时升级至 1.10.0。",
+    ],
+  },
+  {
     version: "0.24.0",
     highlights: [
       "会话异常中断后可更可靠地恢复。",

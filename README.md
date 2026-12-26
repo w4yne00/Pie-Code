@@ -8,7 +8,7 @@
 
 A desktop coding workspace for Galaxy Kylin ARM64 and networks without public internet access.
 
-**[Downloads and release notes](https://github.com/w4yne00/Pie-Code/releases/tag/pie-code-v0.24.0)** ·
+**[Downloads and release notes](https://github.com/w4yne00/Pie-Code/releases/tag/pie-code-v0.25.0)** ·
 [简体中文](README.zh-CN.md)
 
 </div>
@@ -28,10 +28,10 @@ Pie Code is a fork of [PI-Desktop](https://github.com/vastsa/PI-Desktop). It kee
 Download the Debian package matching the target computer, then transfer it if the computer has no public internet access.
 
 ```sh
-sudo dpkg -i ./pie-code_0.24.0_arm64.deb
+sudo dpkg -i ./pie-code_0.25.0_arm64.deb
 ```
 
-Open **Pie Code** from the application menu. To update an existing `0.23.0` installation, quit Pie Code and run the same command with the newly downloaded package. Sign out and back in to refresh the desktop and taskbar icons.
+Open **Pie Code** from the application menu. To update an existing `0.24.0` installation, quit Pie Code and run the same command with the newly downloaded package. Sign out and back in to refresh the desktop and taskbar icons.
 
 A clean machine may need additional dependency packages. See the [offline installation guide](docs/spec/06-delivery/kylin-arm64-offline-install.md).
 
@@ -45,6 +45,6 @@ A clean machine may need additional dependency packages. See the [offline instal
 
 Use the [`main` branch](https://github.com/w4yne00/Pie-Code/tree/main) as the base and pull request target for Pie Code development. The release notes identify the source commit for each published package.
 
-The current release line is `0.24.x`.
+The current release line is `0.25.x`.
 
 Pie Code is distributed under the [GNU Lesser General Public License v3.0](LICENSE). Report Pie Code issues in the [issue tracker](https://github.com/w4yne00/Pie-Code/issues).
