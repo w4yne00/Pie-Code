@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const frEntries: ChangelogEntry[] = [
   {
+    version: "0.25.0",
+    highlights: [
+      "Personnalisez les polices et la liste des sessions récentes sous Linux.",
+      "Récupérez vos brouillons après le blocage d’une fenêtre.",
+      "Le moteur Pi hors ligne passe à la version 1.10.0.",
+    ],
+  },
+  {
     version: "0.24.0",
     highlights: [
       "Les sessions reprennent plus sûrement après une interruption.",

@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "0.25.0",
+    highlights: [
+      "Choose fonts and adjust the recent sessions list on Linux.",
+      "Recover drafts after a window stops responding.",
+      "The offline Pi runtime now uses version 1.10.0.",
+    ],
+  },
+  {
     version: "0.24.0",
     highlights: [
       "Sessions recover more reliably after interruptions.",
