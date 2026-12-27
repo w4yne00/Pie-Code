@@ -231,21 +231,18 @@ async function runTurn({ invoke }, providerId, label, plan, { projectPath, sessi
 
 async function newProjectSession({ evaluate, invoke }, path) {
   const group = `[data-sidebar-project-group=${JSON.stringify(path)}]`;
-  await waitFor(() => evaluate(`(() => {
-    const button = document.querySelector(${JSON.stringify(group + ' [data-action="toggle-project-collapse"]')});
+  const clickProjectButton = (selector, label) => waitFor(() => evaluate(`(() => {
+    const button = document.querySelector(${JSON.stringify(group + " " + selector)});
     if (!button?.getClientRects().length) return false;
     button.click(); return true;
-  })()`), 20_000, "sidebar project " + path);
+  })()`), 20_000, label + path);
+  await clickProjectButton('[data-action="toggle-project-collapse"]', "sidebar project ");
   await waitFor(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(group + '[data-current-workspace="true"]')}))`),
     20_000, "active sidebar project " + path);
 
   const { sessions } = await invoke(IPC.invoke.sessionList);
   const existing = new Set(sessions.map(session => session.id));
-  await waitFor(() => evaluate(`(() => {
-    const button = [...document.querySelectorAll('[data-nav="new-task"]')].find(item => item.getClientRects().length);
-    if (!button) return false;
-    button.click(); return true;
-  })()`), 20_000, "New Task");
+  await clickProjectButton(".sidebar-session-group-add", "New Task in ");
   let session;
   await waitFor(async () => {
     const { sessions } = await invoke(IPC.invoke.sessionList);

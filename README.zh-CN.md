@@ -8,7 +8,7 @@
 
 面向银河麒麟 ARM64 和无公网环境的桌面编程工作台。
 
-**[下载安装包和发布说明](https://github.com/w4yne00/Pie-Code/releases/tag/pie-code-v0.24.0)** ·
+**[下载安装包和发布说明](https://github.com/w4yne00/Pie-Code/releases/tag/pie-code-v0.25.0)** ·
 [English](README.md)
 
 </div>
@@ -28,10 +28,10 @@ Pie Code 基于 [PI-Desktop](https://github.com/vastsa/PI-Desktop) 开发，保�
 下载匹配目标机器的 Debian 安装包。如果目标机器没有公网连接，先在其他机器下载，再把安装包复制过去。
 
 ```sh
-sudo dpkg -i ./pie-code_0.24.0_arm64.deb
+sudo dpkg -i ./pie-code_0.25.0_arm64.deb
 ```
 
-安装后，从应用菜单打开 **Pie Code**。覆盖更新已有的 `0.23.0` 时，先退出 Pie Code，再用新下载的包执行同一条命令。注销并重新登录可刷新桌面和任务栏图标。
+安装后，从应用菜单打开 **Pie Code**。覆盖更新已有的 `0.24.0` 时，先退出 Pie Code，再用新下载的包执行同一条命令。注销并重新登录可刷新桌面和任务栏图标。
 
 全新系统若缺少依赖，可参照[离线安装指南](docs/spec/06-delivery/kylin-arm64-offline-install.md)准备依赖包。
 
@@ -45,6 +45,6 @@ sudo dpkg -i ./pie-code_0.24.0_arm64.deb
 
 Pie Code 开发以 [`main` 分支](https://github.com/w4yne00/Pie-Code/tree/main) 为基线，拉取请求也以 `main` 为目标。已发布安装包的源码提交以发布说明为准。
 
-当前发布线为 `0.24.x`。
+当前发布线为 `0.25.x`。
 
 项目采用 [GNU 宽通用公共许可证 v3.0](LICENSE)。Pie Code 的问题可提交到 [Issues](https://github.com/w4yne00/Pie-Code/issues)。

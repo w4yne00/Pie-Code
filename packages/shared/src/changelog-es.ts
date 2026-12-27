@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const esEntries: ChangelogEntry[] = [
   {
+    version: "0.25.0",
+    highlights: [
+      "Personaliza las fuentes y la lista de sesiones recientes en Linux.",
+      "Recupera los borradores si una ventana deja de responder.",
+      "El entorno de ejecución de Pi sin conexión se actualiza a la versión 1.10.0.",
+    ],
+  },
+  {
     version: "0.24.0",
     highlights: [
       "Las sesiones se recuperan mejor tras una interrupción.",

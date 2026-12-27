@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const trEntries: ChangelogEntry[] = [
   {
+    version: "0.25.0",
+    highlights: [
+      "Linux’ta yazı tiplerini ve son oturumlar listesini özelleştirin.",
+      "Pencere yanıt vermeyi bıraktığında taslakları kurtarın.",
+      "Çevrimdışı Pi çalışma ortamı 1.10.0 sürümüne güncellendi.",
+    ],
+  },
+  {
     version: "0.24.0",
     highlights: [
       "Oturumlar kesintilerden sonra daha güvenilir biçimde kurtarılır.",
