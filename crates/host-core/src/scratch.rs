@@ -20,7 +20,7 @@ static CLEANUP_SLOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Session ids come from our own DB (UUIDs), but stay defensive: an id that
 /// could traverse out of the scratch base gets no directory at all.
-fn safe_session_id(session_id: &str) -> bool {
+pub(crate) fn safe_session_id(session_id: &str) -> bool {
     !session_id.is_empty()
         && session_id
             .chars()
@@ -65,6 +65,16 @@ fn real_directory(path: &Path) -> io::Result<bool> {
         return Err(io::Error::other("scratch path is not a real directory"));
     }
     Ok(true)
+}
+
+pub(crate) fn retire_owned_directory(dir: &Path) {
+    if let Some(parent) = dir.parent() {
+        retire_directory(parent, dir);
+    }
+}
+pub(crate) fn is_pending_removal(name: &str) -> bool {
+    name.strip_prefix(PENDING_REMOVAL_PREFIX)
+        .is_some_and(|suffix| uuid::Uuid::parse_str(suffix).is_ok())
 }
 
 fn retire_directory(base: &Path, dir: &Path) {
@@ -146,10 +156,7 @@ pub fn sweep(data_dir: &Path, live_session_ids: &HashSet<String>) {
             continue;
         };
         let path = entry.path();
-        if name
-            .strip_prefix(PENDING_REMOVAL_PREFIX)
-            .is_some_and(|suffix| uuid::Uuid::parse_str(suffix).is_ok())
-        {
+        if is_pending_removal(name) {
             schedule_removal(path);
             continue;
         }

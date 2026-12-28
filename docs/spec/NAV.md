@@ -88,6 +88,7 @@
 - [05-change-checklist.md](06-delivery/05-change-checklist.md)
 - [06-release-runbook.md](06-delivery/06-release-runbook.md)
 - [kylin-arm64-offline-install.md](06-delivery/kylin-arm64-offline-install.md)
+- [kylin-arm64-upgrade-0252.md](06-delivery/kylin-arm64-upgrade-0252.md)
 - [plugin-reviews-test-plan.md](06-delivery/plugin-reviews-test-plan.md)
 - [07-remote-control-rollout.md](06-delivery/07-remote-control-rollout.md)
 

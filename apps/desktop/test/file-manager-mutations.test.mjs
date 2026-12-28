@@ -75,6 +75,20 @@ test("saving in one docked editor uses its own folder after another editor chang
     const stamp = new Date("2026-01-01T12:00:00Z");
     await Promise.all([first, second, other].map((dir) => utimes(join(dir, "note.txt"), stamp, stamp)));
     await plugin.onLoad();
+    globalThis.pi.session = { getActiveDirectory: async () => ({ sessionId: "unrelated", path: other, projectPath: first }) };
+    const switched = { ...workspace, roots: workspace.roots.map(root => ({ ...root, primary: root.path === second })) };
+    const hello = await plugin.onPanelInvoke("fm.hello", {}, switched);
+    assert.equal(hello.root.path, second);
+    assert.equal(hello.root.sessionDirectory, undefined);
+    assert.equal((await plugin.onPanelInvoke("fm.read", {
+      workspacePath: second, folderPath: second, expectedRoot: second, path: "note.txt",
+    }, switched)).text, "other\n");
+    assert.equal((await plugin.onPanelInvoke("fm.read", {
+      workspacePath: first, folderPath: first, path: "note.txt",
+    }, switched)).code, "WORKSPACE_CHANGED");
+    assert.equal((await plugin.onPanelInvoke("fm.read", {
+      folderPath: first, expectedRoot: second, path: "note.txt",
+    }, workspace)).code, "WORKSPACE_CHANGED");
     const initial = await plugin.onPanelInvoke("fm.read", { path: "note.txt", folderPath: first }, workspace);
     assert.equal(initial.text, "first\n");
     assert.equal((await plugin.onPanelInvoke("fm.prefs.set", {
@@ -118,5 +132,37 @@ test("saving in one docked editor uses its own folder after another editor chang
     globalThis.pi = previous;
     delete require.cache[entry];
     await rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("link activation uses only the host gate and rejection leaves browsing available", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pie-links-"));
+  const previous = globalThis.pi;
+  const calls = [];
+  globalThis.pi = {
+    workspace: { get: async () => ({ path: root }) },
+    shell: { openExternal: async url => {
+      calls.push(url);
+      throw Object.assign(new Error("Destination denied"), { code: "PERMISSION_DENIED" });
+    } },
+  };
+  const plugin = createRequire(import.meta.url)("../resources/plugins/pi.file-manager/main.js");
+  try {
+    for (const url of ["javascript:void(0)", "file:///tmp/fixture", "data:text/plain,fixture", "//example.invalid"]) {
+      assert.equal((await plugin.onPanelInvoke("fm.link.open", { url })).code, "INVALID_ARGUMENT");
+    }
+    const url = "https://example.invalid/denied";
+    assert.equal((await plugin.onPanelInvoke("fm.link.open", { url })).code, "PERMISSION_DENIED");
+    assert.deepEqual(calls, [url]);
+    await writeFile(join(root, ".env.local"), "blocked");
+    await writeFile(join(root, "visible.txt"), "ok");
+    const listing = await plugin.onPanelInvoke("fm.list", { path: "" });
+    assert.deepEqual(listing.entries.map(entry => entry.name), ["visible.txt"]);
+    assert.equal((await plugin.onPanelInvoke("fm.read", { path: "visible.txt" })).text, "ok");
+    assert.equal((await plugin.onPanelInvoke("fm.read", { path: ".env.local" })).code, "DENIED_PATH");
+  } finally {
+    await plugin.onUnload();
+    globalThis.pi = previous;
+    await rm(root, { recursive: true, force: true });
   }
 });

@@ -72,13 +72,15 @@ export function createBackgroundContinuationCoordinator(deps: {
         await acknowledge(host, sessionId, id);
         received.get(host)?.delete(id);
       }
-      const { tasks } = await host.call<{ tasks: { id: string; sessionId: string }[] }>("backgroundContinuations.list", {});
+      const { tasks } = await host.call<{ tasks: { id: string; sessionId: string; requestId?: string; sourceTurnId?: string }[] }>("backgroundContinuations.list", {});
       reading = false;
       readFailures = 0;
       for (const task of tasks) {
         if (disposed || deps.isQuitting() || deps.getHost() !== host) break;
         if (received.get(host)?.has(task.id)) { retry = true; continue; }
-        try { await deps.start(task.sessionId, { id: task.id, host }); }
+        // Only the Host can identify the original user turn across automatic turns.
+        const requestId = task.requestId ?? task.sourceTurnId;
+        try { await deps.start(task.sessionId, { id: task.id, host, ...(requestId ? { requestId } : {}) }); }
         catch (error) {
           const code = errorCode(error);
           if (code === "AGENT_BUSY") retry = true;

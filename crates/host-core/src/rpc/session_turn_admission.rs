@@ -25,13 +25,33 @@ pub(super) fn begin_owned(st: &mut AppState, params: &Value) -> Result<Value, Js
             ));
         }
     }
-    let result = begin(&st.db, params)?;
-    if let (Some(execution), Some(session), Some(turn)) = (
-        execution,
-        params.get("sessionId").and_then(Value::as_str),
-        result["turnId"].as_str(),
+    let session = params.get("sessionId").and_then(Value::as_str);
+    if session
+        .and_then(|id| st.delivery_gates.get(id))
+        .is_some_and(|gate| gate.try_read().is_err())
+    {
+        return Err(rpc_err(1008, "Session deletion in progress", "CONFLICT"));
+    }
+    let owner = match (
+        session,
+        params.get("continuationRequestId").and_then(Value::as_str),
     ) {
-        st.model_execution_turns.insert(execution, session, turn);
+        (Some(session), Some(owner)) if crate::scratch::safe_session_id(owner) => {
+            crate::session_artifacts::visible_owner(st.db.conn(), session, owner)
+                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?
+                .then_some(owner)
+        }
+        _ => None,
+    };
+    let result = begin(&st.db, params)?;
+    if let (Some(session), Some(turn)) = (session, result["turnId"].as_str()) {
+        if let Some(owner) = owner {
+            st.continuation_roots
+                .insert((session.to_owned(), turn.to_owned()), owner.to_owned());
+        }
+        if let Some(execution) = execution {
+            st.model_execution_turns.insert(execution, session, turn);
+        }
     }
     Ok(result)
 }
@@ -63,6 +83,7 @@ pub(super) fn end_owned(st: &mut AppState, params: &Value) -> Result<Value, Json
     )
     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
     st.model_execution_turns.release_turn(turn_id);
+    st.continuation_roots.retain(|(_, turn), _| turn != turn_id);
     let mut response = json!({ "ok": result.updated });
     if let Some(notification) = result.notification {
         response["notification"] = json!(notification);

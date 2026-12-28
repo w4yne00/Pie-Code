@@ -543,7 +543,13 @@ export function registerWorkspaceIpc({
     if (!host) throw new Error("host unavailable");
     return host.call("workspace.clear");
   });
-  handle(IPC.invoke.projectRemove, async (input: { path?: unknown } = {}) => {
+  handle(IPC.invoke.projectRemovalImpact, async (input: { path?: unknown } = {}) => {
+    const path = typeof input.path === "string" ? input.path.trim() : "";
+    if (!path) throw Object.assign(new Error("project path required"), { errorCode: ErrorCodes.INVALID_ARGUMENT });
+    if (!host) throw new Error("host unavailable");
+    return host.call("projects.removalImpact", { path: path.startsWith("remote-project:") ? path : resolve(path) });
+  });
+  handle(IPC.invoke.projectRemove, async (input: { path?: unknown; historyRevision?: string } = {}) => {
     const requestedPath =
       typeof input.path === "string" ? input.path.trim() : "";
     if (!requestedPath) {
@@ -558,6 +564,7 @@ export function registerWorkspaceIpc({
     const projectPath = pathKey(requestedPath);
     const result = (await host.call("projects.remove", {
       path: projectPath,
+      ...(input.historyRevision !== undefined ? { historyRevision: input.historyRevision } : {}),
     })) as { removed?: boolean; sessionsRemoved?: number; removedPath?: string; removedSessionIds?: unknown };
     const removed = Boolean(result?.removed);
     if (removed && Array.isArray(result?.removedSessionIds)) {

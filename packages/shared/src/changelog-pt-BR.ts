@@ -2,6 +2,13 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const ptBREntries: ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    highlights: [
+      "Em novas sessões, visualize e salve versões por solicitação, inclusive as de tarefas em segundo plano.",
+      "Confira o espaço usado antes de limpar o histórico. Os originais e as cópias exportadas serão mantidos.",
+    ],
+  },
+  {
     version: "0.25.0",
     highlights: [
       "Personalize as fontes e a lista de sessões recentes no Linux.",

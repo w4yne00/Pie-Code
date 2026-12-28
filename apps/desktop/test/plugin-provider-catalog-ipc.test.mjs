@@ -9,7 +9,7 @@ import { createSessionPushGate } from "../electron/main/plugin-session-push-gate
 import { normalizeLauncherLaunch } from "../electron/main/ipc/plugin-launcher-ipc.ts";
 import * as fileLineReference from "../electron/main/file-line-reference.ts";
 
-const bundledFileManagerVersion = "0.9.1-pi.4";
+const bundledFileManagerVersion = "0.17.0-pi.1";
 
 /** Load the real main-process registration function with unrelated hosts stubbed. */
 function loadPluginUiIpc({ gateFactory = () => () => ({ ignored: false }) } = {}) {

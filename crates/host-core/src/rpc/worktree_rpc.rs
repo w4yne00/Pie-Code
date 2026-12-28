@@ -238,19 +238,28 @@ pub(super) async fn isolate_new_session(
 pub(super) async fn remove_before_delete(
     state: &Arc<Mutex<AppState>>,
     session_id: &str,
-) -> Result<(), JsonRpcError> {
-    let has_worktrees = {
-        let st = state.lock().await;
-        !registry::for_session(&st.db, session_id)
+    params: &Value,
+) -> Result<Option<tokio::sync::OwnedRwLockWriteGuard<()>>, JsonRpcError> {
+    let guard = {
+        let mut st = state.lock().await;
+        if registry::for_session(&st.db, session_id)
             .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
             .is_empty()
+        {
+            return Ok(None);
+        }
+        super::session_artifacts_rpc::check_revision(&st, session_id, params)?;
+        st.delivery_gates
+            .entry(session_id.to_owned())
+            .or_default()
+            .clone()
+            .try_write_owned()
+            .map_err(|_| rpc_err(1008, "Session delivery is active", "CONFLICT"))?
     };
-    if !has_worktrees {
-        return Ok(());
-    }
     lifecycle::remove_session_worktrees(state, &GitRunner::default(), session_id)
         .await
-        .map_err(to_rpc)
+        .map_err(to_rpc)?;
+    Ok(Some(guard))
 }
 
 /// After any deletion, remove worktrees orphaned by other deletion paths.

@@ -33,6 +33,8 @@ describe("result helpers", () => {
 
   it("registers newly emitted runtime and Edit error codes", () => {
     const newlyLiveCodes = [
+      "PROJECT_HISTORY_CHANGED",
+      "ARTIFACT_UNAVAILABLE",
       "CONTEXT_COMPACTION_FAILED",
       "EMPTY_MODEL_RESPONSE",
       "SUBAGENT_OUTPUT_TRUNCATED",

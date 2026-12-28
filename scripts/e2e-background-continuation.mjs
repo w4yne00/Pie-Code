@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { dirname, delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 register(new URL("../apps/desktop/test/helpers/ts-import-hooks.mjs", import.meta.url));
@@ -19,7 +19,7 @@ const artifacts = join(root, ".cache", "background-continuation");
 await mkdir(artifacts, { recursive: true });
 const scratch = await mkdtemp(join(artifacts, "run-")), workspace = join(scratch, "workspace");
 await mkdir(workspace);
-await writeFile(join(workspace, "test.cjs"), `const fs=require('fs');const timer=setInterval(()=>{if(!fs.existsSync('release'))return;clearInterval(timer);process.stdout.write('final-stdout\\n');process.stderr.write('final-assertion-error\\n');process.exitCode=7;},50);`);
+await writeFile(join(workspace, "test.cjs"), `const fs=require('fs');const timer=setInterval(()=>{if(!fs.existsSync('release'))return;clearInterval(timer);fs.writeFileSync(require('node:path').join(process.env.PI_OUTPUT_DIR, 'late.csv'), 'late');process.stdout.write('final-stdout\\n');process.stderr.write('final-assertion-error\\n');process.exitCode=7;},50);`);
 const host = new Host(resolveHostBinary(), join(scratch, "data"), { quiet: true, env: { PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter) } });
 let round = 0, job, fixtureFailure, resumed = false, settled = false, runtime, bridge, coordinator, wakeTimer;
 const starts = [], errors = [], messages = [], handlers = new Map(), activeTurns = new Map();
@@ -41,12 +41,15 @@ const provider = createServer(async (req, res) => {
       assert(result, "the same job result must enter context as tool data");
       assert.match(result.content, /final-assertion-error/); assert.match(result.content, /"exitCode":7/);
       assert.equal(body.messages.filter(message => message.role === "user").length, 1, "no invented user request");
+      delta = { role: "assistant", tool_calls: [{ index: 0, id: "deliver-result", type: "function",
+        function: { name: "Write", arguments: JSON.stringify({ path: "result.txt", content: "delivered" }) } }] };
+    } else if (step === 3) {
       resumed = true;
       delta = { role: "assistant", content: "The original test failed with exit code 7; its final assertion output is available." };
     } else throw new Error("duplicate automatic turn");
     res.writeHead(200, { "content-type": "text/event-stream" });
     const chunk = (value, finish_reason = null) => res.write(`data: ${JSON.stringify({ id: `fixture-${step}`, object: "chat.completion.chunk", created: 1, model: body.model, choices: [{ index: 0, delta: value, finish_reason }] })}\n\n`);
-    chunk(delta); chunk({}, step === 0 ? "tool_calls" : "stop"); res.end("data: [DONE]\n\n");
+    chunk(delta); chunk({}, step === 0 || step === 2 ? "tool_calls" : "stop"); res.end("data: [DONE]\n\n");
   } catch (error) { fixtureFailure = error; res.writeHead(400); res.end(String(error)); }
 });
 await new Promise(resolve => provider.listen(0, "127.0.0.1", resolve));
@@ -78,11 +81,23 @@ try {
     emitAgentEvent: envelope => { messages.push(envelope.event); bridge.ingest(envelope); }, setNotificationViewingSessionId() {},
   });
   const first = await beginTurn(host, owner.id); activeTurns.set(owner.id, first);
+  await host.call("session.appendMessage", { sessionId: owner.id, turnId: first, message: {
+    id: "initial-user", role: "user", content: "Test and deliver", createdAt: new Date().toISOString(),
+  } });
   runtime = new DesktopAgentRuntime({ host, sessionId: owner.id, turnId: first, mode: "agent", projectPath: workspace, commandShell, provider: providerConfig, backgroundJobContinuationEnabled: true, thinkingLevel: "off", subagents: [], onEvent: envelope => { coordinator.observe(envelope); if (envelope.event.type === "error") errors.push(envelope.event); } });
   await runtime.prompt("Run the test in the background and arrange to continue after it completes.", "initial-user", first);
   if (fixtureFailure) throw fixtureFailure;
   assert.equal((await host.call("backgroundJobs.wait", { sessionId: owner.id, id: job.id })).state, "running");
   await endTurn(host, first); activeTurns.delete(owner.id); settled = true;
+  const later = await beginTurn(host, owner.id);
+  await host.call("session.appendMessage", { sessionId: owner.id, turnId: later, message: {
+    id: "later", role: "user", content: "Another turn", createdAt: new Date().toISOString(),
+  } });
+  await endTurn(host, later);
+  const other = join(scratch, "other");
+  await mkdir(other);
+  await host.call("workspace.set", { path: other });
+  const neighbor = await createSession(host, other, "Other project");
   await writeFile(join(workspace, "release"), "ready");
   // Same event-driven wake as wireHost; the harness exposes notifications as a log.
   let cursor = 0;
@@ -95,9 +110,20 @@ try {
   if (fixtureFailure) throw fixtureFailure;
   assert.equal(resumed, true, JSON.stringify(errors)); await continuationRun;
   coordinator.wake(); await new Promise(resolve => setTimeout(resolve, 250));
-  assert.equal(starts.length, 1); assert.equal(round, 3); assert.deepEqual(errors, []);
+  assert.equal(starts.length, 1); assert.equal(round, 4); assert.deepEqual(errors, []);
   const detail = await host.call("session.get", { id: owner.id });
-  assert.equal(detail.session.messages.filter(message => message.role === "user").length, 0, "Main adds no synthetic user row");
+  assert.equal(detail.session.messages.filter(message => message.role === "user").length, 2, "Main adds no synthetic user row");
+  const { items } = await host.call("sessionArtifacts.list", { sessionId: owner.id });
+  assert.equal(items.length, 2, "duplicate completion must not duplicate the delivery");
+  for (const item of items) {
+    assert.equal(item.turnNumber, 1);
+    const destination = join(scratch, item.versionId);
+    assert.equal((await host.call("sessionArtifacts.saveCopy", {
+      sessionId: owner.id, versionId: item.versionId, destination,
+    })).saved, true);
+    assert.equal(await readFile(destination, "utf8"), item.source === "native" ? "delivered" : "late");
+  }
+  assert.deepEqual((await host.call("sessionArtifacts.list", { sessionId: neighbor.id })).items, []);
   assert(detail.session.messages.some(message => message.role === "tool" && message.toolCallId === `background-completion-${job.id}`));
   // Actual settings writes revoke pending intent without touching its process.
   await writeFile(join(workspace, "waiting.cjs"), "setInterval(() => {}, 1000)");

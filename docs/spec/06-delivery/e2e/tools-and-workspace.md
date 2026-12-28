@@ -3,6 +3,32 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Agent tools, permissions, files, projects, worktrees, browser, and computer use.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PIE-session-deliveries
+
+1. Run [the Kylin upgrade](../kylin-arm64-upgrade-0252.md) and continue a
+   pre-upgrade session after restarting. It must have no delivery history.
+2. Run `node scripts/e2e-session-artifacts.mjs` against the current Host.
+   In two new sessions sharing a directory, overwrite matching Word, Excel
+   and PDF filenames across rounds. After restart verify the selected
+   versions and compare preview and exported bytes with each original.
+3. Run `node scripts/e2e-background-continuation.mjs`. Switch projects
+   and turns before completion. Check both the late file and the follow-up
+   edit belong to the first request exactly once. Host tests cover saturated
+   continuation capacity, repeated consumption and export.
+4. Archive and restore. Inspect count and size in session history and
+   dismiss both cleanup and deletion. Reopen a version. Confirm cleanup,
+   then repeat for deletion. Preserve the project, exports and other session.
+   A newer delivery while confirming requires reviewing the updated count.
+5. Delete a project containing archived sessions. Confirm the complete
+   count and size, cancel and preview an old file. An intervening session
+   or delivery change invalidates confirmation. Check isolated session
+   deletion with a pending delivery leaves its checkout and branch intact.
+6. Edit and resend a previous request. The most recent filter includes
+   the new request only. Earlier branches retain separate numbers and bytes.
+7. Run `cargo test -p host-core --locked session_artifacts` for low-space,
+   interrupted writes and retry. Check the missed names, recover space,
+   deliver again and export both an earlier and a new version.
+
 ## E2E-FILE-INDEX-git-deadline
 
 Drive `getWorkspaceFileIndex` and `searchWorkspaceFiles` against real fixture
@@ -605,6 +631,15 @@ journeys cover successful reads, saves and directory browsing.
   by `node scripts/e2e-project-edit.mjs --relocation` with controlled Host IPC.
   The desktop `sidebar-backup.test.mjs` and `sidebar-recovery.test.mjs` cover
   the disk write and replay, including a lost acknowledgement.
+
+### Isolated worktree deletion (ADR 0329)
+
+Create an isolated Git session and leave an unmerged file. Try project
+removal and a plugin purge, both before and after retaining a version.
+Each warns that unmerged work will be lost. Cancel and verify the file
+still exists. Add a session and verify the previous approval is stale.
+Confirm the updated review. After restart the main project and exports
+outside the worktree survive, while the orphaned worktree is reclaimed.
 
 ## E2E-048c: Detach a project folder with chats and delete it
 

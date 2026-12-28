@@ -1709,6 +1709,17 @@ export function Sidebar({
             icon: archived ? <IconArchiveRestore size={14} /> : <IconArchive size={14} />,
             onSelect: () => void archiveSession(session),
           }),
+          ...(!native && !isRemoteSession(session) ? [sidebarMenuAction({
+            id: "session-file-history",
+            label: t("nav.historyManage"),
+            icon: <IconFolder size={14} />,
+            onSelect: () => {
+              closeMenus(false);
+              void api.manageSessionHistory(session.id).then(({ cleared }) => {
+                if (cleared) showToast(t("nav.historyCleared"), { variant: "success" });
+              }).catch(reportError);
+            },
+          })] : []),
           ...(gitItems.length
             ? [
                 sidebarMenuSubmenu({
@@ -1787,6 +1798,9 @@ export function Sidebar({
     },
     [
       armedDelete,
+      closeMenus,
+      reportError,
+      showToast,
       archiveSession,
       copyConversationId,
       copySessionPath,

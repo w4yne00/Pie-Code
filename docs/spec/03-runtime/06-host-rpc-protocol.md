@@ -941,6 +941,39 @@ destination is a no-op.
 `*.active` returns the entries that apply to the given project after
 activation-scope filtering (`CAPABILITY_INVALID` for an unknown scope).
 
+### Session deliveries
+
+Main may supply `continuationRequestId` to `session.beginTurn` from
+`backgroundContinuations.list` (`requestId` or `sourceTurnId`). A real
+user turn in the same session must exist. The current turn remains the
+authorization and accounting boundary.
+
+- `projects.removalImpact` returns the session count, worktreeCount, retained version
+  count, unique bytes and a revision for the target path. Pass the
+  reviewed revision to `projects.remove` as historyRevision. Membership
+  or delivery changes, including changes in registered worktree identities,
+  require fresh confirmation. Removal without a revision is only supported
+  if there are no saved versions or isolated worktrees.
+- `sessionArtifacts.list` returns eligible and stable delivery numbers.
+  Recent filtering uses current user request IDs. The complete history
+  also shows older branches. It takes a sessionId and optional recentTurns,
+  beforeRevision and limit. It returns items newest first, turnCount and
+  nextBeforeRevision. A version's turnId identifies its user message.
+- `sessionArtifacts.preview`, `name`, `target` and `saveCopy` take a
+  sessionId and opaque versionId. The last call also needs the absolute
+  destination chosen by Main. It never replaces an existing file.
+- `sessionArtifacts.usage` returns count, bytes, revision, missed and
+  paused. When a session owns isolated worktrees it also sets hasWorktree
+  so a plugin purge warns about loss even for a trashed session with no
+  saved versions. Count excludes unavailable files. Optional missedTurns pairs
+  each missed name with its original round when known. `sessionArtifacts.clear` accepts the sessionId and reviewed
+  revision and returns cleared=false on a stale review. Desktop passes
+  artifactRevision on `session.delete` and a mismatch returns CONFLICT.
+- `sessionArtifacts.changed` announces sessionId and revision. A
+  `sessionArtifacts.missed` warning includes sessionId, missed filenames
+  and paused. These RPCs are internal. Renderer cleanup uses the native
+  confirmation through `sessionManageHistory` only.
+
 ### Search, artifacts, keyboard
 - `search.query` — legacy indexed-message hits; existing response and limit remain compatible
 - `search.sessions({ query, offset? }) -> { hits, nextOffset }` — global session

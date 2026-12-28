@@ -107,6 +107,11 @@ pub struct AppState {
     /// (session_id, tool_call_id), until `modes.gateResult` consumes them.
     pub mode_gate_executions: crate::mode_runs::GateExecutions,
     /// Approved executions actually admitted to a turn by this Host process.
+    /// Active captures own read guards. Isolated deletion takes exclusive
+    /// ownership before touching Git, without holding the application mutex.
+    pub(crate) delivery_gates: HashMap<String, Arc<tokio::sync::RwLock<()>>>,
+    pub(crate) artifact_warnings: HashMap<String, crate::session_artifacts::storage::Status>,
+    pub(crate) continuation_roots: HashMap<(String, String), String>,
     pub(crate) model_execution_turns: model_execution_turns::ModelExecutionTurns,
 }
 
@@ -199,6 +204,9 @@ impl AppState {
             computer_grant: None,
             computer_stopped_at: None,
             mode_gate_executions: crate::mode_runs::GateExecutions::default(),
+            artifact_warnings: HashMap::new(),
+            delivery_gates: HashMap::new(),
+            continuation_roots: HashMap::new(),
             model_execution_turns: model_execution_turns::ModelExecutionTurns::default(),
         })
     }

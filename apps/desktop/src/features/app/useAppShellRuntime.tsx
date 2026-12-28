@@ -665,6 +665,12 @@ export function useAppShellRuntime() {
     );
     // Host-pushed toasts (plugin runtime etc.) are informational.
     const offToast = api.onToast((message) => showToast(message));
+    const offMissed = api.onArtifactsMissed(({ sessionId, missed, paused }) => {
+      const session = useAppStore.getState().sessions.find(item => item.id === sessionId);
+      const summary = t("nav.historyMissed").replace("{files}", () => missed.slice(0, 3).join(", "));
+      showToast([session?.title, paused && t("nav.historyPaused"), summary].filter(Boolean).join("\n"),
+        { variant: "warning" });
+    });
     const offNotificationSound = api.onNotificationSound(playNotificationChime);
     // The first plaintext hop to an endpoint the user typed. The shell owns the
     // wording, and recording `insecureNoticeAcknowledged` keeps it to once; a
@@ -955,6 +961,7 @@ export function useAppShellRuntime() {
       offQueueChanged();
       offPlansChanged();
       offTodosChanged();
+      offMissed();
       offToast();
       offNotificationSound();
       offInsecureEndpoint();

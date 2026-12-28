@@ -2,6 +2,13 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const frEntries: ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    highlights: [
+      "Dans les nouvelles sessions, prévisualisez et enregistrez les versions par demande, y compris les résultats des tâches en arrière-plan.",
+      "Consultez l’espace utilisé avant d’effacer l’historique. Les originaux et les copies exportées sont conservés.",
+    ],
+  },
+  {
     version: "0.25.0",
     highlights: [
       "Personnalisez les polices et la liste des sessions récentes sous Linux.",

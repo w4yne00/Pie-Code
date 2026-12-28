@@ -64,7 +64,7 @@ export async function confirmRemoval(project, runningSessionIds, deleteProject) 
   let failure;
   let deleted = false;
   const confirm = expression(between(dialog, "const confirm = ", "\n  };") + "\n}", {
-    project, runningSessionIds, deleteProject, busyRef: { current: false }, setBusy() {},
+    project, runningSessionIds, deleteProject, impact: { revision: undefined }, busyRef: { current: false }, setBusy() {},
     onDeleted() { deleted = true; }, onError(error) { failure = error.message; },
     ErrorCodes, t: key => key,
   });

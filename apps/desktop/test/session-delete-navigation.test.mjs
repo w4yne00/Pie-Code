@@ -64,6 +64,15 @@ function setup(t, sessions, active, handlers = {}, state = {}) {
     messages: active.messageCount ? [message(active)] : [], ...state }, true);
 }
 
+test("cancelling removal of file versions leaves the session and transcript intact", async (t) => {
+  const active = session("retained");
+  setup(t, [active], active, { [IPC.invoke.sessionDelete]: () => ok({ deleted: false }) });
+  assert.equal(await get().deleteSessions([active.id]), false);
+  assert.equal(get().activeSessionId, active.id);
+  assert.deepEqual(get().messages, [message(active)]);
+  assert.equal(get().deletingSessionIds.size, 0);
+});
+
 function untilState(predicate) {
   if (predicate(get())) return Promise.resolve();
   return new Promise((resolve) => {

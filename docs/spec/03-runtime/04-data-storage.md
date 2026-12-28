@@ -1,4 +1,29 @@
-# 04. Data Storage (Schema v34)
+# 04. Data Storage (Schema v35)
+
+### Delivered file versions (Pie 0.25.2)
+
+Schema 35 backs up v34 before adding a nullable `messages.user_round`
+marker, a session enrollment and warning table, stable per-request round
+numbers, a version ledger, and a
+per-session object index. There is no transcript content conversion or
+backfill. Existing sessions stay ineligible, including after restart or
+another user prompt. Recovery of a missing session row must not enroll
+it. New local sessions are enrolled at creation.
+
+Stored bytes live under `session-artifacts/<session>/objects`. The Host
+verifies digests on read and deduplicates equal content per session.
+A stored version is unique by admission turn, call, source and path
+within a session. Committed versions survive archive and transcript
+edits. Only a confirmed cleanup of the reviewed revision or session
+removal reclaims history. Usage counts versions and unique object bytes,
+excluding live files, command outputs, Review and exported copies.
+
+Reserve 32 MiB for state writes. If capacity is insufficient, preserve
+previous versions and report the missed names. Recheck capacity on the
+next capture. Pending warnings remain in memory if SQLite itself cannot
+write. A successful write persists them. On startup, discard unreferenced
+staging objects and retain incomplete regular outputs for recovery.
+See [the decision and limits](../../adr/session-artifacts.md).
 
 ### Project path aliases (#2148)
 

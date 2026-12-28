@@ -1,5 +1,7 @@
 # Kylin ARM64 offline installation and acceptance
 
+For 0.25.2 also run the [0.25.0 overlay and rollback procedure](kylin-arm64-upgrade-0252.md).
+
 Test the actual `pie-code_<version>_arm64.deb` on a Galaxy Kylin V10 SP1
 (2403) ARM64 desktop. Record whether the desktop is an existing installation
 or a clean image. Only a clean-image test can establish what a stock system

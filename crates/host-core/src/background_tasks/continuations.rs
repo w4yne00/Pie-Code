@@ -17,6 +17,7 @@ pub enum ContinuationState {
 #[derive(Debug)]
 pub struct Continuation {
     pub source_turn_id: String,
+    pub request_id: String,
     pub state: ContinuationState,
 }
 

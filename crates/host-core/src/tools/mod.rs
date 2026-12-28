@@ -36,6 +36,7 @@ mod process_group;
 pub mod shell;
 #[cfg(windows)]
 mod windows_process_tree;
+pub(crate) mod write_scope;
 
 pub use hashline::{HashlineContext, HashlineStore};
 
@@ -111,6 +112,7 @@ fn windows_breakaway_allowed() -> bool {
 
 const PIPE_DRAIN_TIMEOUT: Duration = Duration::from_millis(750);
 const PROCESS_TERMINATION_TIMEOUT: Duration = Duration::from_millis(2_000);
+const OUTPUT_DIR_ENV: &str = "PI_OUTPUT_DIR";
 const OUTPUT_CHANNEL_CAPACITY: usize = 64;
 const OUTPUT_NOTIFICATION_INTERVAL: Duration = Duration::from_millis(100);
 const OUTPUT_NOTIFICATION_MAX_CHUNK_BYTES: usize = 16 * 1024;
@@ -493,6 +495,7 @@ pub async fn run_internal_tool_runner() -> Result<i32> {
         .map_err(|error| anyhow!(error))?;
 
     let mut command = Command::new(&config.program);
+    command.env_remove(OUTPUT_DIR_ENV);
     command
         .args(&config.args)
         .current_dir(&config.workspace)
@@ -903,6 +906,7 @@ pub struct BashExecutionOptions {
     /// Start as a background task detached from the turn: no timeout, no
     /// abort wiring. The caller owns the registry; see `background_tasks`.
     pub run_in_background: bool,
+    pub artifact_capture: Option<crate::session_artifacts::Capture>,
     pub continuation_turn_id: Option<String>,
     /// Host state the background spawn registers into. Present for RPC-driven
     /// calls; `None` for test/`local` constructions that never go background.
@@ -921,6 +925,7 @@ impl BashExecutionOptions {
             extra_env: Vec::new(),
             office_runtime: None,
             run_in_background: false,
+            artifact_capture: None,
             continuation_turn_id: None,
             app_state: None,
         }
@@ -2893,6 +2898,7 @@ async fn wait_for_cancellation(receiver: &mut Option<watch::Receiver<bool>>) -> 
 }
 
 pub(crate) struct SpawnedToolRunner {
+    pub(crate) artifact_capture: Option<crate::session_artifacts::Capture>,
     pub(crate) pid: u32,
     pub(crate) ownership: ProcessOwnership,
     control: Option<ChildStdin>,
@@ -2931,6 +2937,7 @@ pub(crate) async fn spawn_tool_runner(
     #[cfg(test)]
     {
         command.args(&config.args).current_dir(&config.workspace);
+        command.env_remove(OUTPUT_DIR_ENV);
         if let Some(scratch_dir) = config.scratch_dir.as_deref() {
             command.env("PI_SCRATCH_DIR", scratch_dir);
         }
@@ -3012,6 +3019,7 @@ pub(crate) async fn spawn_tool_runner(
         status
     });
     Ok(SpawnedToolRunner {
+        artifact_capture: None,
         pid,
         ownership,
         control,
@@ -3107,7 +3115,7 @@ async fn tool_bash(
     workspace: Option<&Path>,
     scratch: Option<&Path>,
     args: &Value,
-    options: BashExecutionOptions,
+    mut options: BashExecutionOptions,
 ) -> Result<Value, (String, String)> {
     let root = require_workspace(workspace)?;
     let command = args
@@ -3160,6 +3168,14 @@ async fn tool_bash(
         .map(|runtime| office_runtime::configure(&mut config, runtime))
         .transpose()?;
 
+    let mut capture = options.artifact_capture.take();
+    if let Some(bound) = capture.as_mut() {
+        if let Some(directory) = bound.prepare(&options.command_shell_id).await {
+            config.extra_env.push((OUTPUT_DIR_ENV.into(), directory));
+        } else {
+            capture = None;
+        }
+    }
     // Background path: register the process with the detached registry and
     // return immediately. No timeout budget, no cancellation wiring — the
     // task outlives the turn by design and is reported via
@@ -3178,7 +3194,7 @@ async fn tool_bash(
             &options.command_shell_id,
             &config,
             render_profiles,
-            options.continuation_turn_id.as_deref(),
+            (options.continuation_turn_id.as_deref(), capture),
         )
         .await?;
         return Ok(serde_json::json!({
@@ -3191,6 +3207,7 @@ async fn tool_bash(
     }
 
     let SpawnedToolRunner {
+        artifact_capture: _,
         pid,
         mut ownership,
         mut control,
@@ -3269,7 +3286,7 @@ async fn tool_bash(
     notifier.push(OutputStream::Stderr, stderr.finish());
     notifier.finish();
 
-    match stop {
+    let mut result = match stop {
         BashStop::TimedOut => Err((
             "TOOL_TIMEOUT".into(),
             format!(
@@ -3320,7 +3337,21 @@ async fn tool_bash(
                 "commandShellId": options.command_shell_id,
             }))
         }
+    };
+    if let Some(capture) = capture {
+        use crate::session_artifacts::Outcome;
+        let outcome = match &result {
+            Ok(value) if value["exitCode"] == 0 => Outcome::Completed,
+            Err((code, _)) if code == "TOOL_TIMEOUT" || code == "TOOL_ABORTED" => Outcome::Stopped,
+            _ => Outcome::Failed,
+        };
+        if capture.finish(None, outcome).await.is_err() {
+            if let Ok(value) = &mut result {
+                value["artifactError"] = crate::session_artifacts::capture_error();
+            }
+        }
     }
+    result
 }
 
 fn relative_display(root: &Path, path: &Path) -> String {
@@ -3379,6 +3410,7 @@ pub fn builtin_tool_defs() -> Value {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "Existing regular file only, never a directory; workspace-relative or absolute inside the scratch directory" },
+                    "present": { "type": "boolean", "description": "Instead of returning text, register this authorized local deliverable (including binary files) in session artifacts. Use only for a requested deliverable outside PI_OUTPUT_DIR created by a command, never for inputs or credentials." },
                     "offset": { "type": "integer", "description": "0-based line to start at (default 0)", "minimum": 0 },
                     "limit": { "type": "integer", "description": format!("Lines to read (default {}, max {})", DEFAULT_READ_LINES, BUDGET_SEARCH.max_lines), "minimum": 1 }
                 },
@@ -5577,6 +5609,7 @@ mod tests {
                 extra_env: Vec::new(),
                 office_runtime: None,
                 run_in_background: false,
+                artifact_capture: None,
                 continuation_turn_id: None,
                 app_state: None,
             }),
@@ -5623,6 +5656,7 @@ mod tests {
                 extra_env: Vec::new(),
                 office_runtime: None,
                 run_in_background: false,
+                artifact_capture: None,
                 continuation_turn_id: None,
                 app_state: None,
             }),
@@ -5664,6 +5698,7 @@ mod tests {
                 extra_env: Vec::new(),
                 office_runtime: None,
                 run_in_background: false,
+                artifact_capture: None,
                 continuation_turn_id: None,
                 app_state: None,
             }),
@@ -5738,6 +5773,7 @@ mod tests {
             extra_env: Vec::new(),
             office_runtime: None,
             run_in_background: false,
+            artifact_capture: None,
             continuation_turn_id: None,
             app_state: None,
         };
@@ -5768,6 +5804,7 @@ mod tests {
             extra_env: Vec::new(),
             office_runtime: None,
             run_in_background: false,
+            artifact_capture: None,
             continuation_turn_id: None,
             app_state: None,
         };
@@ -5860,6 +5897,7 @@ mod tests {
             extra_env: Vec::new(),
             office_runtime: None,
             run_in_background: false,
+            artifact_capture: None,
             continuation_turn_id: None,
             app_state: None,
         };

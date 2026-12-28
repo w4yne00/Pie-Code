@@ -26,6 +26,7 @@ mod rpc;
 mod scheduled;
 mod scratch;
 mod secrets;
+mod session_artifacts;
 mod session_collaboration;
 mod session_search;
 mod session_worktrees;
@@ -39,6 +40,8 @@ mod turn_queue;
 mod user_skills;
 mod user_subagents;
 mod visualizations;
+#[cfg(windows)]
+mod windows_relative;
 mod workspace;
 
 use std::sync::Arc;
@@ -106,6 +109,7 @@ async fn main() -> anyhow::Result<()> {
                 // (D671): live transcripts still reference their cards.
                 visualizations::sweep(&data_dir, &live);
                 review::sweep(&data_dir, &live);
+                session_artifacts::sweep(&st.db, &live);
             }
             Err(error) => {
                 tracing::warn!(%error, "could not list live sessions for startup cleanup")

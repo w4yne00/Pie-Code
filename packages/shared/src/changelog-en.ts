@@ -2,6 +2,13 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    highlights: [
+      "Find, preview and save earlier file versions by turn in new sessions, even after background work finishes.",
+      "Review storage use before clearing file history. Originals and exported copies are kept.",
+    ],
+  },
+  {
     version: "0.25.0",
     highlights: [
       "Choose fonts and adjust the recent sessions list on Linux.",

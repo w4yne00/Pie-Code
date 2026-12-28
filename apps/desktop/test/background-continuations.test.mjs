@@ -21,9 +21,9 @@ test("automatic authority is object identity, never serialized text or flags", (
 
 test("busy session retains intent, repeated notifications do not duplicate a start", async () => {
   let pending = true, busy = true, attempts = 0, started = 0;
-  const host = { async call(method) { assert.equal(method, "backgroundContinuations.list"); return { tasks: pending ? [{ id: "j", sessionId: "s" }] : [] }; } };
+  const host = { async call(method) { assert.equal(method, "backgroundContinuations.list"); return { tasks: pending ? [{ id: "j", sessionId: "s", requestId: "original", sourceTurnId: "child" }] : [] }; } };
   const coordinator = createBackgroundContinuationCoordinator({ getHost: () => host, isQuitting: () => false, log: assert.fail,
-    start: async (session, origin) => { attempts++; assert.equal(session, "s"); assert.equal(origin.host, host); if (busy) throw { errorCode: "AGENT_BUSY" }; started++; pending = false; },
+    start: async (session, origin) => { attempts++; assert.equal(session, "s"); assert.equal(origin.host, host); assert.equal(origin.requestId, "original"); if (busy) throw { errorCode: "AGENT_BUSY" }; started++; pending = false; },
   });
   try {
     coordinator.wake(); coordinator.wake();
@@ -54,11 +54,11 @@ test("TaskWait terminal observation is consumed before automatic admission; time
 });
 
 async function promptFixture({ enabled = true, mode = "agent", failClaim = false } = {}) {
-  const handlers = new Map(), prompts = [], messages = [], finished = [];
+  const handlers = new Map(), prompts = [], messages = [], finished = [], admissions = [];
   const host = { async call(method, params) {
     if (method === "settings.get") return { backgroundJobContinuationEnabled: enabled };
     if (method === "session.get") return { session: { id: "s", mode, messages: [] } };
-    if (method === "session.beginTurn") return { turnId: "next" };
+    if (method === "session.beginTurn") { admissions.push(params); return { turnId: "next" }; }
     if (method === "backgroundContinuations.claim") { if (failClaim) throw new Error("revoked before dispatch"); return { job: { kind: "bash", id: "j" }, state: "exited", exitCode: 1, stderr: "assertion failed" }; }
     if (method === "backgroundContinuations.fail") return {};
     if (method === "session.appendMessage") { messages.push(params.message); return {}; }
@@ -76,11 +76,12 @@ async function promptFixture({ enabled = true, mode = "agent", failClaim = false
     resolveAgentRuntimeLaunch: async () => ({ providerId: "fixture", modelId: "fixture", sidecarParams: { sessionId: "s", mode, provider: { modelConfig: { input: ["text"] } } } }),
     finishTurn: async (...args) => finished.push(args), emitAgentEvent() {}, setNotificationViewingSessionId() {},
   });
-  return { prompts, messages, finished, prompt: () => handlers.get(IPC.invoke.agentPrompt)(backgroundContinuationRequest({ sessionId: "s", content: "Background job result ready" }, { id: "j", host })) };
+  return { prompts, messages, finished, admissions, prompt: () => handlers.get(IPC.invoke.agentPrompt)(backgroundContinuationRequest({ sessionId: "s", content: "Background job result ready", continuationRequestId: "forged" }, { id: "j", host, requestId: "original" })) };
 }
 
 test("trusted completion persists a tool result, not a user message, and passes through normal prompt admission", async () => {
   const f = await promptFixture(); await f.prompt();
+  assert.equal(f.admissions[0].continuationRequestId, "original");
   assert.equal(f.prompts.length, 1); assert.equal(f.messages.length, 1);
   assert.equal(f.messages[0].role, "tool"); assert.equal(f.prompts[0].userMessageId, undefined);
   assert.equal(f.prompts[0].backgroundCompletion.toolCallId, "background-completion-j");

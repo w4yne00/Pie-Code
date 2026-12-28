@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { api } from "../lib/api";
+import { formatHistorySize } from "../../file-history";
 import { useBlockingOverlay } from "../lib/blocking-overlay";
 import { portalToBody } from "../lib/portal-visibility";
 import { useTranslation } from "react-i18next";
@@ -9,7 +11,7 @@ import { IconCircleAlert, IconClose, IconStop, IconTrash } from "./icons";
 
 /**
  * Second confirmation for deleting a project. The store action removes the
- * project record and its stored sessions; the folder on disk is never touched.
+ * project record and its stored sessions; the main folder stays, isolated worktrees do not.
  */
 export function ProjectDeleteDialog({
   project,
@@ -26,7 +28,21 @@ export function ProjectDeleteDialog({
   onError: (error: unknown) => void;
 }) {
   useBlockingOverlay();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const [review, setReview] = useState<(Awaited<ReturnType<typeof api.projectRemovalImpact>> & { path: string }) | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const impact = review?.path === project.path ? review : null;
+  useEffect(() => {
+    let active = true;
+    setFailed(false);
+    api.projectRemovalImpact(project.path).then(result => {
+      if (active) setReview({ ...result, path: project.path });
+    }).catch(() => {
+      if (active) setFailed(true);
+    });
+    return () => { active = false; };
+  }, [project.path, refresh]);
   const deleteProject = useAppStore((s) => s.deleteProject);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -73,16 +89,21 @@ export function ProjectDeleteDialog({
   }, [onClose]);
 
   const confirm = async () => {
-    if (busyRef.current) return;
+    if (busyRef.current || !impact) return;
     busyRef.current = true;
     setBusy(true);
     try {
       // A scheduled run can be active before the renderer sees any turn.
       // Never stop work to make the Host preflight pass.
-      await deleteProject(project.path);
+      await deleteProject(project.path, impact.revision);
       await onDeleted();
     } catch (error) {
       const failure = error as { code?: string; errorCode?: string } | null;
+      if ((failure?.code ?? failure?.errorCode) === ErrorCodes.PROJECT_HISTORY_CHANGED) {
+        setReview(null);
+        setRefresh(n => n + 1);
+        return;
+      }
       if ((failure?.code ?? failure?.errorCode) === ErrorCodes.CONFLICT) {
         onError(new Error(t("project.deleteRunningBlocked")));
         return;
@@ -108,7 +129,7 @@ export function ProjectDeleteDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="project-delete-dialog-title"
-        aria-describedby={`project-delete-dialog-description project-delete-dialog-sessions project-delete-dialog-folder-kept${
+        aria-describedby={`project-delete-dialog-description project-delete-dialog-sessions project-delete-dialog-history project-delete-dialog-folder-kept${
           runningCount > 0 ? " project-delete-dialog-running" : ""
         }`}
         tabIndex={-1}
@@ -139,8 +160,17 @@ export function ProjectDeleteDialog({
           </p>
           <p id="project-delete-dialog-sessions" className="project-delete-dialog-warning">
             <IconTrash size={14} aria-hidden />
-            <span>{t("project.deleteSessions", { count: project.sessionCount })}</span>
+            <span>{impact ? t("project.deleteSessions", { count: impact.sessionCount })
+              : t(failed ? "project.deleteReviewFailed" : "common.loading")}</span>
           </p>
+          <div id="project-delete-dialog-history" aria-live="polite">
+            {refresh > 0 && <p>{t("project.deleteReviewChanged")}</p>}
+            {impact && impact.count > 0 && (
+              <p className="project-delete-dialog-warning">
+                {t("project.deleteHistory", { versions: impact.count, size: formatHistorySize(impact.bytes, i18n.language) })}
+              </p>
+            )}
+          </div>
           {runningCount > 0 ? (
             <p id="project-delete-dialog-running" className="project-delete-dialog-running">
               <IconStop size={14} aria-hidden />
@@ -148,7 +178,8 @@ export function ProjectDeleteDialog({
             </p>
           ) : null}
           <p id="project-delete-dialog-folder-kept" className="project-memory-dialog-hint">
-            {t("project.deleteFolderKept")}
+            {impact && impact.worktreeCount > 0 ? t("project.deleteWorktrees") : t("project.deleteFolderKept")}
+            {impact && impact.worktreeCount === 0 && impact.count > 0 && <> {t("project.deleteCopiesKept")}</>}
           </p>
         </div>
         <div className="project-instructions-dialog-actions">
@@ -159,7 +190,7 @@ export function ProjectDeleteDialog({
             type="button"
             variant="primary"
             className="project-delete-dialog-confirm"
-            disabled={busy}
+            disabled={busy || !impact}
             onClick={() => void confirm()}
           >
             {busy ? t("project.deleting") : t("project.deleteConfirm")}

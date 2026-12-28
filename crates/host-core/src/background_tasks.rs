@@ -50,6 +50,7 @@ pub enum BackgroundTaskState {
 /// supervisor writes output and the terminal state; RPC handlers read.
 #[derive(Debug)]
 pub(crate) struct TaskShared {
+    pub(crate) artifact_failed: bool,
     state: BackgroundTaskState,
     exit_code: Option<i32>,
     stdout: VecDeque<String>,
@@ -247,7 +248,7 @@ pub(crate) async fn spawn_background_task_detached(
         command_shell_id,
         config,
         render_profiles,
-        None,
+        (None, None),
     )
     .await
 }
@@ -259,10 +260,11 @@ pub(crate) async fn spawn_background_task_with_continuation(
     command_shell_id: &str,
     config: &tools::ToolRunnerStartConfig,
     render_profiles: Option<tools::office_runtime::RenderProfiles>,
-    source_turn: Option<&str>,
+    (source_turn, capture): (Option<&str>, Option<crate::session_artifacts::Capture>),
 ) -> Result<String, (String, String)> {
     let on_changed: Arc<dyn Fn() + Send + Sync> = Arc::new(bump_change_counter);
-    let runner = tools::spawn_tool_runner(config, render_profiles).await?;
+    let mut runner = tools::spawn_tool_runner(config, render_profiles).await?;
+    runner.artifact_capture = capture;
     let mut st = state.lock().await;
     // A task started for a session that no longer exists would belong to no
     // visible container and outlive the thing it was started from, so refuse it
@@ -311,10 +313,16 @@ pub(crate) async fn spawn_background_task_with_continuation(
         on_changed,
     );
     if let Some(turn_id) = source_turn {
+        let request_id = st
+            .continuation_roots
+            .get(&(session_id.to_owned(), turn_id.to_owned()))
+            .cloned()
+            .unwrap_or_else(|| turn_id.to_owned());
         st.background_tasks.continuations.insert(
             task.id.clone(),
             continuations::Continuation {
                 source_turn_id: turn_id.to_owned(),
+                request_id,
                 state: continuations::ContinuationState::Pending,
             },
         );
@@ -342,6 +350,7 @@ fn register_spawned_task(
         command_shell_id: command_shell_id.to_string(),
         started_at: Instant::now(),
         shared: Arc::new(Mutex::new(TaskShared {
+            artifact_failed: false,
             state: BackgroundTaskState::Running,
             exit_code: None,
             stdout: VecDeque::new(),
@@ -459,6 +468,21 @@ async fn supervise(
         (Some(0), false, false) => BackgroundTaskState::Exited,
         _ => BackgroundTaskState::Failed,
     };
+    if let Some(capture) = runner.artifact_capture {
+        use crate::session_artifacts::Outcome;
+        let outcome = match state {
+            BackgroundTaskState::Exited => Outcome::Completed,
+            BackgroundTaskState::Stopped => Outcome::Stopped,
+            _ => Outcome::Failed,
+        };
+        if capture
+            .finish(Some(task.id.clone()), outcome)
+            .await
+            .is_err()
+        {
+            task.shared.lock().await.artifact_failed = true;
+        }
+    }
     {
         let mut shared = task.shared.lock().await;
         let stdout_dropped = shared.push_stdout(&stdout_decoder.finish());

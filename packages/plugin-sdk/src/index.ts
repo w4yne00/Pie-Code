@@ -6,6 +6,7 @@ import type {
   PluginComposerSuggestionTargetInput,
 } from "./composer-suggestions.js";
 export * from "./composer-suggestions.js";
+export type * from "./session-artifacts.js";
 import { isValidBusTopic, isValidBusTopicPattern } from "./bus-topics.js";
 import {
   parseFsPolicy,
@@ -1283,6 +1284,7 @@ export type PluginModelContextInput = PluginSessionTurnStarted & { projectId?: s
 export type PluginModelContextResult = { text: string };
 
 type PluginObservedSessionEvents = {
+  "session:artifactsChanged": import("./session-artifacts.js").PluginArtifactsChanged;
   "composer:suggestionRegenerate": PluginSessionTurnStarted & { requestId: string };
   "session:turnStarted": PluginSessionTurnStarted;
   "session:userMessagePersisted": PluginSessionUserMessagePersisted;
@@ -1486,6 +1488,7 @@ export type PluginHostApi = {
      * a plugin address a session the user is not looking at.
      */
     getActive: () => Promise<PluginActiveSession | null>;
+    artifacts?: import("./session-artifacts.js").PluginSessionArtifacts;
     getAutoTitleContext: (input: { sessionId: string }) => Promise<PluginAutoTitleContext | null>;
     setAutoTitle: (input: {
       sessionId: string;
@@ -1705,6 +1708,8 @@ export const PLUGIN_PERMISSIONS = [
   "models.list",
   "project.create",
   "session.read",
+  "session.artifacts.read",
+  "session.artifacts.preview",
   "session.observe",
   "session.import",
   "session.read.own",

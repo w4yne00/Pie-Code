@@ -552,7 +552,7 @@ export function createProjectSlice({
       set({ onboarding });
     },
 
-    deleteProject: async (path) => {
+    deleteProject: async (path, historyRevision) => {
       const key = normalizeProjectPath(path);
       if (!key) return;
       const intent = runtime.currentNavigationIntent();
@@ -562,7 +562,7 @@ export function createProjectSlice({
       // Unknown rows still need local cleanup. Only the Host can identify
       // which durable path a symlink or other alias actually removed.
       await runtime.queueWorkspaceAlignment(async () => {
-        const result = await api.removeProject(path);
+        const result = await api.removeProject(path, historyRevision);
         const stored = normalizeProjectPath(result.removedPath);
         if (result.removed && stored) keys.add(stored);
         for (const removed of keys) removingProjectKeys.add(removed);
@@ -754,7 +754,8 @@ export function createProjectSlice({
             get().showToast(i18n.t("nav.deleteRunningSessionBlocked"), { variant: "warning" });
             continue;
           }
-          await api.deleteSession(id);
+          const result = await api.deleteSession(id);
+          if (result?.deleted === false) continue;
           void api.pluginViewClose("pi.browser", "browser", { sessionId: id })
             .catch((error) => get().showToast(String(error), { variant: "error" }));
           clearLocalSessionState({ get, set, runtime, withoutRecordKey }, id);

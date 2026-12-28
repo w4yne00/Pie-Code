@@ -41,7 +41,7 @@ function createSessionOperations() {
   };
 }
 
-function buildHarness({ hostCall, sidecarCall }) {
+function buildHarness({ hostCall, sidecarCall, confirmDelete = async () => 0 }) {
   const handlers = new Map();
   const acquireSessionOperation = createSessionOperations();
   const activeTurns = new Map();
@@ -66,6 +66,7 @@ function buildHarness({ hostCall, sidecarCall }) {
     },
   });
   registerSessionIpc({
+    history: { confirmDelete },
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
     getHost: () => host,
     getSidecar: () => sidecar,
@@ -158,6 +159,20 @@ test("a delete holds the operation for its duration, so no turn can begin behind
   const result = await deleting;
   assert.deepEqual(result, { deleted: true });
   assert.deepEqual(h.dropped, ["s1"], "the outbox drop follows the host cascade");
+});
+
+test("the confirmation fences deletion to the version set the user reviewed", async () => {
+  const calls = [];
+  let revision = null;
+  const h = buildHarness({
+    confirmDelete: async () => revision,
+    hostCall: async (method, input) => { calls.push([method, input]); return { ok: true }; },
+  });
+  assert.deepEqual(await sessionDelete(h, "s"), { deleted: false });
+  assert.deepEqual([calls, h.dropped, h.forgotten], [[], [], []]);
+  revision = 7;
+  await sessionDelete(h, "s");
+  assert.deepEqual(calls, [["session.delete", { id: "s", artifactRevision: 7 }]]);
 });
 
 test("an idle session deletes cleanly and releases the operation", async () => {

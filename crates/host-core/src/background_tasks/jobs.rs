@@ -42,6 +42,9 @@ pub(crate) async fn snapshot(task: &BackgroundTask, output: bool) -> serde_json:
         "elapsedMs": task.elapsed_ms(),
         "stopRequested": *task.stop.borrow(),
     });
+    if shared.artifact_failed {
+        result["artifactError"] = crate::session_artifacts::capture_error();
+    }
     if output {
         let (stdout, stdout_cut) = tail(TaskShared::render(&shared.stdout), MODEL_STREAM_BYTES);
         let (stderr, stderr_cut) = tail(TaskShared::render(&shared.stderr), MODEL_STREAM_BYTES);
@@ -88,6 +91,7 @@ mod tests {
                 started_at: Instant::now(),
                 shared: Arc::new(Mutex::new(TaskShared {
                     state: BackgroundTaskState::Running,
+                    artifact_failed: false,
                     exit_code: None,
                     stdout: VecDeque::new(),
                     stderr: VecDeque::new(),

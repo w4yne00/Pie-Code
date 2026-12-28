@@ -37,11 +37,16 @@ const untouched = makeSession("untouched", "Untouched", 1);
 let sessions = [large, fallback, keep, untouched];
 let finishDelete;
 let deleteCalls = 0;
+let inspected;
 let delayedReadId;
 let finishRead;
 let newTask;
 const ok = (data) => ({ ok: true, data });
 window.piDesktop = { platform: "darwin", on() { return () => {}; }, async invoke(channel, params) {
+  if (channel === IPC.invoke.sessionManageHistory) {
+    inspected = params;
+    return ok({ cleared: false });
+  }
   if (channel === IPC.invoke.sessionDelete) {
     deleteCalls += 1;
     return new Promise((resolve) => {
@@ -103,6 +108,18 @@ function confirmDelete(id, menu = "session-danger", actionId = "delete-session")
 
 window.sidebarDeleteProbe = async () => {
   render(true);
+  click(more(keep.id));
+  click(document.querySelector('[data-action="session-file-history"]'));
+  await frame();
+  check(inspected === keep.id && deleteCalls === 0 && row(keep.id), "inspect must target the menu session and allow cancellation");
+  flushSync(() => useAppStore.getState().archiveSession(keep.id));
+  check(useAppStore.getState().sessionMeta[keep.id].archived && deleteCalls === 0, "archiving must retain the session");
+  flushSync(() => useAppStore.getState().restoreSession(keep.id));
+  inspected = undefined;
+  click(more(keep.id));
+  click(document.querySelector('[data-action="session-file-history"]'));
+  await frame();
+  check(inspected === keep.id && deleteCalls === 0, "restoring must reopen the same file history");
   confirmDelete(large.id);
   check(row(large.id).textContent.includes("Deleting Large session"), "missing pending delete label");
   check(!row(large.id).draggable && row(keep.id).draggable, "only the pending row should stop accepting drags");

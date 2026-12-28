@@ -100,13 +100,13 @@ function requestBlock(source) {
 test("the delete dialog is a real confirmation backed by the store action", () => {
   assert.match(dialogSource, /export function ProjectDeleteDialog/);
   assert.match(dialogSource, /const deleteProject = useAppStore\(\(s\) => s\.deleteProject\)/);
-  assert.match(dialogSource, /await deleteProject\(project\.path\)/);
+  assert.match(dialogSource, /await deleteProject\(project\.path, impact\.revision\)/);
   assert.match(dialogSource, /onDeleted/);
   assert.match(dialogSource, /onError\(error\)/);
 });
 
 test("the delete dialog names the sessions and keeps the folder on disk", () => {
-  assert.match(dialogSource, /t\("project\.deleteSessions", \{ count: project\.sessionCount \}\)/);
+  assert.match(dialogSource, /t\("project\.deleteSessions", \{ count: impact\.sessionCount \}\)/);
   assert.match(dialogSource, /t\("project\.deleteDescription", \{ name: project\.name \}\)/);
   assert.match(dialogSource, /t\("project\.deleteFolderKept"\)/);
   assert.match(dialogSource, /useBlockingOverlay\(\)/);
@@ -214,8 +214,8 @@ test("the dialog X and cancel action dismiss without deleting", () => {
 
   const confirmBlock =
     dialogSource.match(/const confirm = async \(\) => \{[\s\S]*?\n  \};/)?.[0] ?? "";
-  assert.match(confirmBlock, /await deleteProject\(project\.path\)/);
-  assert.equal((confirmBlock.match(/await deleteProject\(project\.path\)/g) ?? []).length, 1);
+  assert.match(confirmBlock, /await deleteProject\(project\.path, impact\.revision\)/);
+  assert.equal((confirmBlock.match(/await deleteProject\(project\.path, impact\.revision\)/g) ?? []).length, 1);
 });
 
 test("the delete dialog names the running sessions and asks for an explicit confirmation", () => {

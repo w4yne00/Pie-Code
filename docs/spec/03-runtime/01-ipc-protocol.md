@@ -1019,6 +1019,12 @@ process loss clear the hint before any later terminal event is evaluated.
 
 ## 7. Session API
 
+In Pie Code 0.25.2, `session/manageHistory(id)` opens the native review
+dialog for the named local session and returns `{ cleared }`. Dismissing
+the session deletion review returns `{ deleted: false }` without changing
+the selected conversation. Main forwards `sessionArtifacts.missed` to
+the shell for a warning naming the affected files.
+
 `pi-desktop/session/configureModel` takes `(id, { providerId, modelId,
 thinkingLevel? })` and returns `{ session: SessionSummary, modelSwitch?:
 ModelSwitchStatus }`. Desktop Main saves the model preference via
@@ -1580,6 +1586,10 @@ authorization code. `accountLabel` is a display string.
   plain `content`.
 - `project/set(path)`: set workspace
 - `project/clear()`
+- `project/removalImpact({ path })` returns sessionCount, count of saved
+  versions, bytes and a history revision. The removal dialog submits it
+  as historyRevision to `project/remove`. A stale review refreshes the
+  summary and requires the user to confirm again.
 
 Returns:
 
@@ -2075,7 +2085,7 @@ Renderer IPC kept for the Plan-safe preview facade and URL fallback:
 
 - `browser/openExternal({url?})` — allowlisted http(s)/mailto, or the current
   guest URL when omitted
-- The bundled `pi.file-manager/manager` view at `0.9.1-pi.5` advertises
+- The bundled `pi.file-manager/manager` view at `0.17.0-pi.1` and `0.9.1-pi.5` advertises
   `positionedFileManager: true` in addition to `sessionFileManager: true`.
   Its opaque location may contain `pi-file-open:v1:` followed by URI-encoded
   JSON with `version: 1`, a unique `requestId` (1–128 characters), a nonempty

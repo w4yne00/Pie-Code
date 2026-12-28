@@ -44,6 +44,8 @@ contextBridge.exposeInMainWorld("pluginBridge", {
         return { base: theme, locale: "en" };
       case "workspace.get":
         return workspace;
+      case "fm.workspace":
+        return { ok: true, root: workspace };
       case "fm.hello":
         return {
           ok: true,
@@ -274,7 +276,7 @@ test("docked File Manager keeps each editor and saves to its own folder across s
     const { join } = require("node:path");
     app.setPath("userData", join(__dirname, "profile"));
     app.whenReady().then(async () => {
-      const { PluginViewHost, PluginPanelHost, detachPluginViewOnRendererReload, createFileManagerPanelBridge,
+      const { PluginViewHost, supportsSessionFileManager, PluginPanelHost, detachPluginViewOnRendererReload, createFileManagerPanelBridge,
         createFileManagerWorkspaceResolver, pluginWorkspaceInfo } = await import("./main/host.mjs");
       const first = join(__dirname, "first"), second = join(__dirname, "second"), other = join(__dirname, "other");
       const name = "test.ts";
@@ -302,6 +304,11 @@ test("docked File Manager keeps each editor and saves to its own folder across s
       };
       const plugin = require(process.env.PI_FILE_MANAGER_PLUGIN);
       await plugin.onLoad();
+      const { version } = require(join(process.env.PI_FILE_MANAGER_PLUGIN, "..", "manifest.json"));
+      for (const release of [version, "0.9.1-pi.4", "0.9.1-pi.5"]) {
+        assert.equal(supportsSessionFileManager("pi.file-manager", "manager", release), true);
+      }
+      assert.equal(supportsSessionFileManager("pi.file-manager", "manager", "0.17.0"), false);
       const host = new PluginViewHost();
       const scopedWorkspaceRequests = [];
       const panels = new PluginPanelHost(createFileManagerPanelBridge({
@@ -400,7 +407,7 @@ test("docked File Manager keeps each editor and saves to its own folder across s
     const common = { bundle: true, platform: "node", external: ["electron"] };
     await Promise.all([
       build({ ...common, stdin: { resolveDir: join(root, "apps/desktop/electron/main"), contents: `
-        export { PluginViewHost } from "./plugin-view-host";
+        export { PluginViewHost, supportsSessionFileManager } from "./plugin-view-host";
         export { detachPluginViewOnRendererReload } from "./plugin-view-navigation";
         export { PluginPanelHost } from "./plugin-panel-host";
         export { createFileManagerPanelBridge, createFileManagerWorkspaceResolver } from "./services/plugin-session-project";

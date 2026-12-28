@@ -1295,6 +1295,21 @@ window; opening a normal panel afterward must still work.
   clipboard. Adding a structured reference to chat is only offered when the
   Desktop bridge advertises support.
 
+## E2E-PLUGIN-file-manager-retained-office
+
+Run `node scripts/e2e-file-manager-artifacts.mjs` with the File Manager
+Playwright QA directory in `PI_FILE_MANAGER_QA_DIR`. Deny listing and
+preview separately and confirm that Explorer still opens a local file.
+Allow both, group by turn and select the older revision of each DOCX, XLSX
+and PDF. Expect body text, table values and a rendered PDF canvas offline.
+Save each and compare its bytes with the selected version. This fixture
+uses the bundled page and process with a simulated host. Run
+`node scripts/e2e-file-manager-lines.mjs` with the same QA directory to
+exercise two real sessions after a restart, dismissal of cleanup, both
+grants, previews and exports. Only the OS dialog responses and provider
+are simulated in this Desktop run. Repeat with native dialogs before
+release. Verify that the current original is unchanged.
+
 ## E2E-PLUGIN-file-view-switches-folder-per-project
 
 - **Preconditions**: A project group whose two folders each hold a text file the

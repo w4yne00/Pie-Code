@@ -1390,6 +1390,40 @@ fn a_bundled_plugin_keeps_the_update_the_user_installed() {
         .contains("cannot be uninstalled"));
 }
 
+#[test]
+fn pie_upgrade_preserves_the_user_file_manager_and_its_permissions() {
+    let ship = tempdir().unwrap();
+    let data = tempdir().unwrap();
+    let mut mgr = PluginManager::new(data.path(), MarketChannel::Official, None);
+    let installed = data.path().join("package");
+    let manifest = json!({
+        "schemaVersion": 1, "id": "pi.file-manager", "name": "File Manager",
+        "version": "0.9.1", "main": "main.js", "permissions": ["ui.view"]
+    });
+    write_plugin(&installed, manifest.clone(), &[]);
+    mgr.install_from_path(
+        installed.to_str().unwrap(),
+        InstallOptions {
+            source: "marketplace".into(),
+            enable: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let previous = mgr.get("pi.file-manager").unwrap();
+    let mut newer = manifest;
+    newer["version"] = json!("0.17.0-pi.1");
+    newer["permissions"] = json!(["ui.view", "session.artifacts.read"]);
+    write_plugin(&ship.path().join("pi.file-manager"), newer, &[]);
+    mgr.sync_builtin(Some(ship.path())).unwrap();
+    let after = mgr.get("pi.file-manager").unwrap();
+    assert_eq!(after.version, previous.version);
+    assert_eq!(after.path, previous.path);
+    assert_eq!(after.source, previous.source);
+    assert_eq!(after.permissions, previous.permissions);
+    assert!(after.bundled);
+}
+
 /// The other direction: an app update that ships a newer version than the one
 /// the user installed must win, otherwise a stale install would pin the plugin
 /// for good.

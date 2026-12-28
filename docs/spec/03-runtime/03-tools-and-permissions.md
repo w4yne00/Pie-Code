@@ -120,6 +120,24 @@ See [ordered preparation](../../adr/parallel-read-batches.md) and
 | Edit contract | line-anchored ops + whole-file `tag`; no `old_string`/`new_string` (ADR 0087) |
 | asktool | interactive multi-question tool; no validity deadline; skipped answers become empty output fields |
 
+## Delivery files in Pie Code 0.25.2
+
+Local tool admission binds the session, original user request and tool call.
+An approved Write or Edit can deliver a verified Review postimage. An
+approved Read with `present: true` can explicitly deliver an existing file.
+Plain reads and remote tools do not record files. Bash gets a per-call
+`PI_OUTPUT_DIR`. Only eligible regular outputs enter history. Completion
+and retries reuse the original identity even when another project is open.
+The 64 pending continuation limit applies to registration independently of
+delivery. A failed command may still produce a recoverable partial output
+with a failed outcome.
+
+Keep workspace originals and Review state independent of retained objects.
+The Host caps individual objects at 16 MiB and previews at 2 MiB, reserves
+32 MiB of disk headroom and reports missed filenames on capture failure.
+Recheck capacity on subsequent deliveries. Never expire an earlier version
+to make room. See [session artifacts](../../adr/session-artifacts.md).
+
 ## 1. Goal
 
 Let the agent get things done, but stay under control by default.

@@ -93,6 +93,7 @@ function modelConfigSelectionKey(value: unknown): string | null {
 
 export type SessionIpcDependencies = {
   registrar: IpcRegistrar;
+  history: ReturnType<typeof import("../services/session-history").createSessionHistory>;
   getHost: () => HostProcess | null;
   getSidecar: () => AgentSidecar | null;
   dataDir: string;
@@ -119,6 +120,7 @@ export type SessionIpcDependencies = {
 
 export function registerSessionIpc({
   registrar,
+  history,
   getHost,
   getSidecar,
   dataDir,
@@ -433,6 +435,7 @@ export function registerSessionIpc({
     }
     return { ...result, session: enrichSession(result.session, providers, defaults) };
   });
+  handle(IPC.invoke.sessionManageHistory, async (id: string) => history.manage(id));
   handle(IPC.invoke.sessionDelete, async (id: string) => {
     if (id.startsWith("native-pi:")) {
       throw Object.assign(new Error("Native Pi sessions cannot be deleted from PI-Desktop"), {
@@ -445,6 +448,7 @@ export function registerSessionIpc({
     // the host call. The running check happens only after acquiring — a
     // prompt holding the operation registers its turn and releases it, and
     // the delete must still refuse that turn (issue #2291).
+    const currentHost = host;
     const releaseSessionOperation = await acquireSessionOperation(id);
     try {
       if (activeTurns.has(id)) {
@@ -452,7 +456,9 @@ export function registerSessionIpc({
           errorCode: ErrorCodes.AGENT_BUSY,
         });
       }
-      const res = await host.call("session.delete", { id });
+      const artifactRevision = await history.confirmDelete(currentHost, id);
+      if (artifactRevision === null || currentHost !== getHost()) return { deleted: false };
+      const res = await currentHost.call("session.delete", { id, artifactRevision });
       pluginViews?.closeFileManagerSession(id);
       await persistenceOutbox.dropSession(id);
       forgetTranscriptRewriteHistory(id);

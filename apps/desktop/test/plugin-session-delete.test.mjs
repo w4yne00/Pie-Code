@@ -8,6 +8,30 @@ const { createPluginSessionDelete } = await import("../electron/main/services/pl
 const { createSessionCoordination } = await import("../electron/main/runtime/session-coordination.ts");
 const { disposeDeletedSessionRuntime } = await import("../electron/main/session-cleanup.ts");
 
+test("plugins cannot supply their own purge approval or bypass cancellation", async () => {
+  let approved = null;
+  const host = { call: async (_, params) => {
+    if (params.artifactRevision === undefined) return { reviewTitle: "Invoice" };
+    assert.equal(params.artifactRevision, 7);
+    return { deleted: true };
+  } };
+  const remove = createPluginSessionDelete({
+    getHost: () => host,
+    acquireSessionOperation: async () => () => {},
+    confirmDelete: async (current, id, title) => {
+      assert.equal(current, host);
+      assert.equal(id, "s");
+      assert.equal(title, "Invoice");
+      return approved;
+    },
+    closeSessionView: () => {}, onSessionDeleted: async () => {}, sendToRenderer: () => {},
+  });
+  const input = { sessionId: "s", mode: "purge", artifactRevision: 8 };
+  assert.deepEqual(await remove("pi.test", input), { deleted: false });
+  approved = 7;
+  assert.deepEqual(await remove("pi.test", input), { deleted: true });
+});
+
 function fixture() {
   const calls = [];
   const coordination = createSessionCoordination({ activeTurns: new Map() });
