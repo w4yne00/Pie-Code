@@ -2,6 +2,13 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const deEntries: ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    highlights: [
+      "In neuen Sitzungen lassen sich Dateiversionen je Anfrage ansehen und speichern, auch nach Abschluss von Hintergrundaufgaben.",
+      "Prüfen Sie den Speicherbedarf vor dem Löschen des Verlaufs. Originale und exportierte Kopien bleiben erhalten.",
+    ],
+  },
+  {
     version: "0.25.0",
     highlights: [
       "Schriftarten und die Liste der letzten Sitzungen unter Linux anpassen.",

@@ -179,8 +179,8 @@ test("deleting a session signals its tasks from the shared cleanup path only", (
   // Deleting is the only caller of that cleanup, and no archive method exists.
   assert.equal(
     rpcSources.match(/drop_session_side_data\(&mut st, id\);/g)?.length,
-    2,
-    "both deletion paths reach the shared cleanup",
+    3,
+    "session, project and permanent plugin deletion all reach the shared cleanup",
   );
   assert.doesNotMatch(rpcSources, /"session\.archive"/);
 });

@@ -214,12 +214,7 @@ fn collect(db: &Database, session_id: &str, workspace_root: Option<&Path>) -> Re
     let mut current = None;
     let mut calls = HashMap::new();
     for (index, record) in records.iter().enumerate() {
-        let meta = record.meta.as_ref();
-        if record.role == "user"
-            && parent(record).is_none()
-            && meta.and_then(|value| value.get("modelSystem")).is_none()
-            && meta.and_then(|value| value.get("sessionMessage")).is_none()
-        {
+        if sessions::rounds::is_user_round(record) {
             current = Some(turns.len());
             let title: String = record
                 .blocks

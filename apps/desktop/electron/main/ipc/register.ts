@@ -27,6 +27,7 @@ import { registerModesIpc } from "./modes-ipc";
 import type { ModeServices } from "../runtime/mode-services";
 import { registerProviderIpc } from "./provider-ipc";
 import { registerScheduledIpc } from "./scheduled-ipc";
+import { desktopHistory } from "../services/session-history";
 import { registerSessionIpc } from "./session-ipc";
 import { registerSettingsIpc } from "./settings-ipc";
 import { registerStorageIpc } from "../storage/ipc";
@@ -311,6 +312,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     getTurnFinalization: dependencies.getTurnFinalization, resolveSessionModel: dependencies.resolveSessionModel });
   registerSessionIpc({
     registrar,
+    history: desktopHistory(getHost, getUpdaterLocale, getMainWindow, dialog),
     getHost,
     getSidecar,
     dataDir,

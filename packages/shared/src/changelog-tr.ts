@@ -2,6 +2,13 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const trEntries: ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    highlights: [
+      "Yeni oturumlarda arka plan görevlerinin çıktıları dahil dosya sürümlerini istek bazında önizleyip kaydedin.",
+      "Geçmişi temizlemeden önce kullanılan alanı inceleyin. Asıl dosyalar ve dışa aktarılan kopyalar korunur.",
+    ],
+  },
+  {
     version: "0.25.0",
     highlights: [
       "Linux’ta yazı tiplerini ve son oturumlar listesini özelleştirin.",

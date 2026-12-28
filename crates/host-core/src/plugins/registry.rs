@@ -79,7 +79,7 @@ impl PluginManager {
     /// The user *may* update a bundled plugin from the marketplace (ADR 0241).
     /// Their copy is not state to discard: it stays registered for as long as
     /// this build does not ship something newer, so an update survives the next
-    /// launch while a stale install cannot hold an app update back.
+    /// launch. Pie File Manager preserves the user's install at any version.
     pub fn sync_builtin(&mut self, dir: Option<&Path>) -> Result<()> {
         let mut shipped: Vec<PluginSummary> = Vec::new();
         if let Some(dir) = dir {
@@ -158,12 +158,16 @@ impl PluginManager {
         self.drop_missing_builtin(&shipped)?;
         for summary in shipped {
             // An install the user made over a bundled plugin is theirs to keep:
-            // it stays registered unless this build ships something newer.
+            // File Manager introduces new data access. Keep the selected copy
+            // and grants across this upgrade, regardless of version ordering.
             let user_copy = self
                 .runtime
                 .iter()
                 .find(|p| p.id == summary.id && p.source != "builtin")
-                .filter(|p| compare_plugin_versions(&p.version, &summary.version) != Ordering::Less)
+                .filter(|p| {
+                    p.id == "pi.file-manager"
+                        || compare_plugin_versions(&p.version, &summary.version) != Ordering::Less
+                })
                 .cloned();
             self.runtime.retain(|p| p.id != summary.id);
             self.runtime.push(match user_copy {

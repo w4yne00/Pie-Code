@@ -1337,6 +1337,24 @@ pub fn delete(
     if sessions::session_has_running_turn(db, &session_id)? {
         return Err(code_error("CONFLICT", "cannot delete a running session"));
     }
+    // Only Main receives the title, after the ownership check. A trashed
+    // session is absent from the ordinary metadata API but can still be purged.
+    if mode == "purge" && params_value.get("artifactRevision").is_none() {
+        let title: Option<String> = db
+            .conn()
+            .query_row(
+                "SELECT title FROM sessions WHERE id = ?1 AND (
+                    EXISTS (SELECT 1 FROM session_artifact_versions WHERE session_id = ?1)
+                    OR EXISTS (SELECT 1 FROM worktrees WHERE session_id = ?1)
+                 )",
+                [&session_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(title) = title {
+            return Ok(json!({ "deleted": false, "reviewTitle": title }));
+        }
+    }
     // The ownership predicate is the scope's job; the statement must not embed a
     // second copy of it or an `All` delete would match zero rows.
     let changed = if mode == "purge" {

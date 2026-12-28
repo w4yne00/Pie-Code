@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertDesktopBuild, resolveElectronBinary } from "./e2e/boot.mjs";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
+import { seedDeliveries, checkDeliveries } from "./e2e/file-manager-deliveries.mjs";
 import { createSession } from "./e2e/session.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -63,7 +64,7 @@ try {
   await new Promise((done, reject) => { provider.once("error", reject); provider.listen(0, "127.0.0.1", done); });
   const hostBin = resolveHostBinary();
   const host = new Host(hostBin, dataDir, { quiet: true, env: { PI_DESKTOP_BUILTIN_PLUGINS_DIR: builtinPlugins, PI_DESKTOP_AGENTS_DIR: join(scratch, "agents") } });
-  let sessionId;
+  let sessionId, deliveries;
   await host.start();
   try {
     const created = await host.call("providers.create", {
@@ -78,6 +79,7 @@ try {
     const installed = (await host.call("plugins.list")).plugins.find((entry) => entry.id === "pi.file-manager");
     assert.equal(installed.source, "builtin");
     assert.equal(installed.enabled, true);
+    deliveries = await seedDeliveries(host, project);
     sessionId = (await createSession(host, project, "File line references")).id;
     await host.call("session.configure", { id: sessionId, mode: "agent", permissionMode: "auto" });
     checks.push("bundled File Manager registered by Host");
@@ -229,6 +231,13 @@ try {
   await shell.getByText(/^(The selected lines are too large\.|文件选区过大|檔案選取範圍過大)/).first().waitFor();
   assert.equal(requests.length, 1, "the provider must not receive any clipped text");
   checks.push("oversized saved lines show an error without sending partial text to the provider");
+  for (const fixture of deliveries) {
+    await stopApplication();
+    await launch();
+    stage("history-" + fixture.name);
+    await checkDeliveries(application, shell, fixture, scratch);
+  }
+  checks.push("two restarted sessions, cancelled cleanup, two grants, six historical previews and byte-exact exports");
   assert.deepEqual(errors, []);
   passed = true;
   console.log("FILE_LINES_E2E " + JSON.stringify({ ok: true, checks }));

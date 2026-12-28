@@ -145,6 +145,8 @@ and transient 5xx envelopes retain their existing classifications.
 | `TOOL_DENIED` | no | permission denied / mode forbidden |
 | `TOOL_TIMEOUT` | yes | tool execution timeout |
 | `TOOL_FAILED` | maybe | tool executed but failed |
+| `PROJECT_HISTORY_CHANGED` | yes | review the updated project session and file totals before confirming removal again |
+| `ARTIFACT_UNAVAILABLE` | maybe | the Host could not retain a requested local delivery. Check the original file, permissions and free space before retrying. |
 | `FILE_NOT_FOUND` | no | Read/Write/Edit target path does not exist (distinct from `TOOL_DENIED`) |
 | `TOOL_ABORTED` | no | the tool was cancelled by a user stop or a turn abort before it finished |
 | `MUTATION_RETRY_BUDGET_EXHAUSTED` | yes | the repeat guard ended the turn after same-path `Edit` or shell patch failures; carries `details.kind` (`edit` or `patch-command`), the last tool error code, and a class-specific `details.recovery` hint |

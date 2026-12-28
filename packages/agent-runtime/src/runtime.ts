@@ -1407,11 +1407,12 @@ export function commandShellGuidance(
   const formattedScratch = formatScratchDirForShell(shell, scratchDir);
   const scratch = formattedScratch
     ? `The session scratch directory is \`${formattedScratch}\`; use ${scratchVariable} for it and keep temporary files there.`
-    : `When PI_SCRATCH_DIR is available, use ${scratchVariable} for the session scratch directory and keep temporary files there.`;
+    : `Use ${scratchVariable} if set for temporary files.`;
   return [
-    `Shell commands run through ${shell.label} (${shell.id}). The protocol tool remains named Bash for compatibility, even when the active shell is PowerShell or cmd.`,
+    `The Bash tool runs ${shell.label} (${shell.id}).`,
     shellSyntaxGuidance(shell),
     scratch,
+    `Use ${scratchVariable.replace("PI_SCRATCH_DIR", "PI_OUTPUT_DIR")} if set for requested deliverables without a specified path.`,
   ].join(" ");
 }
 
@@ -3539,12 +3540,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         case "Read":
           return (
             "Read a bounded window from an existing regular text file, never a directory. " +
-            "The result always includes `totalLines` so you know the file\'s scale upfront. " +
+            "Text reads include `totalLines`. " +
             "`content` is line-numbered (`N:`) under a `[path#TAG]` header; `tag` is the whole-file 4-hex Edit anchor. " +
             "`truncated` is true only when this window was cut short, not merely because the file continues. " +
-            "For files beyond the default window, use Grep to locate the target content first, then Read " +
-            "the relevant range with `offset` and `limit`. Activate and use Glob " +
-            "when a directory must be listed or the file name is uncertain." +
+            "Locate ranges with Grep and read with `offset` and `limit`. Use Glob to find files." +
             `${scratchPathHint}${externalPathHint}`
           );
         case "Glob":
@@ -3594,6 +3593,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           "Existing regular file only, never a directory; workspace-relative or explicitly approved.",
         ),
         file_path: aliasParam("path"),
+        present: Type.Optional(Type.Boolean({
+          description: "Register a requested local deliverable instead of reading text. Never present inputs or secrets.",
+        })),
         offset: Type.Optional(
           Type.Number({ minimum: 0, description: "0-based line offset; defaults to 0." }),
         ),

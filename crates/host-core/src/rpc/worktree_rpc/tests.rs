@@ -141,6 +141,7 @@ async fn isolated_session_user_path_from_create_to_delete() {
             extra_env: env,
             office_runtime: None,
             run_in_background: false,
+            artifact_capture: None,
             continuation_turn_id: None,
             app_state: None,
         })),
@@ -211,6 +212,24 @@ async fn isolated_session_user_path_from_create_to_delete() {
     assert_eq!(pending["pending"]["unmergedCommits"], 0);
     assert_eq!(pending["pending"]["uncommittedChanges"], false);
 
+    // An admitted delivery can outlive its foreground turn. Never remove
+    // the checkout before the user can review that delivery.
+    let delivery = state
+        .lock()
+        .await
+        .delivery_gates
+        .entry(session_id.clone())
+        .or_default()
+        .clone()
+        .try_read_owned()
+        .unwrap();
+    let blocked = call(&state, "session.delete", json!({ "id": session_id }))
+        .await
+        .unwrap_err();
+    assert_eq!(blocked["errorCode"], "CONFLICT");
+    assert!(root.exists());
+    assert!(git_cmd(&project, &["branch", "--list"]).contains(&branch));
+    drop(delivery);
     let deleted = call(&state, "session.delete", json!({ "id": session_id }))
         .await
         .unwrap();

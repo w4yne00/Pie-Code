@@ -4,6 +4,26 @@
 
 Complete the plugin-related host services and UI IPC so implementation does not rely on ad-hoc conventions.
 
+### Session file history
+
+Use `pi.session.artifacts` or the matching panel channels
+`session.artifacts.{list,preview,reveal,saveAs}` with expectedSessionId.
+The selected session and project must still match after permission and
+dialog waits, including when the user switches away and back. A page
+bound to another session cannot invoke the channel. Subscribe to
+`session:artifactsChanged` for the selected session. See the
+[permission matrix](13-plugin-permissions-matrix.md).
+
+Bundled File Manager obtains separate grants on first use for listing,
+reading saved bytes and opening external links. Decisions last for that
+loaded instance. Denying an optional grant preserves ordinary browsing.
+External navigation is limited to credential-free HTTP(S) URLs with
+private IPv4 or IPv6 ULA literals. Popups are blocked.
+
+Plugin trash retains history. Permanent purge first checks delete scope,
+then asks the desktop user to review the retained count and size. Only
+Main supplies the reviewed revision. Cancellation returns `deleted: false`.
+
 ## 2. Main-process services
 
 The following is a logical responsibility map, not a list of exported classes.

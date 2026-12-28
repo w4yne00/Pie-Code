@@ -2,6 +2,13 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhCNEntries: ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    highlights: [
+      "新会话可在文件管理器中按轮次预览、另存交付文件。后台任务完成后，文件会回到发起请求的轮次。",
+      "清理前可查看交付文件历史占用。工作目录原件和另存的文件都会保留。",
+    ],
+  },
+  {
     version: "0.25.0",
     highlights: [
       "Linux 下可自定义字体和最近会话列表。",

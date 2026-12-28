@@ -41,16 +41,22 @@ pub(super) async fn handle(
         .continuations
         .iter()
         .filter(|(_, entry)| entry.state == ContinuationState::Pending)
-        .map(|(id, entry)| (id.clone(), entry.source_turn_id.clone()))
+        .map(|(id, entry)| {
+            (
+                id.clone(),
+                entry.source_turn_id.clone(),
+                entry.request_id.clone(),
+            )
+        })
         .collect();
-    pending.sort_by_key(|(id, _)| {
+    pending.sort_by_key(|(id, _, _)| {
         st.background_tasks
             .tasks
             .get(id)
             .map(|task| task.started_at)
     });
     let mut ready = Vec::new();
-    for (id, source_turn) in pending {
+    for (id, source_turn, request_id) in pending {
         let Some(task) = st.background_tasks.tasks.get(&id).cloned() else {
             continue;
         };
@@ -71,7 +77,10 @@ pub(super) async fn handle(
             continue;
         }
         if source_status.as_deref() == Some("completed") && task.settled.borrow().is_some() {
-            ready.push(json!({"id": id, "sessionId": task.session_id}));
+            ready.push(json!({
+                "id": id, "sessionId": task.session_id,
+                "sourceTurnId": source_turn, "requestId": request_id,
+            }));
         }
     }
     if method == "backgroundContinuations.list" {
@@ -177,7 +186,7 @@ mod tests {
             shell,
             &config,
             None,
-            Some(turn),
+            (Some(turn), None),
         )
         .await
     }

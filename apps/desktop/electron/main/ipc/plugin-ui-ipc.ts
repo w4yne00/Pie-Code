@@ -219,7 +219,7 @@ export function registerPluginUiIpc({
           order: Number.isFinite(view.order) ? Number(view.order) : index,
           ...(supportsSessionFileManager(pluginId, view.id, loaded.manifest.version) ? {
             sessionFileManager: true,
-            ...(loaded.manifest.version === "0.9.1-pi.5" ? { positionedFileManager: true } : {}),
+            ...(loaded.manifest.version === "0.9.1-pi.5" || loaded.manifest.version === "0.17.0-pi.1" ? { positionedFileManager: true } : {}),
           } : {}),
         });
       });

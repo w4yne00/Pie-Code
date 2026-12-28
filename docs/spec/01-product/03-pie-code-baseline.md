@@ -32,3 +32,25 @@ The included icon uses the selected bitten coral P with exposed gold crust on
 a blue-gray tile. The built-in dark theme uses coral for the accent; the
 light theme uses a deeper coral for contrast. Primary controls, selected items
 and keyboard focus reuse these accents without changing layout or interaction.
+
+## Recovering a delivery in the 0.25.2 candidate
+
+Start a new local session after upgrading. In the bundled File Manager,
+open **Session artifacts** and choose **Turns** or **Files**. Select a file
+and a saved version, then **Save as…** to a new path. Listing names and
+reading contents require separate permissions. If denied, Explorer remains
+available. Restart Pie Code to be asked again. An independently installed
+File Manager remains selected and may lack this feature.
+
+DOCX preview shows body text, XLSX shows cell values and PDF renders locally.
+Files above 2 MiB may still be exported. Files above 16 MiB are not retained.
+If space runs low, save the named original separately. Recording resumes
+for subsequent deliveries when space is available.
+
+Archiving a session keeps its versions. Use the session menu's **File
+history** to inspect or clear them. Check the count and size before deleting
+a session or project. Export versions you want to keep first. Clearing
+history never removes workspace files or exported copies. Deleting an
+isolated session also discards its Git worktree.
+
+See [the administrator upgrade and recovery guide](../06-delivery/kylin-arm64-upgrade-0252.md).

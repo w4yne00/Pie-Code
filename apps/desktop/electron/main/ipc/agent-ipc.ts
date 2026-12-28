@@ -440,6 +440,7 @@ export function registerAgentIpc({
     requirePromptSidecar();
     const turn = await host.call<{ turnId?: string }>("session.beginTurn", {
       sessionId: req.sessionId,
+      ...(background?.requestId ? { continuationRequestId: background.requestId } : {}),
       ...(req.revisionOfProposalId ? { revisionOfProposalId: req.revisionOfProposalId } : {}),
       providerId: launch.providerId,
       modelId: launch.modelId,

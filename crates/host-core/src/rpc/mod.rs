@@ -14,6 +14,7 @@ mod review_actions_rpc;
 mod scheduled_rpc;
 mod scheduled_settings;
 mod scheduled_tools;
+mod session_artifacts_rpc;
 mod session_configuration;
 mod session_display;
 mod session_restore;
@@ -94,7 +95,7 @@ struct JsonRpcResponse {
 }
 
 #[derive(Debug, Serialize)]
-struct JsonRpcError {
+pub(crate) struct JsonRpcError {
     code: i64,
     message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -839,6 +840,11 @@ fn permission_parent_param(params: &Value) -> Result<Option<String>, JsonRpcErro
 /// reaps — so deletion neither blocks on a task settling nor fails with it.
 fn drop_session_side_data(st: &mut AppState, id: &str) {
     st.model_execution_turns.release_session(id);
+    st.artifact_warnings.remove(id);
+    st.delivery_gates.remove(id);
+    st.continuation_roots
+        .retain(|(session, _), _| session != id);
+    crate::session_artifacts::remove_session(&st.data_dir, id);
     st.background_tasks.stop_session_running(id);
     scratch::remove_session_dir(&st.data_dir, id);
     visualizations::remove_session_dir(&st.data_dir, id);
@@ -1586,7 +1592,7 @@ fn resolve_plan_workspace_if_available(
 }
 
 /// Push one notification line to the caller's stream.
-fn send_notification(tx: &mpsc::UnboundedSender<String>, method: &str, params: Value) {
+pub(crate) fn send_notification(tx: &mpsc::UnboundedSender<String>, method: &str, params: Value) {
     let note = JsonRpcNotification {
         jsonrpc: "2.0",
         method: method.to_string(),
@@ -1966,7 +1972,7 @@ fn parse_capability_target(
         .map_err(|error| capability_err(error.to_string()))
 }
 
-async fn handle_request(
+pub(crate) async fn handle_request(
     state: Arc<Mutex<AppState>>,
     method: &str,
     params: Value,
@@ -2345,7 +2351,7 @@ async fn handle_request(
             Ok(json!({ "project": project }))
         }
 
-        "projects.remove" => {
+        "projects.removalImpact" | "projects.remove" => {
             let path = params
                 .get("path")
                 .and_then(|v| v.as_str())
@@ -2362,6 +2368,12 @@ async fn handle_request(
                 .stored_project_path(path)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                 .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+            let impact = crate::session_artifacts::storage::project_impact(&st, &path)
+                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            if method == "projects.removalImpact" {
+                // Drop the read transaction so alias lookup cannot change data on cancel.
+                return Ok(impact);
+            }
             let tasks = crate::scheduled::project::bound_tasks(&st.db, &path)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             if crate::scheduled::project::has_running_tasks(&st.db, &tasks)
@@ -2383,6 +2395,17 @@ async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
             {
                 return Err(rpc_err(1008, "project has running sessions", "CONFLICT"));
+            }
+            if (params.get("historyRevision").is_some()
+                || impact["count"] != 0
+                || impact["worktreeCount"] != 0)
+                && params["historyRevision"] != impact["revision"]
+            {
+                return Err(rpc_err(
+                    1008,
+                    "Project history changed",
+                    "PROJECT_HISTORY_CHANGED",
+                ));
             }
             st.db
                 .detach_stored_root(&path)
@@ -3061,8 +3084,9 @@ async fn handle_request(
                 .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
             // Delete = discard for isolated sessions (ADR 0329); a git failure
             // keeps the session.
-            worktree_rpc::remove_before_delete(&state, id).await?;
+            let _deletion = worktree_rpc::remove_before_delete(&state, id, &params).await?;
             let mut st = state.lock().await;
+            session_artifacts_rpc::check_revision(&st, id, &params)?;
             let ok = sessions::delete_session(&st.db, id)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             if ok {
@@ -3493,8 +3517,14 @@ async fn handle_request(
             if !st.allow_plugin_delete(plugin_id) {
                 return Err(rpc_err(1006, "plugin delete rate exceeded", "RATE_LIMITED"));
             }
-            plugin_sessions::delete(&st.db, plugin_id, scope, &params)
-                .map_err(plugin_session_rpc_err)
+            let id = params["sessionId"].as_str().unwrap_or_default().trim();
+            session_artifacts_rpc::check_revision(&st, id, &params)?;
+            let result = plugin_sessions::delete(&st.db, plugin_id, scope, &params)
+                .map_err(plugin_session_rpc_err)?;
+            if params["mode"] == "purge" && result["deleted"] == true {
+                drop_session_side_data(&mut st, id);
+            }
+            Ok(result)
         }
 
         // Message-level writes (ADR 0339). Every arm charges the shared message
@@ -3793,6 +3823,9 @@ async fn handle_request(
             Ok(history)
         }
 
+        method if method.starts_with("sessionArtifacts.") => {
+            session_artifacts_rpc::handle(&state, &tx, method, params).await
+        }
         "artifacts.list" => {
             let session_id = params.get("sessionId").and_then(|v| v.as_str());
             let limit = params.get("limit").and_then(|v| v.as_i64()).unwrap_or(200);
@@ -4823,7 +4856,7 @@ async fn handle_request(
                     visualizations::session_dir(&data_dir, &p.session_id)
                 };
                 let pending_review = if remote_workspace.is_some() {
-                    None
+                    Ok(None)
                 } else {
                     review::prepare_change(
                         &data_dir,
@@ -4835,23 +4868,31 @@ async fn handle_request(
                         &p.args,
                         external_path_permission,
                     )
-                    .unwrap_or_else(|error| {
+                    .inspect_err(|error| {
                         tracing::warn!(
                             session_id = %p.session_id,
                             tool_call_id = %p.tool_call_id,
                             error = %error,
                             "review snapshot preparation failed"
                         );
-                        None
                     })
                 };
                 if tool_cancellation_requested(&cancellation_receiver) {
-                    if let Some(pending) = pending_review {
+                    if let Ok(Some(pending)) = pending_review {
                         review::discard_change(pending);
                     }
                     return serde_json::to_value(tool_aborted_result(&p, call_started))
                         .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"));
                 }
+                let mut capture = session_artifacts_rpc::bind_capture(
+                    &state,
+                    &data_dir,
+                    &p,
+                    &tx,
+                    remote_workspace.is_none(),
+                    !matches!(pending_review, Ok(None)),
+                )
+                .await;
                 let mut bash_options = None;
                 if p.tool_name == "Bash" && remote_workspace.is_none() {
                     let (shell_id, cancellation, office_runtime) = {
@@ -4910,6 +4951,7 @@ async fn handle_request(
                         cancellation,
                         output_tx: Some(tx.clone()),
                         extra_env: worktree_env.clone(),
+                        artifact_capture: capture.take(),
                         office_runtime,
                         run_in_background: p.run_in_background,
                         continuation_turn_id: if notify_on_exit {
@@ -4921,14 +4963,22 @@ async fn handle_request(
                     });
                 }
 
-                let mut result = if p.tool_name == "TodoWrite" {
-                    // The checklist body owns its own trusted-transport checks,
-                    // the atomic write, and the after-commit notification.
+                let mut result = if session_artifacts_rpc::presents_file(&p) {
+                    session_artifacts_rpc::present(
+                        capture.take(),
+                        &p,
+                        ws_path.as_deref(),
+                        scratch_path.as_deref(),
+                        visualization_path.as_deref(),
+                        external_path_permission,
+                        call_started,
+                    )
+                    .await
+                } else if p.tool_name == "TodoWrite" {
+                    // The checklist body owns its trusted transport and after-commit notification.
                     todos::execute_write(&state, &tx, &p, call_started).await?
                 } else if tools::is_desktop_dispatched(&p.tool_name) {
-                    // Plugin and MCP dispatch has its own bounded default, sized
-                    // to outlast Electron's budgets; command-shell timeout
-                    // semantics apply only to Bash.
+                    // Plugin and MCP budgets are independent of command-shell timeouts.
                     execute_plugin_tool(
                         &state,
                         &tx,
@@ -4981,33 +5031,8 @@ async fn handle_request(
                 };
                 result.tool_call_id = p.tool_call_id.clone();
 
-                if let Some(pending) = pending_review {
-                    if result.ok {
-                        match review::finalize_change(&pending) {
-                            Ok(change) => {
-                                if let Some(object) = result.content.as_object_mut() {
-                                    object.insert(
-                                        "review".to_string(),
-                                        serde_json::to_value(change).map_err(|error| {
-                                            rpc_err(1000, error.to_string(), "INTERNAL")
-                                        })?,
-                                    );
-                                }
-                            }
-                            Err(error) => {
-                                tracing::warn!(
-                                    session_id = %p.session_id,
-                                    tool_call_id = %p.tool_call_id,
-                                    error = %error,
-                                    "review snapshot finalization failed"
-                                );
-                                review::discard_change(pending);
-                            }
-                        }
-                    } else {
-                        review::discard_change(pending);
-                    }
-                }
+                session_artifacts_rpc::finalize_review(capture, &p, pending_review, &mut result)
+                    .await?;
 
                 // ADR 0329: a session that resolved its merge conflict (or
                 // aborted the merge) drops its conflict badge before the turn

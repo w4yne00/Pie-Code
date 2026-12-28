@@ -1,8 +1,8 @@
 export const PROTOCOL_VERSION = 11 as const;
-export const SCHEMA_VERSION = 16 as const;
+export const SCHEMA_VERSION = 35 as const;
 export const APP_ID = "io.github.w4yne00.piecode";
 export const APP_NAME = "Pie Code";
-export const APP_VERSION = "0.25.0";
+export const APP_VERSION = "0.25.2";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -168,6 +168,7 @@ export const IPC = {
     sessionUsageCost: "pi-desktop/session/usageCost",
     /** Validate and select a durable session from a reviewed host operation. */
     sessionOpen: "pi-desktop/session/open",
+    sessionManageHistory: "pi-desktop/session/manageHistory",
     sessionDelete: "pi-desktop/session/delete",
     /** Isolated sessions in git worktrees (ADR 0329). */
     worktreeProbe: "pi-desktop/worktree/probe",
@@ -247,6 +248,7 @@ export const IPC = {
     projectList: "pi-desktop/project/list",
     projectSet: "pi-desktop/project/set",
     projectClear: "pi-desktop/project/clear",
+    projectRemovalImpact: "pi-desktop/project/removalImpact",
     projectRemove: "pi-desktop/project/remove",
     scheduledList: "pi-desktop/scheduled/list",
     scheduledCreate: "pi-desktop/scheduled/create",
@@ -545,6 +547,7 @@ export const IPC = {
     menuCommand: "pi-desktop/menu/event/command",
     traySessionActivated: "pi-desktop/tray/event/sessionActivated",
     notificationChanged: "pi-desktop/notification/event/changed",
+    sessionArtifactsMissed: "pi-desktop/session/event/artifactsMissed",
     sessionsChanged: "pi-desktop/session/event/changed",
     remoteInteractions: "pi-desktop/remote/event/interactions",
     notificationActivated: "pi-desktop/notification/event/activated",

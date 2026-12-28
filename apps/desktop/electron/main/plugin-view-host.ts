@@ -127,7 +127,7 @@ function sessionOwnsView(pluginId: string, viewId: string, sessionId?: string): 
 
 /** Only the bundled build understands the private, page-scoped file requests. */
 export function supportsSessionFileManager(pluginId: string, viewId: string, version?: string): boolean {
-  return pluginId === "pi.file-manager" && viewId === "manager" && (version === "0.9.1-pi.4" || version === "0.9.1-pi.5");
+  return pluginId === "pi.file-manager" && viewId === "manager" && (version === "0.9.1-pi.4" || version === "0.9.1-pi.5" || version === "0.17.0-pi.1");
 }
 
 function pageKey(pluginId: string, viewId: string, sessionId?: string): string {
@@ -193,6 +193,8 @@ export class PluginViewHost {
     const channel = `pi-plugin-panel-event:${event}`;
     for (const entry of this.views.values()) {
       if (filter && !filter(entry.pluginId)) continue;
+      if (event === "session:artifactsChanged" && entry.sessionId &&
+          entry.sessionId !== (payload as { sessionId?: string })?.sessionId) continue;
       const wc = entry.view.webContents;
       if (wc.isDestroyed()) continue;
       try {
@@ -641,6 +643,8 @@ export class PluginViewHost {
     // A docked view gets exactly one web contents. `window.open` would mint a
     // chromeless window outside the egress policy applied above.
     wc.setWindowOpenHandler(({ url }) => {
+      // File Manager links must pass through the permission-gated shell bridge.
+      if (request.pluginId === "pi.file-manager") return { action: "deny" };
       const allowed = parseAllowedExternalUrl(url);
       if (allowed) void shell.openExternal(allowed);
       return { action: "deny" };

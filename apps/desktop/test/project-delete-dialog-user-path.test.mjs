@@ -23,12 +23,15 @@ await i18n.use(initReactI18next).init({ lng: "en", keySeparator: false,
   resources: { en: { translation: flattenCatalog(catalogs.en) } },
   interpolation: { escapeValue: false } });
 window.piDesktop = { platform: "darwin", on() { return () => {}; },
-  invoke() { throw new Error("Unexpected IPC in project-delete dialog test"); } };
+  async invoke(channel) {
+    if (channel !== "pi-desktop/project/removalImpact") throw new Error("Unexpected IPC " + channel);
+    return { ok: true, data: { sessionCount: 2, worktreeCount: 1, count: 6, bytes: 4096, revision: "reviewed" } };
+  } };
 const deleteCalls = [];
 let closeCount = 0;
 let deletedCount = 0;
 useAppStore.setState({
-  deleteProject: async (path) => { deleteCalls.push(path); },
+  deleteProject: async (path, revision) => { check(revision === "reviewed", "missing revision"); deleteCalls.push(path); },
   abortSession: async () => { throw new Error("No running sessions expected"); },
 });
 function Surface() {
@@ -55,7 +58,11 @@ async function until(predicate, message) {
 }
 window.projectDeleteProbe = async () => {
   await settle();
-  check(document.querySelector('[role="dialog"]'), "confirmation dialog did not render");
+  await until(() => document.body.textContent.includes("4 KiB"), "missing retained size");
+  check(document.body.textContent.includes("Unmerged work will be lost"), "missing worktree warning");
+  check(!document.body.textContent.includes("Original files and exported copies are kept"), "false retention claim");
+  check(document.body.textContent.includes("2 saved sessions"), "host scope was ignored");
+  check(document.body.textContent.includes("6 saved file versions"), "missing file count");
   flushSync(() => document.querySelector(".project-instructions-dialog-close").click());
   await settle();
   check(closeCount === 1, "X did not dismiss the dialog");

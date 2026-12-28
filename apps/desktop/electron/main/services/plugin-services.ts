@@ -1,6 +1,8 @@
 import { OAUTH_AUTH_KIND } from "@pi-desktop/shared";
 import { dialog, globalShortcut, shell, type BrowserWindow } from "electron";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { catalogs, resolveLocale } from "@pi-desktop/i18n";
+import { resolveBuiltinPluginsDir } from "../module-path";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts";
 import { createPluginWorkspaceReader } from "../remote/plugin-workspace-files";
 import {
@@ -58,8 +60,10 @@ import type { ClipboardHistory } from "../clipboard-history";
 import type { TurnEndedPayload } from "../runtime/session-coordination";
 import type { HostProcess } from "../host-process";
 import type { AgentSidecar } from "../agent-sidecar";
+import { desktopHistory } from "./session-history";
 import { createPluginSessionDelete } from "./plugin-session-delete";
 import { createPluginSessionContext } from "./plugin-session-context";
+import { artifactAnnouncements } from "./plugin-session-artifacts";
 import { createPluginProjectLister } from "./plugin-projects";
 import { createFileManagerPanelBridge, createFileManagerWorkspaceResolver, createPluginSessionProjectResolver } from "./plugin-session-project";
 import { createComposerSuggestionRelay } from "./composer-suggestion";
@@ -428,6 +432,7 @@ export function createPluginServices({
         callPluginSessionHost("plugin.session.importBatch", pluginId, input),
       rename: (pluginId, input) => callPluginSessionHost("plugin.session.rename", pluginId, input),
       delete: createPluginSessionDelete({
+        confirmDelete: desktopHistory(getHost, getUpdaterLocale, getMainWindow, dialog).confirmDelete,
         getHost,
         acquireSessionOperation,
         closeSessionView: (sessionId) => pluginViews.closeFileManagerSession(sessionId),
@@ -590,12 +595,17 @@ export function createPluginServices({
     // ui.revealView) already enforces: a project-scoped plugin does not
     // receive a session its scope excludes (#1754). Sessions without a
     // project fall back to the workspace-relative check.
-    const scopeFilter = sessionEventScopeFilter(
+    const inScope = sessionEventScopeFilter(
       event,
       sessionId,
       sessionProjects,
       pluginActiveInProject,
     );
+    const scopeFilter = event === "session:artifactsChanged"
+      ? (id: string) => plugins.canReadArtifacts(id) && isPluginActiveInProject(id) &&
+          pluginActiveInProject(id, pluginSession.snapshot()?.projectPath) &&
+          (!sessionId || !sessionProjects.has(sessionId) || !!inScope?.(id))
+      : inScope;
     try {
       plugins.broadcastEvent(event, [payload], scopeFilter);
     } catch (error) {
@@ -749,6 +759,39 @@ export function createPluginServices({
       sendToRenderer(IPC.event.pluginChanged, { reason: "agentExtensions" }),
     /** `pi.session.getActive`: the selected session as the shell shows it. */
     getActiveSession: () => pluginSession.snapshot(),
+    fileManagerConsent: {
+      isBundled: path => {
+        const root = resolveBuiltinPluginsDir();
+        return !!root && resolve(path) === join(root, "pi.file-manager");
+      },
+      confirm: async permission => {
+        const strings = catalogs[resolveLocale(getUpdaterLocale())];
+        const buttons = strings.pluginDesktopConsent;
+        const options = {
+          type: "warning" as const,
+          message: `pi.file-manager — ${strings.plugins.permissions[permission]}`,
+          detail: strings.plugins.permissionHelp[permission],
+          buttons: [buttons.deny, buttons.allowSession], defaultId: 0, cancelId: 0, noLink: true,
+        };
+        const window = getMainWindow();
+        const result = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+        return result.response === 1;
+      },
+    },
+    artifacts: {
+      getHost,
+      acceptsSender: (senderId, sessionId, pluginId) => {
+        if (pluginViews.pluginIdForSender(senderId) !== pluginId) return false;
+        const page = pluginViews.fileManagerPageForSender(senderId);
+        return !page || (!page.retired && page.sessionId === sessionId);
+      },
+      getSelectionRevision: pluginSession.getSelectionRevision,
+      reveal: path => shell.showItemInFolder(stripWinLongPrefix(path)),
+      chooseCopy: async name => {
+        const result = await dialog.showSaveDialog({ defaultPath: name });
+        return result.canceled ? undefined : result.filePath;
+      },
+    },
     /**
      * The same project-scope check the view IPCs apply, so following a session
      * and revealing a view stay inside the project the plugin was activated in.
@@ -822,6 +865,7 @@ export function createPluginServices({
     sessionProjects,
     emitBrowserState,
     announceTurnEnded,
+    announceArtifactsChanged: artifactAnnouncements(pluginSession.snapshot, broadcastSessionEvent),
     observePersistedUserMessage,
     readPluginModelContext: modelContext.read,
     announceObservedSession,

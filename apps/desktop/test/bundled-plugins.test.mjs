@@ -32,7 +32,9 @@ test("the file view ships as an ordinary plugin, not a privileged one", () => {
   assert.deepEqual(manifest.contributes.views.map((v) => v.id), ["manager"]);
   // Exactly the permissions a third party would have to declare for the same
   // capability — nothing host-only.
-  assert.deepEqual([...manifest.permissions].sort(), ["fs.read", "ui.view"]);
+  assert.deepEqual([...manifest.permissions].sort(), [
+    "fs.read", "session.artifacts.preview", "session.artifacts.read", "shell.openExternal", "ui.view",
+  ]);
   assert.equal(manifest.fs.read.root, "workspace");
   assert.deepEqual(manifest.fs.read.scope, ["**"]);
   // A localized title, because the panel menu shows it to the user.
@@ -63,30 +65,24 @@ test("the file view is a sandboxed page over the public bridge", () => {
 });
 
 test("the file manager search panel remains readable in both themes", () => {
-  assert.match(
-    viewBundle,
-    /\.cm-editor \.cm-panel\.cm-search \.cm-textfield\{[^}]*background:var\(--surface\);color:var\(--fg\);caret-color:var\(--fg\)/,
-  );
-  assert.match(
-    viewBundle,
-    /\.cm-editor \.cm-panel\.cm-search \.cm-button\{[^}]*background:var\(--surface-hover\);color:var\(--fg\)/,
-  );
+  const fields = viewBundle.match(/\.cm-editor \.cm-panel:is\(\.cm-search,\s*\.cm-dialog\) \.cm-textfield\{([^}]+)\}/)?.[1];
+  const buttons = viewBundle.match(/\.cm-editor \.cm-panel:is\(\.cm-search,\s*\.cm-dialog\) \.cm-button\{([^}]+)\}/)?.[1];
+  assert.ok(fields?.includes("background:var(--surface)"));
+  assert.ok(fields?.includes("color:var(--fg)"));
+  assert.ok(fields?.includes("caret-color:var(--fg)"));
+  assert.ok(buttons?.includes("background:var(--surface-hover)"));
+  assert.ok(buttons?.includes("color:var(--fg)"));
 });
 
 test("the vendored copy stays traceable to its upstream release", () => {
   assert.match(upstream, /github\.com\/Tioit-Wang\/pi-desktop-plugin-file-manager/);
-  assert.match(upstream, /92ccff9b7c1102d1664915c44ae1e5f3bb5c56a6/);
-  assert.match(upstream, /f47ce21fab3c59f3f4b94d30f3e3a0c8124447e1/);
-  // The bundled hotfix is intentionally newer than its upstream base while
-  // remaining below the next stable upstream release.
-  const tag = upstream.match(/`v(\d+\.\d+\.\d+)`/);
-  assert.ok(tag, "UPSTREAM.md must name the vendored base tag");
-  assert.equal(tag[1], "0.9.0");
-  assert.equal(manifest.version, "0.9.1-pi.5");
-  assert.match(upstream, /Not published; no marketplace artifact/);
-  // Every upstream or locally rebuilt file hashes to a recorded value, so a
-  // silent edit cannot pass as the released artifact or documented patch.
+  assert.match(upstream, /5fbfd67465e52f0f7d7634a418ae660eb9458e06/);
+  assert.match(upstream, /v0\.17\.0/);
+  assert.equal(manifest.version, "0.17.0-pi.1");
   for (const file of [
+    "git-batch.js",
+    "git-history.js",
+    "git-sync.js",
     "main.js",
     "remote-workspace.js",
     "README.md",

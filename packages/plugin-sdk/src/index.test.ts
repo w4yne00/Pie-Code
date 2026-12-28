@@ -722,6 +722,8 @@ describe("PLUGIN_PERMISSIONS", () => {
       "models.list",
       "project.create",
       "session.read",
+      "session.artifacts.read",
+      "session.artifacts.preview",
       "session.autoTitle",
       "usage.read",
       "fs.read",

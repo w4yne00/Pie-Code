@@ -60,6 +60,82 @@ async function runCommand(runtime, id) {
 
 const CHANGES_VIEW = { id: "changes", title: "Changes", entry: "views/changes.html" };
 
+test("session artifacts are selected by the host, permission-gated and safe across A-B-A changes", async (context) => {
+  const selection = createPluginSessionContext({ getActiveTurn: () => null, announce() {} });
+  const select = sessionId => selection.setActiveSession({ sessionId, projectPath: "/same" });
+  select("one");
+  let active = true;
+  const calls = [];
+  const versionId = "43b3d211-8ea3-4bd2-9a2c-66dec5b41948";
+  const input = { expectedSessionId: "one", versionId };
+  const pending = Promise.withResolvers();
+  const host = { call: async (method, params) => {
+    calls.push([method, params]);
+    if (method === "sessionArtifacts.name") return { name: "report.csv" };
+    if (method === "sessionArtifacts.preview") return pending.promise;
+    return { items: [], turnCount: 3, nextBeforeRevision: null };
+  } };
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry, spawnProcess: forkPluginProcess,
+    getActiveSession: selection.snapshot, isPluginActiveInProject: () => active,
+    artifacts: {
+      getHost: () => host, getSelectionRevision: selection.getSelectionRevision,
+      chooseCopy: async name => { assert.equal(name, "report.csv"); select("two"); return "/tmp/copy"; },
+      reveal: () => assert.fail("no file should open"),
+    },
+  });
+  context.after(async () => { for (const loaded of runtime.listLoaded()) await runtime.unload(loaded.manifest.id); });
+  const load = async (id, permissions, main = "module.exports = {}") => {
+    const dir = writeViewPlugin({ id, permissions, views: [CHANGES_VIEW], main });
+    await runtime.loadFromPath(dir, permissions);
+    return (method, args) => runtime.invokePanelBridge(id, `session.artifacts.${method}`, args);
+  };
+  const basic = await load("demo.basic", ["ui.view"]);
+  const read = await load("demo.read", ["ui.view", "session.artifacts.read"]);
+  const full = await load("demo.full", ["ui.view", "session.artifacts.read", "session.artifacts.preview"], `
+    module.exports = { async onLoad() {
+      await pi.commands.register({ id: "history", title: "History", run: async () => {
+        const result = await pi.session.artifacts.list({ expectedSessionId: "one", recentTurns: 2 });
+        await pi.ui.showToast(String(result.turnCount));
+      }});
+    }};
+  `);
+  assert.equal(runtime.canReadArtifacts("demo.basic"), false);
+  await assert.rejects(basic("list", { expectedSessionId: "one" }), { code: "PERMISSION_DENIED" });
+  await assert.rejects(read("preview", input), { code: "PERMISSION_DENIED" });
+  await assert.rejects(read("saveAs", input), { code: "PERMISSION_DENIED" });
+  await assert.rejects(full("list", { expectedSessionId: "two" }), { code: "STALE_SESSION" });
+  for (const extra of [{ sessionId: "two" }, { limit: 201 }, { recentTurns: 0 }, { beforeRevision: 1.5 }]) {
+    await assert.rejects(full("list", { expectedSessionId: "one", ...extra }), { code: "INVALID_PARAMS" });
+  }
+  await assert.rejects(full("saveAs", { ...input, destination: "/tmp/attack" }), { code: "INVALID_PARAMS" });
+  active = false;
+  await assert.rejects(full("preview", input), { code: "PERMISSION_DENIED" });
+  active = true;
+  assert.deepEqual(calls, []);
+  await runCommand(runtime, "history");
+  assert.deepEqual(runtime.drainToasts(), ["3"]);
+  assert.deepEqual(calls[0], ["sessionArtifacts.list", { sessionId: "one", recentTurns: 2 }]);
+  const late = full("preview", input);
+  assert.equal(calls.at(-1)[0], "sessionArtifacts.preview");
+  select("two"); select("one");
+  pending.resolve({ base64: "cHJpdmF0ZQ==" });
+  await assert.rejects(late, { code: "STALE_SESSION" });
+  await assert.rejects(full("saveAs", input), { code: "STALE_SESSION" });
+  assert.equal(calls.at(-1)[0], "sessionArtifacts.name");
+});
+
+test("artifact notifications disclose only the selected session and revision", async () => {
+  const { artifactAnnouncements } = await import("../electron/main/services/plugin-session-artifacts.ts");
+  const events = [];
+  const send = artifactAnnouncements(() => ({ sessionId: "current" }), (...args) => events.push(args));
+  send({ sessionId: "other", revision: 3 });
+  send({ sessionId: "current", revision: 1.5 });
+  send({ sessionId: "current", revision: -1 });
+  send({ sessionId: "current", revision: 4, path: "/private" });
+  assert.deepEqual(events, [["session:artifactsChanged", { sessionId: "current", revision: 4 }]]);
+});
+
 test("session snapshot reports the selection and the running turn", () => {
   const announced = [];
   const liveTurns = new Map();
@@ -348,11 +424,11 @@ test("broadcastEvent's filter keeps an out-of-scope plugin from receiving the se
   await runtime.loadFromPath(
     writeViewPlugin({
       id: "demo.in-scope",
-      permissions: ["ui.view"],
+      permissions: ["ui.view", "session.artifacts.read"],
       views: [CHANGES_VIEW],
       main: "module.exports = { async onLoad() {} };",
     }),
-    ["ui.view"],
+    ["ui.view", "session.artifacts.read"],
   );
   currentId = "demo.out-of-scope";
   await runtime.loadFromPath(
@@ -377,6 +453,13 @@ test("broadcastEvent's filter keeps an out-of-scope plugin from receiving the se
   assert.equal(events.length, 1, "exactly the in-scope plugin process received the push");
   assert.equal(events[0].plugin, "demo.in-scope");
   assert.deepEqual(events[0].message.args, [payload]);
+
+  const changed = { sessionId: "s-other", revision: 8 };
+  runtime.broadcastEvent("session:artifactsChanged", [changed]);
+  runtime.broadcastEvent("session:artifactsChanged", [changed], () => false);
+  runtime.broadcastEvent("session:artifactsChanged", [changed], () => true);
+  assert.deepEqual(sent.filter(entry => entry.message?.event === "session:artifactsChanged")
+    .map(entry => entry.plugin), ["demo.in-scope"]);
 });
 
 test("the session-push gate restarts with the renderer's boot id and the payload carries it", async () => {
@@ -444,4 +527,124 @@ test("the session-push gate accepts a new renderer boot and still rejects an old
   // Zero-sequence pushes (no selection) never touch the mark.
   assert.deepEqual(gate({ seq: 0, bootId: "boot-2" }), { ok: true });
   assert.deepEqual(gate({ seq: 2, bootId: "boot-2" }), { ok: true });
+});
+
+test("bundled File Manager asks separately and keeps workspace browsing after denial", async (t) => {
+  const id = "pi.file-manager";
+  const permissions = ["ui.view", "fs.read", "session.artifacts.read", "session.artifacts.preview", "shell.openExternal"];
+  const dir = writeViewPlugin({ id, permissions, views: [CHANGES_VIEW], main: "module.exports = {}" });
+  const requests = [];
+  const opened = [];
+  const calls = [];
+  const host = { call: async (method, params) => {
+    calls.push([method, params]);
+    if (method === "sessionArtifacts.name") return { name: "report.docx" };
+    if (method === "sessionArtifacts.target") return { path: "/work/report.docx" };
+    if (method === "sessionArtifacts.saveCopy") return { saved: true };
+    if (method === "sessionArtifacts.preview") return { base64: "YWJj" };
+    return { items: [], turnCount: 0, nextBeforeRevision: null };
+  } };
+  const approved = new Set();
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry, spawnProcess: forkPluginProcess,
+    getWorkspacePath: () => "/work",
+    getActiveSession: () => ({ sessionId: "one", projectPath: "/work", activeTurn: null }),
+    isPluginActiveInProject: () => true,
+    pluginActiveInProject: (_, project) => project === "/work",
+    fileManagerConsent: {
+      isBundled: path => path === dir,
+      confirm: async permission => { requests.push(permission); return approved.has(permission); },
+    },
+    openExternal: async url => opened.push(url),
+    artifacts: {
+      getHost: () => host, getSelectionRevision: () => 1,
+      acceptsSender: sender => sender === 1,
+      chooseCopy: async name => "/exports/" + name,
+      reveal: path => opened.push(path),
+    },
+  });
+  t.after(() => runtime.unload(id));
+  const selected = { expectedSessionId: "one" };
+  const version = { ...selected, versionId: "43b3d211-8ea3-4bd2-9a2c-66dec5b41948" };
+  const invoke = (method, input = selected, senderId = 1) =>
+    runtime.invokePanelBridge(id, "session.artifacts." + method, input, { senderId });
+  const link = url => runtime.invokePanelBridge(id, "shell.openExternal", { url });
+  await runtime.loadFromPath(dir, permissions);
+  assert.equal(runtime.canReadArtifacts(id), false);
+  await assert.rejects(invoke("list", selected, 2), { code: "STALE_SESSION" });
+  assert.deepEqual(requests, []);
+  await Promise.all([invoke("list"), invoke("preview", version)].map(call =>
+    assert.rejects(call, { code: "PERMISSION_DENIED" })));
+  assert.deepEqual(requests, ["session.artifacts.read"]);
+  assert.deepEqual(calls, []);
+  assert.equal((await runtime.invokePanelBridge(id, "workspace.get")).path, "/work");
+  for (const url of ["https://example.com", "http://127.0.0.1", "http://169.254.169.254",
+    "https://10.0.0.1.example.com", "https://user@10.0.0.1", "mailto:test@example.com"]) {
+    await assert.rejects(link(url), { code: "PERMISSION_DENIED" });
+  }
+  assert.deepEqual(requests, ["session.artifacts.read"]);
+  await assert.rejects(link("https://10.0.0.1"), { code: "PERMISSION_DENIED" });
+  assert.deepEqual(opened, []);
+  approved.add("session.artifacts.read");
+  approved.add("shell.openExternal");
+  await runtime.loadFromPath(dir, ["ui.view", "fs.read"]);
+  await invoke("list");
+  assert.equal(runtime.canReadArtifacts(id), true);
+  assert.deepEqual(await invoke("reveal", version), { revealed: true });
+  await assert.rejects(invoke("preview", version), { code: "PERMISSION_DENIED" });
+  await assert.rejects(invoke("saveAs", version), { code: "PERMISSION_DENIED" });
+  assert.deepEqual(calls.map(([method]) => method), ["sessionArtifacts.list", "sessionArtifacts.target"]);
+  await link("https://10.0.0.1");
+  await link("http://[fd00::1]/docs");
+  assert.deepEqual(opened, ["/work/report.docx", "https://10.0.0.1/", "http://[fd00::1]/docs"]);
+  approved.add("session.artifacts.preview");
+  await runtime.loadFromPath(dir, ["ui.view", "fs.read"]);
+  assert.deepEqual(await invoke("preview", version), { base64: "YWJj" });
+  assert.deepEqual(await invoke("saveAs", version), { saved: true });
+  assert.deepEqual(calls.at(-1), ["sessionArtifacts.saveCopy", {
+    sessionId: "one", versionId: version.versionId, destination: "/exports/report.docx",
+  }]);
+});
+
+test("artifact queries fail closed across project moves, host restarts and plugin unloads", async (t) => {
+  const id = "demo.history";
+  const permissions = ["ui.view", "session.artifacts.read"];
+  const dir = writeViewPlugin({ id, permissions, views: [CHANGES_VIEW], main: "module.exports = {}" });
+  const selection = createPluginSessionContext({ getActiveTurn: () => null, announce() {} });
+  const select = projectPath => selection.setActiveSession({ sessionId: "one", projectPath });
+  select("/work");
+  let project = "/work";
+  let pending = Promise.withResolvers();
+  let host = { call: () => pending.promise };
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry, spawnProcess: forkPluginProcess,
+    getActiveSession: selection.snapshot,
+    isPluginActiveInProject: () => true,
+    pluginActiveInProject: (_, path) => path === "/work",
+    getWorkspacePathForSession: () => project,
+    artifacts: { getHost: () => host, getSelectionRevision: selection.getSelectionRevision },
+  });
+  t.after(() => runtime.unload(id));
+  const list = () => runtime.invokePanelBridge(id, "session.artifacts.list", { expectedSessionId: "one" });
+  await runtime.loadFromPath(dir);
+  await assert.rejects(list(), { code: "PERMISSION_DENIED" });
+  await runtime.loadFromPath(dir, permissions);
+  project = "/other";
+  await assert.rejects(list(), { code: "PERMISSION_DENIED" });
+  project = "/work";
+  const moved = list();
+  select("/other");
+  select("/work");
+  pending.resolve({ items: [] });
+  await assert.rejects(moved, { code: "STALE_SESSION" });
+  pending = Promise.withResolvers();
+  const restarted = list();
+  host = { call: () => pending.promise };
+  pending.resolve({ items: [] });
+  await assert.rejects(restarted, { code: "STALE_SESSION" });
+  pending = Promise.withResolvers();
+  const unloaded = list();
+  await runtime.unload(id);
+  pending.resolve({ items: [] });
+  await assert.rejects(unloaded, { code: "PLUGIN_UNLOADED" });
 });

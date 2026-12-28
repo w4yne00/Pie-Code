@@ -880,7 +880,8 @@ export const api = {
     invoke<SessionCollaborationSummary>(IPC.invoke.sessionCollaboration, { sessionId }),
   getSessionUsageCost: (sessionId: string) =>
     invoke<import("@pi-desktop/shared").SessionUsageCost>(IPC.invoke.sessionUsageCost, { sessionId }),
-  deleteSession: (id: string) => invoke(IPC.invoke.sessionDelete, id),
+  manageSessionHistory: (id: string) => invoke<{ cleared: boolean }>(IPC.invoke.sessionManageHistory, id),
+  deleteSession: (id: string) => invoke<{ deleted?: boolean }>(IPC.invoke.sessionDelete, id),
   getSessionScratchPath: (sessionId: string) =>
     invoke<{ path: string }>(IPC.invoke.sessionGetScratchPath, { sessionId }),
   openSessionScratchPath: (sessionId: string) =>
@@ -1188,10 +1189,14 @@ export const api = {
   recordClipboardPaste: (text: string) =>
     invoke<{ ok: boolean }>(IPC.invoke.clipboardRecordPaste, { text }),
   clearProject: () => invoke(IPC.invoke.projectClear),
-  removeProject: (path: string) =>
+  projectRemovalImpact: (path: string) =>
+    invoke<{ sessionCount: number; worktreeCount: number; count: number; bytes: number; revision: string }>(
+      IPC.invoke.projectRemovalImpact, { path },
+    ),
+  removeProject: (path: string, historyRevision?: string) =>
     invoke<{ removed: boolean; sessionsRemoved: number; removedPath?: string }>(
       IPC.invoke.projectRemove,
-      { path },
+      { path, ...(historyRevision !== undefined ? { historyRevision } : {}) },
     ),
   setProject: (path: string) =>
     invoke<{ workspace: ProjectWorkspace | null }>(IPC.invoke.projectSet, path),
@@ -2074,6 +2079,16 @@ export const api = {
     return window.piDesktop.on(IPC.event.extensionsStatus, (payload) =>
       listener(payload as TrustedExtensionStatusEvent),
     );
+  },
+  onArtifactsMissed: (listener: (event: { sessionId: string; missed: string[]; paused: boolean }) => void) => {
+    if (!window.piDesktop?.on) return () => undefined;
+    return window.piDesktop.on(IPC.event.sessionArtifactsMissed, payload => {
+      if (!payload || typeof payload !== "object") return;
+      const { sessionId, missed, paused } = payload as Record<string, unknown>;
+      if (typeof sessionId !== "string" || typeof paused !== "boolean" || !Array.isArray(missed) ||
+          !missed.every(item => typeof item === "string")) return;
+      listener({ sessionId, missed, paused });
+    });
   },
   onToast: (listener: (message: string) => void) => {
     if (!window.piDesktop?.on) return () => undefined;

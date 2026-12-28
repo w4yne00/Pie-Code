@@ -2,6 +2,13 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const koEntries: ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    highlights: [
+      "새 세션에서 백그라운드 작업 결과를 포함한 파일 버전을 요청별로 미리 보고 저장할 수 있습니다.",
+      "기록을 지우기 전에 용량을 확인하세요. 원본과 내보낸 복사본은 유지됩니다.",
+    ],
+  },
+  {
     version: "0.25.0",
     highlights: [
       "Linux에서 글꼴과 최근 세션 목록을 맞춤 설정할 수 있습니다.",

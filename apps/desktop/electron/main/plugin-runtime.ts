@@ -16,6 +16,7 @@ import { MAX_PLUGIN_BINARY_RESPONSE_BYTES, pluginNetFetch, parseFetchRedirect, t
 import type { LoadedSkillDocument } from "./skill-document";
 import { assertLocalPluginRoot, pluginFsReadOptions, readRemotePluginFiles, type PluginRemoteFilesRead } from "./plugin-remote-files";
 import { getModuleDirectory } from "./module-path";
+import { artifactChannels, invokeArtifact, type ArtifactDependencies } from "./services/plugin-session-artifacts";
 import {
   SESSION_WRITE_GRANTS,
   describeSessionWriteProblem,
@@ -131,6 +132,7 @@ import {
 } from "./plugin-renderer-extension";
 import { DevPluginWatcher, type DevPluginWatcherDeps } from "./plugin-watcher";
 import { parseAllowedExternalUrl } from "./safe-open-external";
+import { fileManagerAccess, isFileManagerDestination, type FileManagerPermission } from "./services/plugin-file-manager-access";
 import type { PluginAppearance } from "../shared/plugin-panel-chrome";
 import type { McpControlController, McpControlInvokeInput } from "./mcp-control";
 import {
@@ -561,6 +563,11 @@ export type PluginHostServices = {
    * host's own selection and turn maps, so a plugin never infers it.
    */
   getActiveSession?: () => PluginActiveSession | null;
+  artifacts?: ArtifactDependencies;
+  fileManagerConsent?: {
+    isBundled: (path: string) => boolean;
+    confirm: (permission: FileManagerPermission) => Promise<boolean>;
+  };
   /**
    * Whether a plugin's contributions still apply to the shell's current
    * project. The same scope check every view IPC applies, so a project-scoped
@@ -707,6 +714,7 @@ const HOST_API_ALLOWLIST = new Set([
   "browser.cdp",
   "models.list",
   "session.getActive",
+  ...artifactChannels,
   "session.getLlmContext",
   "session.getAutoTitleContext",
   "session.setAutoTitle",
@@ -908,6 +916,7 @@ type LoadedPlugin = {
   path: string;
   development: boolean;
   permissions: Set<string>;
+  requestAccess?: ReturnType<typeof fileManagerAccess>;
   /** Effective file scope, after legacy permission names are folded in. */
   fsPolicy: PluginFsPolicy;
   /** Legacy fs permission names this plugin still declares, for the UI notice. */
@@ -2181,6 +2190,11 @@ export class PluginRuntime {
     return t;
   }
 
+  canReadArtifacts(pluginId: string): boolean {
+    const loaded = this.loaded.get(pluginId);
+    return !!loaded && !loaded.disposing && loaded.permissions.has("session.artifacts.read");
+  }
+
   /**
    * Push a one-way host event to every loaded plugin process. Panel pages
    * receive the same names through `pluginBridge.on`; this is the process
@@ -2189,6 +2203,7 @@ export class PluginRuntime {
   broadcastEvent(event: string, args: unknown[] = [], filter?: (pluginId: string) => boolean): void {
     for (const loaded of this.loaded.values()) {
       if (filter && !filter(loaded.manifest.id)) continue;
+      if (event === "session:artifactsChanged" && (!filter || !this.canReadArtifacts(loaded.manifest.id))) continue;
       if ((event === "session:turnStarted" || event === "session:userMessagePersisted") &&
           (!filter || loaded.disposing || !loaded.permissions.has("session.observe"))) continue;
       try {
@@ -2267,6 +2282,12 @@ export class PluginRuntime {
             ),
           );
 
+    // New artifact permissions always require an explicit grant.
+    if (grantedPermissions === undefined) {
+      granted.delete("session.artifacts.read");
+      granted.delete("session.artifacts.preview");
+    }
+
     if (
       manifest.id === PROMPT_ENHANCEMENT_PLUGIN_ID &&
       granted.has("composer.transform") &&
@@ -2307,12 +2328,16 @@ export class PluginRuntime {
     const child = await spawn({ pluginId: manifest.id, entry, pluginPath });
     this.assertLoadAllowed(child);
 
+    const consent = this.services.fileManagerConsent;
     const loaded: LoadedPlugin = {
       manifest,
       runtimeId: randomUUID(),
       path: pluginPath,
       development: options.development ?? this.devPlugins.has(manifest.id),
       permissions: granted,
+      requestAccess: manifest.id === "pi.file-manager" && !options.development && consent?.isBundled(pluginPath)
+        ? fileManagerAccess(manifest.permissions ?? [], granted, consent.confirm)
+        : undefined,
       fsPolicy: access.policy,
       legacyFs: access.legacy,
       deletes: [],
@@ -2606,6 +2631,9 @@ export class PluginRuntime {
   ): Promise<unknown> {
     const loaded = this.loaded.get(pluginId);
     if (!loaded) throw apiError("NOT_FOUND", `plugin not loaded: ${pluginId}`);
+    if (artifactChannels.includes(channel)) {
+      return this.invokeArtifactChannel(loaded, channel, payload, context?.senderId);
+    }
     if (PANEL_SKILL_CHANNELS.has(channel)) {
       return this.sendToChild(
         loaded,
@@ -2907,6 +2935,7 @@ export class PluginRuntime {
     args: unknown[],
   ): Promise<unknown> {
     const pluginId = loaded.manifest.id;
+    if (artifactChannels.includes(api)) return this.invokeArtifactChannel(loaded, api, args[0]);
     switch (api) {
       case "commands.register": {
         const descriptor = (args[0] ?? {}) as {
@@ -5114,6 +5143,25 @@ export class PluginRuntime {
     }
   }
 
+  private requestFileManagerAccess(loaded: LoadedPlugin, permission: string) {
+    const decision = loaded.requestAccess?.(permission);
+    if (!decision) return;
+    return decision.then(approved => {
+      if (loaded.disposing || this.loaded.get(loaded.manifest.id) !== loaded) {
+        throw apiError("PLUGIN_UNLOADED", "Plugin unloaded");
+      }
+      if (approved) loaded.permissions.add(permission);
+    });
+  }
+
+  private invokeArtifactChannel(loaded: LoadedPlugin, api: string, input: unknown, senderId?: number) {
+    const pluginId = loaded.manifest.id;
+    return invokeArtifact(this.services, pluginId, api, input, permission => {
+      if (loaded.disposing || this.loaded.get(pluginId) !== loaded) throw apiError("PLUGIN_UNLOADED", "Plugin unloaded");
+      this.assertPermission(loaded, permission);
+    }, permission => this.requestFileManagerAccess(loaded, permission), senderId);
+  }
+
   private assertPermission(loaded: LoadedPlugin, perm: string): void {
     this.toolInvocations.current(loaded);
     if (!loaded.permissions.has(perm)) {
@@ -6674,10 +6722,16 @@ export class PluginRuntime {
       },
       shell: {
         openExternal: async (url: string) => {
-          this.assertPermission(loaded, "shell.openExternal");
+          if (!loaded.requestAccess) this.assertPermission(loaded, "shell.openExternal");
           const allowed = parseAllowedExternalUrl(url);
-          if (!allowed) {
-            throw apiError("INVALID_ARGUMENT", "only http(s)/mailto URLs allowed");
+          if (!allowed) throw apiError("INVALID_ARGUMENT", "only http(s)/mailto URLs allowed");
+          if (pluginId === "pi.file-manager" && !isFileManagerDestination(allowed)) {
+            throw apiError("PERMISSION_DENIED", "External destination not allowed");
+          }
+          if (loaded.requestAccess) {
+            const decision = this.requestFileManagerAccess(loaded, "shell.openExternal");
+            if (decision) await decision;
+            this.assertPermission(loaded, "shell.openExternal");
           }
           await this.services.openExternal(allowed);
           this.services.audit?.({

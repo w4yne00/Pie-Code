@@ -117,6 +117,12 @@ app.whenReady().then(async () => {
   };
   const report = {};
   try {
+    // Resolve an early plan request before preferences finish loading.
+    const plan = await open(fixtures, ".pi/plan/draft.md");
+    await plan.webContents.executeJavaScript("window.__releaseHello()");
+    report.plan = await waitForState(plan, "document.querySelector('.cm-content')?.textContent.includes('Plan fixture')");
+    plan.destroy();
+
     // 1. A directory in the primary root: expanded, selected, listed, no read.
     const directoryWindow = await open(fixtures, "examples");
     const directory = await waitForState(directoryWindow,
@@ -145,7 +151,9 @@ app.whenReady().then(async () => {
     await editor.webContents.insertText("draft");
     await send("examples/child.txt");
     report.dirty = await waitForState(editor,
-      "document.body.textContent.includes('Unsaved changes') && document.querySelector('.cm-content').textContent.includes('draft')");
+      "document.querySelector('.cm-content')?.textContent.includes('child') && document.querySelector('.fm-document-tabs .fm-dirty-dot')");
+    await send("test.ts");
+    report.restored = await waitForState(editor, "document.querySelector('.cm-content')?.textContent.includes('draft')");
     editor.destroy();
 
     const markdown = await open(fixtures, "examples/readme.md");
@@ -249,6 +257,8 @@ test(
       const workspace = join(temp, "project");
       const sibling = join(workspace, "sibling");
       const scratch = join(temp, "scratch");
+      await mkdir(join(workspace, ".pi", "plan"), { recursive: true });
+      await writeFile(join(workspace, ".pi", "plan", "draft.md"), "# Plan fixture\n");
       await mkdir(join(workspace, "examples"), { recursive: true });
       await writeFile(join(workspace, "examples", "child.txt"), "child\n");
       await writeFile(join(workspace, "test.ts"), "const visible = true;\nconst second = 2;\n");
@@ -263,11 +273,11 @@ test(
 
       // The preload requires the vendored plugin from the app resources; stage
       // its runtime files next to the workspace the fixture constructs. main.js
-      // requires its sibling remote-workspace.js, so both travel together; a
+      // requires its sibling Git and remote workspace modules. A
       // copy needs no symlink privilege.
       const pluginStage = join(temp, "staged");
       await mkdir(join(pluginStage, "pi.file-manager"), { recursive: true });
-      for (const runtimeFile of ["main.js", "remote-workspace.js"]) {
+      for (const runtimeFile of ["main.js", "remote-workspace.js", "git-batch.js", "git-history.js", "git-sync.js"]) {
         await copyFile(
           join(root, "apps/desktop/resources/plugins/pi.file-manager", runtimeFile),
           join(pluginStage, "pi.file-manager", runtimeFile),
@@ -307,6 +317,13 @@ const preloadError = (() => {
       fs: {},
     };
 
+    const hello = Promise.withResolvers();
+    const earlyPlan = new URL(location.href).searchParams.get("piViewOpen") === ".pi/plan/draft.md";
+    contextBridge.exposeInMainWorld("__releaseHello", async () => {
+      await workspaceReady.promise;
+      hello.resolve();
+    });
+    const workspaceReady = Promise.withResolvers();
     let open;
     contextBridge.exposeInMainWorld("__open", path => open({ path }));
     contextBridge.exposeInMainWorld("pluginBridge", {
@@ -324,8 +341,10 @@ const preloadError = (() => {
               if (!channel.startsWith("fm.")) {
                 throw new Error("Unexpected fixture channel: " + channel);
               }
+              if (channel === "fm.hello" && earlyPlan) await hello.promise;
               result = await plugin.onPanelInvoke(channel, { ...payload, workspacePath: workspaceDir });
           }
+          if (channel === "fm.workspace") workspaceReady.resolve();
           log.push({ channel, ok: true, result: JSON.stringify(result).slice(0, 200) });
           return result;
         } catch (error) {
@@ -388,7 +407,7 @@ contextBridge.exposeInMainWorld("__preloadError", () => preloadError);
       assert.equal(result.ok, true, output.slice(-8000));
       assertDirectoryState(result.report.directory);
       assertFileState(result.report.file);
-      for (const name of ["position", "repeat", "stale", "dirty", "markdown"]) {
+      for (const name of ["plan", "position", "repeat", "stale", "dirty", "restored", "markdown"]) {
         const step = result.report[name];
         assert.ok(step.met, name + ": " + describe(step));
       }

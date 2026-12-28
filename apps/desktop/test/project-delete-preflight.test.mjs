@@ -112,7 +112,7 @@ for (const surface of ["pages/ProjectsPage", "components/Sidebar"]) {
       let deleted = false;
       let failure;
       const confirm = expression(between(dialog, "const confirm = ", "\n  };") + "\n}", {
-        project, runningSessionIds, busyRef: { current: false }, setBusy() {},
+        project, runningSessionIds, impact: { revision: undefined }, busyRef: { current: false }, setBusy() {},
         abortSession(id) { stops.push(id); runningSessions[id] = false; },
         deleteProject: connect(host, state), onDeleted() { deleted = true; },
         onError(error) { failure = error.message; }, ErrorCodes, t: (key) => key,

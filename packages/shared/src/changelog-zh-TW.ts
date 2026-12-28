@@ -2,6 +2,13 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhTWEntries: ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    highlights: [
+      "新工作階段可依回合預覽、另存交付檔案。背景工作交付的檔案會歸入原始要求的回合。",
+      "清除前可查看檔案歷史用量。原件及另存檔案都會保留。",
+    ],
+  },
+  {
     version: "0.25.0",
     highlights: [
       "在 Linux 上自訂字型和最近的工作階段清單。",
