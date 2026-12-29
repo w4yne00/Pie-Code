@@ -94,5 +94,5 @@ Obtain documented redistribution rights and review a new pinned artifact.
 Require host-mediated reads, exact file selection, fresh grant checks for
 restore and follow, no directory fallback, and enabledByDefault false.
 Update the exclusion check only after review. Run the
-[installed scenario](e2e/plugins-and-extensions.md#e2e-kylin-log-viewer)
+[installed scenario](e2e/plugins-and-extensions.md#e2e-kylin-log-viewer-offline-package-and-selected-file-qualification)
 before changing the release decision.
