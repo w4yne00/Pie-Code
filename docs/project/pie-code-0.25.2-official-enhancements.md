@@ -31,7 +31,7 @@ runs suppress window activation and use a loopback Chat Completions fixture.
 
 | Item | Evidence and result |
 | --- | --- |
-| Version choice | [Pinned inputs and adaptations](../../apps/desktop/plugin-sources/official-enhancements/README.md). Pie retains its local proposal, persistence and opt-in behavior. |
+| Version choice | See the [0.15.0 adaptation decision](../adr/official-enhancements-upgrade-boundaries.md) and the pinned inputs in `apps/desktop/plugin-sources/official-enhancements/README.md`. Pie retains its local proposal, persistence and opt-in behavior. |
 | Bundled upgrade | The upgrade harness extracts 0.14.1 from Git, runs its real plugin process, writes settings and memory, then restarts Rust registration on 0.15.0. It checks builtin source, path, version, settings, prior title revocation, no automatic new grant and persistence after explicit consent. |
 | Title and suggestions | The restored settings direct title generation to receiver A and grouped suggestions to B. The host receives the generated title and candidates. The Electron scenario checks session switching, regeneration and draft-only acceptance. |
 | Rewrite and model test | Both reach B. The Composer gets the rewritten draft. A missing pin with A still available causes no request. Closing B gives a localized intranet hint without redirecting to A. The settings test also checks Chinese copy with an empty model list. |
