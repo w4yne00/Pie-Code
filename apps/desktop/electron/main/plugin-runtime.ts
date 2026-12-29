@@ -132,7 +132,7 @@ import {
 } from "./plugin-renderer-extension";
 import { DevPluginWatcher, type DevPluginWatcherDeps } from "./plugin-watcher";
 import { parseAllowedExternalUrl } from "./safe-open-external";
-import { fileManagerAccess, isFileManagerDestination, type FileManagerPermission } from "./services/plugin-file-manager-access";
+import { fileManagerAccess, fileManagerReadsWorkspace, isFileManagerDestination, type FileManagerPermission } from "./services/plugin-file-manager-access";
 import type { PluginAppearance } from "../shared/plugin-panel-chrome";
 import type { McpControlController, McpControlInvokeInput } from "./mcp-control";
 import {
@@ -2645,6 +2645,10 @@ export class PluginRuntime {
         PLUGIN_PANEL_TIMEOUT_MS,
       );
     }
+    const customRead = loaded.requestAccess && fileManagerReadsWorkspace(channel);
+    const readConsent = this.requestWorkspaceRead(loaded, channel, customRead);
+    if (readConsent) await readConsent;
+    if (customRead) this.assertPermission(loaded, "fs.read");
     const api = this.hostApi(loaded);
     switch (channel) {
       case "ui.showToast":
@@ -2814,7 +2818,11 @@ export class PluginRuntime {
               ...(context?.fileManagerWorkspace !== undefined ? { workspace: context.fileManagerWorkspace } : {}),
             },
           },
-          PLUGIN_PANEL_TIMEOUT_MS,
+          // These calls can await a 90s completion. Let the plugin report
+          // the classified failure before the outer panel deadline expires.
+          pluginId === "pi.official-enhancements" &&
+            ["enhancements.testModel", "enhancements.enhance", "memory.save"].includes(channel)
+            ? PLUGIN_TOOL_TIMEOUT_MS : PLUGIN_PANEL_TIMEOUT_MS,
         );
     }
   }
@@ -2935,6 +2943,8 @@ export class PluginRuntime {
     args: unknown[],
   ): Promise<unknown> {
     const pluginId = loaded.manifest.id;
+    const readConsent = this.requestWorkspaceRead(loaded, api);
+    if (readConsent) await readConsent;
     if (artifactChannels.includes(api)) return this.invokeArtifactChannel(loaded, api, args[0]);
     switch (api) {
       case "commands.register": {
@@ -5143,13 +5153,28 @@ export class PluginRuntime {
     }
   }
 
-  private requestFileManagerAccess(loaded: LoadedPlugin, permission: string) {
-    const decision = loaded.requestAccess?.(permission);
+  private requestWorkspaceRead(loaded: LoadedPlugin, channel: string, customRead = false) {
+    if (!loaded.requestAccess || loaded.permissions.has("fs.read") ||
+        (!customRead && !["fs.readText", "fs.stat", "fs.readRange", "fs.registerDropped", "fs.readPreview",
+          "fs.openDefault", "fs.openInBrowser", "fs.reveal", "fs.glob", "fs.list",
+          "fs.requestDirectory"].includes(channel))) return;
+    const rule = loaded.fsPolicy.read ?? { root: "workspace", scope: [] };
+    const root = this.fsRoot(loaded, rule);
+    return this.requestFileManagerAccess(loaded, "fs.read", () => {
+      if (this.fsRoot(loaded, rule) !== root) {
+        throw apiError("WORKSPACE_CHANGED", "Workspace changed during file consent");
+      }
+    });
+  }
+
+  private requestFileManagerAccess(loaded: LoadedPlugin, permission: string, checkContext?: () => void) {
+    const decision = loaded.requestAccess?.(permission, checkContext);
     if (!decision) return;
     return decision.then(approved => {
       if (loaded.disposing || this.loaded.get(loaded.manifest.id) !== loaded) {
         throw apiError("PLUGIN_UNLOADED", "Plugin unloaded");
       }
+      checkContext?.();
       if (approved) loaded.permissions.add(permission);
     });
   }

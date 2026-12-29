@@ -18,9 +18,9 @@ impl PluginManager {
         fs::create_dir_all(&stage)?;
         let cleanup_stage = stage.clone();
         let result = (|| -> Result<InstallResult> {
-            let extracted_root = if source.is_dir() {
-                copy_dir_filtered(&source, &stage.join("content"))?;
-                stage.join("content")
+            let ready = stage.join("ready");
+            if source.is_dir() {
+                copy_dir_filtered(&source, &ready)?;
             } else {
                 let bytes = fs::read(&source)
                     .with_context(|| format!("read package {}", source.display()))?;
@@ -36,10 +36,10 @@ impl PluginManager {
                 let extract_dir = stage.join("extract");
                 fs::create_dir_all(&extract_dir)?;
                 extract_zip_bytes(&bytes, &extract_dir)?;
-                find_plugin_root(&extract_dir)?
-            };
+                copy_dir_filtered(&find_plugin_root(&extract_dir)?, &ready)?;
+            }
 
-            let manifest = Self::read_manifest(&extracted_root)?;
+            let manifest = Self::read_manifest(&ready)?;
             self.ensure_storage_identity_free(&manifest.id)?;
             let existing = self.get(&manifest.id);
             let upgraded = existing
@@ -54,32 +54,7 @@ impl PluginManager {
                 &manifest.permissions,
             );
 
-            if upgraded {
-                if let Some(prev) = &existing {
-                    if let Some(prev_path) = prev.path.as_ref() {
-                        let backup = self
-                            .data_dir
-                            .join("plugins/cache/backup")
-                            .join(sanitize_id(&prev.id))
-                            .join(&prev.version);
-                        let _ = fs::remove_dir_all(&backup);
-                        if PathBuf::from(prev_path).exists() {
-                            copy_dir_filtered(Path::new(prev_path), &backup)?;
-                        }
-                    }
-                }
-            }
-
             let target = self.installed_dir(&manifest.id);
-            if target.exists() {
-                fs::remove_dir_all(&target)?;
-            }
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            copy_dir_filtered(&extracted_root, &target)?;
-            fs::create_dir_all(self.data_dir_for(&manifest.id))?;
-
             let now = Utc::now().to_rfc3339();
             let granted = opts
                 .granted_permissions
@@ -104,6 +79,15 @@ impl PluginManager {
                     .unwrap_or_default(),
                 source: opts.source.clone(),
                 bundled: self.bundled_ids.contains(&manifest.id),
+                alternate_version: existing.as_ref().and_then(|row| {
+                    if row.source == "builtin" {
+                        Some(row.version.clone())
+                    } else {
+                        row.alternate_version.clone()
+                    }
+                }),
+                next_builtin: None,
+                installed_copy: None,
                 status: if opts.enable {
                     "ready".into()
                 } else {
@@ -138,7 +122,9 @@ impl PluginManager {
                 settings: derive_settings(&manifest),
                 i18n: manifest.i18n.clone(),
             };
-            let plugin = self.upsert_summary(summary)?;
+            fs::create_dir_all(self.data_dir.join("plugins/installed"))?;
+            fs::create_dir_all(self.data_dir_for(&manifest.id))?;
+            let plugin = self.replace_install(summary, &target, &ready)?;
             Ok(InstallResult {
                 plugin,
                 upgraded,
@@ -148,6 +134,53 @@ impl PluginManager {
 
         let _ = fs::remove_dir_all(cleanup_stage);
         result
+    }
+
+    fn replace_install(
+        &mut self,
+        summary: PluginSummary,
+        target: &Path,
+        ready: &Path,
+    ) -> Result<PluginSummary> {
+        let previous = self.runtime.iter().find(|row| row.id == summary.id);
+        // When the bundle is active the managed directory still belongs to
+        // the dormant installation. Never back up the bundle in its place.
+        let installed = previous.map(|row| row.installed_copy.as_deref().unwrap_or(row));
+        let backup = if target.try_exists()? {
+            let dir = self
+                .data_dir
+                .join("plugins/cache/backup")
+                .join(sanitize_id(&summary.id));
+            fs::create_dir_all(&dir)?;
+            let version = installed
+                .map(|row| sanitize_id(&row.version))
+                .unwrap_or_default();
+            let mut path = dir.join(&version);
+            if version.trim_matches('.').is_empty() || path.try_exists()? {
+                path = dir.join(format!("copy-{}", uuid::Uuid::new_v4()));
+            }
+            fs::rename(target, &path)?;
+            Some(path)
+        } else {
+            None
+        };
+
+        let result = match fs::rename(ready, target) {
+            Ok(()) => match self.upsert_summary(summary) {
+                Ok(plugin) => return Ok(plugin),
+                Err(error) => {
+                    fs::rename(target, ready)
+                        .with_context(|| format!("undo failed install: {error}"))?;
+                    error
+                }
+            },
+            Err(error) => error.into(),
+        };
+        if let Some(path) = backup {
+            fs::rename(path, target)
+                .with_context(|| format!("restore previous plugin after: {result}"))?;
+        }
+        Err(result)
     }
 
     pub fn install_from_package(

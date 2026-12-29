@@ -191,9 +191,17 @@ the update affordance.
 
 Updating a bundled plugin keeps it bundled. Removal stays refused by ID against
 what the build ships, not by the row's `source`, so an updated plugin is still
-not the user's to uninstall; and the installed version survives the next launch
-unless this build ships a strictly newer one, so an app update still reaches a
-user who never installed anything.
+protected from removal. [Pie copy selection](../../adr/plugin-copy-selection.md#decision)
+keeps the installed version even when a newer build ships. The Installed tab shows the active source, the alternative version
+and a warning about unavailable Pie features. Select the other source there
+and restart the app. Cancel before restart to keep the active source.
+
+The desktop sends only an ID and a boolean to `plugins.selectCopy`. The host
+reports `alternateVersion` for a paired row and `nextBuiltin` while a change
+is pending. Reconciliation keeps one active row, preserves the installed
+record privately, and carries enablement, project selection and ID-scoped
+settings across switches. If the selected bundle disappears, the saved copy
+returns disabled. Existing registry arrays need no conversion.
 
 ### Phase C (partial ✅)
 - Auto-update policy + permission-diff gating implemented

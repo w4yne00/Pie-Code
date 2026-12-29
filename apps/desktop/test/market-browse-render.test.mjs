@@ -29,9 +29,10 @@ async function withModules(run) {
     const paging = await server.ssrLoadModule("/src/features/plugins/market-paging.ts");
     const { usePluginBrowseState } = await server.ssrLoadModule("/src/features/plugins/browse-state.ts");
     const { MarketplacePanel } = await server.ssrLoadModule("/src/features/plugins/MarketplacePanel.tsx");
+    const { InstalledPluginsPanel } = await server.ssrLoadModule("/src/features/plugins/InstalledPluginsPanel.tsx");
     const i18n = createInstance();
     await i18n.init({ lng: "en", resources: { en: { translation: catalogs.en } } });
-    await run({ paging, usePluginBrowseState, MarketplacePanel, t: i18n.t.bind(i18n) });
+    await run({ InstalledPluginsPanel, paging, usePluginBrowseState, MarketplacePanel, t: i18n.t.bind(i18n) });
   } finally {
     await server.close();
   }
@@ -164,5 +165,26 @@ test("an empty result offers to clear the filters that produced it", async () =>
     assert.match(html, /No plugins matched your search/);
     assert.match(html, /Clear search/);
     assert.doesNotMatch(html, /plugins-load-more/);
+  });
+});
+
+test("installed plugin row identifies the active copy, restart and pending choice", async context => {
+  globalThis.window = {};
+  context.after(() => { delete globalThis.window; });
+  await withModules(async ({ t, InstalledPluginsPanel }) => {
+    const render = patch => {
+      const plugin = { id: "pi.file-manager", name: "Files", source: "installed",
+        enabled: false, bundled: true, permissions: [], version: "1", alternateVersion: "2", ...patch };
+      return renderToStaticMarkup(createElement(InstalledPluginsPanel, {
+        plugins: [plugin], installedGroups: [{ id: "disabled", rows: [plugin] }],
+        projects: [], servicesByPlugin: new Map(), reviewSummaries: {}, isPluginBusy: () => false,
+        t, locale: "en",
+      }));
+    };
+    assert.match(render({}), /Use bundled v2 after restart/);
+    assert.match(render({}), /session file history/);
+    assert.match(render({ nextBuiltin: true }), /Cancel/);
+    assert.match(render({ source: "builtin" }), /Use installed v2 after restart/);
+    assert.doesNotMatch(render({ alternateVersion: undefined }), /after restart/);
   });
 });

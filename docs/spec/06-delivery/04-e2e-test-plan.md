@@ -225,6 +225,7 @@ identify the platform validation still needed.
 | C / G / Quality — Plugins navigation | E2E-NAV-plugins-button-goes-back |
 | C / D / Quality — Sidebar row states | E2E-LAYOUT-sidebar-row-states |
 | E / Quality — Browser screenshot timeout recovery | E2E-BROWSER-capture-resize |
+| C / E (intranet Browser element references) | [E2E-059-intranet](e2e/tools-and-workspace.md#e2e-059-intranet-browser-element-reference-qualification-pie-127) |
 | A / C / Quality — Sidebar material and settings return | E2E-LAYOUT-sidebar-settings |
 | C / Quality — Destination loading and focus | E2E-087b |
 | A / H / Quality — Renderer process crash recovery | E2E-RUNTIME-renderer-crash-recovery |
@@ -257,6 +258,10 @@ identify the platform validation still needed.
 | E — Tools & permissions | E2E-PIE-session-deliveries, E2E-008a, E2E-014, E2E-015, E2E-016, E2E-017, E2E-018, E2E-019, E2E-024I, E2E-024K, E2E-040, E2E-049, E2E-074, E2E-093, E2E-097, E2E-099, E2E-100, E2E-101, E2E-102, E2E-102d, E2E-102e, E2E-102g, E2E-103, E2E-105, E2E-106, E2E-107, E2E-111, E2E-112, E2E-113, E2E-114, E2E-115, E2E-116, E2E-119, E2E-121, E2E-122, E2E-142, E2E-145, E2E-147, E2E-155, E2E-158, E2E-166, E2E-181, E2E-PLUGIN-imported-pi-package-skills |
 | F — Persistence | E2E-020, E2E-021, E2E-021a, E2E-038, E2E-SETTINGS-inline-capability-imports, E2E-040, E2E-042, E2E-047, E2E-048, E2E-051, E2E-054, E2E-056, E2E-061, E2E-062, E2E-064, E2E-066, E2E-068, E2E-071, E2E-072, E2E-073, E2E-082, E2E-084, E2E-096, E2E-098, E2E-102, E2E-102b, E2E-102c, E2E-102d, E2E-102g, E2E-102i, E2E-103, E2E-AGENTS-001, E2E-061a, E2E-073a, E2E-104, E2E-106, E2E-107, E2E-108, E2E-109, E2E-110, E2E-112, E2E-118, E2E-119, E2E-120, E2E-121, E2E-123, E2E-142, E2E-146, E2E-146a, E2E-148, E2E-151, E2E-158, E2E-160, E2E-168, E2E-171, E2E-177, E2E-178, E2E-183, E2E-186, E2E-005J, E2E-PROVIDER-custom-endpoint-no-api-key, E2E-PLUGIN-session-orchestrator-real-workers, E2E-PLUGIN-provider-catalog-add-service, E2E-SESSION-outbox-unclassifiable-failure-does-not-stall-the-queue |
 | F — Persistence (project ordering) | E2E-251 |
+| G / M6+ (Bundled marketplace updates) | [E2E-PLUGIN-bundled-plugin-keeps-a-marketplace-update](e2e/plugins-and-extensions.md#e2e-plugin-bundled-plugin-keeps-a-marketplace-update) |
+| F / G / M6+ (Plugin copy selection) | [E2E-PLUGIN-copy-selection](e2e/plugins-and-extensions.md#e2e-plugin-copy-selection-switch-plugin-copies-across-restarts) |
+| E / G / M6+ (File Manager consent) | [E2E-PLUGIN-file-manager-consent](e2e/plugins-and-extensions.md#e2e-plugin-file-manager-consent-authorize-workspace-reads-and-links-separately) |
+| F / G / M6+ (Dormant installation recovery) | [E2E-PLUGIN-dormant-reinstall](e2e/plugins-and-extensions.md#e2e-plugin-dormant-reinstall-protect-an-inactive-installed-copy) |
 | G / Update — Bundled Official Enhancements defaults | E2E-PLUGIN-bundled-enhancements-defaults |
 | G / Security / Quality — Bundled Official Enhancements memory and suggestions | E2E-PLUGIN-bundled-enhancements-memory-and-suggestions |
 | G / Security — Fetch redirect policy | E2E-PLUGIN-fetch-redirect-policy |
@@ -334,6 +339,7 @@ identify the platform validation still needed.
 | M6 | E2E-104, E2E-105, E2E-106, E2E-107, E2E-108, E2E-109, E2E-110, E2E-111, E2E-112, E2E-113, E2E-114, E2E-115, E2E-116, E2E-117, E2E-118, E2E-119, E2E-120, E2E-103, E2E-172 |
 | M6+ | E2E-121, E2E-122, E2E-148, E2E-150, E2E-151, E2E-154, E2E-155, E2E-158, E2E-159, E2E-160, E2E-161, E2E-162, E2E-163, E2E-166, E2E-168, E2E-173, E2E-174, E2E-176, E2E-179, E2E-196a, E2E-196b, E2E-196c, E2E-198, E2E-199, E2E-200, E2E-202, E2E-203, E2E-205, E2E-209, E2E-SETTINGS-inline-capability-imports, E2E-210, E2E-UPDATE-preference-and-once-only-reminder, E2E-212, E2E-213, E2E-214, E2E-215, E2E-216, E2E-217, E2E-218, E2E-259, E2E-219, E2E-257, E2E-SUBAGENT-settlement-updates-before-parent-poll, E2E-PLUGIN-fs-root-follows-the-calling-session, E2E-SUBAGENT-resume-a-settled-delegation |
 | M6+ (Model switching during a running turn) | E2E-MODEL-active-request-switch |
+| M6+ (Pie 0.25.2 Browser qualification) | [E2E-059-intranet](e2e/tools-and-workspace.md#e2e-059-intranet-browser-element-reference-qualification-pie-127) |
 | M6+ (Session Orchestrator) | E2E-PLUGIN-session-orchestrator-real-workers |
 | M6+ (Selected model order) | E2E-MODEL-selected-order-persists |
 | M6+ (MCP server timeout override) | E2E-261 |

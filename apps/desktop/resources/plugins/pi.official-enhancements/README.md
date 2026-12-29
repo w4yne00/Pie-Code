@@ -102,6 +102,12 @@ the real limit.
 (`composer.suggest`). On a host without it the plugin says so in its window and
 never spends a completion on a suggestion it could not show.
 
+**Model selection.** A pinned model must be available on the intranet.
+If it is missing, select another model or clear the pin. No other model
+automatically receives that operation. Changing models, revoking access or
+turning off recall stops the overview on the next request of the same turn.
+A changed overview waits for a new turn.
+
 **Thinking level.** All three model-backed capabilities can pin a reasoning level. While no model
 is pinned the picker offers every level the host knows (`off`, `minimal`, `low`,
 `medium`, `high`, `xhigh`, `max`); once a model is pinned it offers only what
@@ -235,8 +241,10 @@ stopped applying — and they never overwrite each other.
 ### Retrieval and storage
 
 The plugin provides an on-demand `memory` agent tool with `recall`, `save`, and
-`delete` actions. It does **not** automatically inject memories at every turn
-or extract whole transcripts. The conversation model decides when to call the
+`delete` actions. With AI recall and the separate model context permission,
+each managed turn can include a bounded overview of active, enabled memories
+for the selected session's exact intranet model. Pending proposals stay local.
+The conversation model decides when to call the
 tool; you can ask it explicitly. Recall is local lexical search, and matches
 travel to the conversation model as tool results. Compaction is a separate model call.
 
@@ -358,10 +366,11 @@ limit. `recallEntries`, `recallChars` and the 4 MiB file cap are fixed.
 | `agent.complete` | The suggestion, enhancement, titles, the model test, and memory compaction |
 | `session.autoTitle` | The bounded first-turn excerpt a title is written from, and the compare-and-set title write |
 | `agent.tool.register` | The host-bound memory tool; its backend enforces all memory switches and scopes |
+| `agent.modelContext` | Optional per-turn overview for the conversation model when AI recall is on |
 | `agent.extension` | Append the resident memory policy to the system prompt from the Agent sidecar (high risk: the module is trusted code) |
 
 `session.read.all`, `agent.complete`, `session.autoTitle`, `agent.tool.register`,
-and `agent.extension` are high risk and each requires an
+`agent.modelContext` and `agent.extension` are high risk and each requires an
 explicit grant; `composer.suggest` is medium risk and is confirmed at install,
 because a suggestion can put text into a draft the user may send. Bounded
 enhancement inputs, recalled entries and compaction inputs are sent to the

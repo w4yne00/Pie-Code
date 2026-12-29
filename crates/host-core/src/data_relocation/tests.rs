@@ -672,12 +672,20 @@ fn plugin_scope_follows_internal_projects_without_moving_external_grants() {
         "source":"installed", "path":source.join("plugins/installed/example"),
         "enabled":true, "permissions":["fs.read"],
         "scope":{"mode":"projects","projects":[source.join("project"),external]}
+    }, {
+        "source":"builtin", "path":"/bundle/other",
+        "installedCopy":{"source":"marketplace", "path":source.join("plugins/installed/other")}
     }]);
     fs::write(source.join(registry), original.to_string()).unwrap();
     copy_directory(&source, &destination);
     relocate(&source, &destination).unwrap();
 
     let moved = read_json(&destination.join(registry));
+    assert_eq!(moved[1]["path"], original[1]["path"]);
+    assert_eq!(
+        moved[1]["installedCopy"]["path"],
+        json!(destination.join("plugins/installed/other"))
+    );
     let scope: ActivationScope = serde_json::from_value(moved[0]["scope"].clone()).unwrap();
     assert!(scope.matches(destination.join("project").to_str()));
     assert!(scope.matches(external.to_str()));

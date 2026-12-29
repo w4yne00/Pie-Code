@@ -4,7 +4,7 @@ const { randomUUID } = require("node:crypto");
 const { createStore } = require("./store.js");
 const {
   fail, fields, settingsPatch, settingsFrom, limitsFor, contentText, scopeOwner, LIMITS, MIN_LIMITS,
-  visibleEntries, publicEntry, sameContext, isActive, recall, normalizeProjectPath, projectOwner,
+  visibleEntries, publicEntry, sameContext, isActive, overview, recall, normalizeProjectPath, projectOwner,
 } = require("./model.js");
 const {
   compactionTarget, activeEntries, levelFingerprint, pruneRetiredHistory, validateCompactionResult,
@@ -481,6 +481,15 @@ function createMemoryService(api, options = {}) {
 
   return {
     settings: () => serial(async () => (await store.read()).settings),
+    overview: async (ctx) => {
+      const revision = settingsRevision;
+      const data = await store.read();
+      if (!data.settings.enabled || !data.settings.aiReadEnabled) return;
+      const bound = await context(ctx);
+      const text = overview(data.entries, bound, data.settings);
+      await guard(bound, ctx);
+      return revision === settingsRevision ? text : undefined;
+    },
     state: () => serial(async () => {
       const bound = await context();
       const data = await store.read();

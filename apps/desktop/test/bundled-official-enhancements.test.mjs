@@ -30,6 +30,7 @@ test("bundled Enhancements makes no model request until each capability is enabl
   const { PluginRuntime } = await import("../electron/main/plugin-runtime.ts");
   const manifest = JSON.parse(await readFile(join(pluginDir, "manifest.json"), "utf8"));
   const { promise: titleWritten, resolve: receiveTitle } = Promise.withResolvers();
+  const offered = Promise.withResolvers();
   const completions = [];
   const contextReads = [];
   const transcriptReads = [];
@@ -39,10 +40,16 @@ test("bundled Enhancements makes no model request until each capability is enabl
     spawnProcess,
     getActiveSession: () => ({ sessionId: "session-1", modelKey: "fixture/model" }),
     isPluginActiveInProject: (pluginId) => pluginId === id,
+    getComposerSuggestionTarget: async () => "session-1-target",
+    suggestComposerCandidates: async (_, offer) => {
+      offered.resolve(offer);
+      return { shown: true };
+    },
     suggestComposer: async (offer) => { suggestions.push(offer); return { shown: true }; },
     listModels: async () => [{ key: "fixture/model", isDefault: true }],
     complete: async (request) => {
       completions.push(request);
+      if (request.system?.includes("distinct single-line strings")) return { text: '["Run tests","Check logs"]' };
       if (request.system?.includes("Compact one level")) {
         const payload = JSON.parse(request.messages[0].content);
         assert.equal(payload.entries.length, 5);
@@ -65,7 +72,7 @@ test("bundled Enhancements makes no model request until each capability is enabl
         receiveTitle({ pluginId, ...request });
         return { updated: true };
       },
-      listMessages: async (...args) => { transcriptReads.push(args); return { items: [] }; },
+      listMessages: async (...args) => { transcriptReads.push(args); return { items: [{ role: "assistant", content: "Draft ready" }] }; },
     },
   });
   t.after(async () => {
@@ -79,11 +86,12 @@ test("bundled Enhancements makes no model request until each capability is enabl
 
   assert.equal(manifest.id, id);
   assert.equal(manifest.enabledByDefault, true);
-  const load = () => runtime.loadFromPath(pluginDir, manifest.permissions);
+  const load = (grants = manifest.permissions) => runtime.loadFromPath(pluginDir, grants);
   const invoke = (channel, payload) => runtime.invokePanelBridge(id, channel, payload);
   const turn = (sessionId, turnId) => runtime.broadcastEvent("session:turnEnded", [{ sessionId, turnId, reason: "completed" }]);
   const transform = () => runtime.runComposerTransform({ pluginId: id, id: "enhance", text: "Review draft" });
-  await load();
+  // Start with the recorded 0.14.1 grants. An upgrade must not infer consent.
+  await load(manifest.permissions.filter((permission) => permission !== "agent.modelContext"));
   const { settings } = await invoke("enhancements.panelState");
   assert.equal(settings.titlesEnabled, false);
   assert.equal(settings.predictionsEnabled, false);
@@ -153,8 +161,31 @@ test("bundled Enhancements makes no model request until each capability is enabl
   for (const fact of facts) assert.equal((await saveFact(fact)).ok, true);
   assert.equal((await saveFact("Keep this text verbatim.")).compressed, true);
   assert.equal(completions.length, 3);
+  await invoke("memory.settings", { partial: { aiWriteEnabled: false } });
+  await invoke("enhancements.saveSettings", { predictionsEnabled: true, suggestionCount: 2 });
   await runtime.unload(id);
   await load();
+  turn("session-1", "turn-4");
+  assert.deepEqual((await offered.promise).candidates, ["Run tests", "Check logs"]);
+  assert.deepEqual(completions.map((request) => request.modelKey), Array(4).fill("fixture/model"));
+  const providers = () => runtime.modelContextProviders(() => true);
+  const [provider] = providers();
+  assert.ok(provider, "granted plugin supplies a per-turn memory overview");
+  const read = (modelKey) => provider.read({ sessionId: "session-1", turnId: "next", modelKey }, new AbortController().signal);
+  const file = join(dataDir, "plugins", "data", id, "memory.v2.json");
+  const before = await readFile(file);
+  assert.equal(await read("public/model"), undefined);
+  assert.equal(await read(undefined), undefined);
+  assert.match(await read("fixture/model"), /Keep this text verbatim/);
+  await assert.rejects(findMemory().execute({ action: "save", scope: "user", content: "Unapproved" }, ctx));
+  assert.deepEqual(await readFile(file), before);
+  await invoke("memory.settings", { partial: { aiReadEnabled: false } });
+  assert.equal(await read("fixture/model"), undefined);
+  await runtime.unload(id);
+  await load(manifest.permissions.filter((permission) => permission !== "agent.modelContext"));
+  await invoke("memory.settings", { partial: { aiReadEnabled: true } });
+  assert.deepEqual(providers(), []);
+  assert.equal(manifest.version, "0.15.0");
   assert.deepEqual((await invoke("memory.state")).entries.map((entry) => entry.content).sort(),
     ["Keep this text verbatim.", facts.join("\n\n")]);
 });

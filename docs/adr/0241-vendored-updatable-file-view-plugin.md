@@ -8,6 +8,9 @@
   [ADR 0169](0169-classified-file-preview-and-live-workspace-events.md) ·
   [07-plugins/07-plugin-marketplace](../spec/07-plugins/07-plugin-marketplace.md)
 
+Pie supersedes the version precedence in decision 4 with
+[explicit copy selection](plugin-copy-selection.md#decision).
+
 ## Context
 
 The bundled `pi.files` view (ADR 0105) could only browse and preview the

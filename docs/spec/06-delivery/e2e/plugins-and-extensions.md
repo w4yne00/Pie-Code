@@ -1360,7 +1360,7 @@ release. Verify that the current original is unchanged.
   `apps/desktop/test/transcript-file-chips.test.mjs`); the plugin-side journey
   is Draft (run only in a capable environment when this surface changes)
 
-## E2E-PLUGIN-bundled-plugin-keeps-a-marketplace-update
+## E2E-PLUGIN-bundled-plugin-keeps-a-marketplace-update: Retain the installed update {#e2e-plugin-bundled-plugin-keeps-a-marketplace-update}
 
 - **Preconditions**: A build that ships a bundled plugin whose marketplace entry
   offers a newer version, and a data directory the user can install into.
@@ -1373,19 +1373,93 @@ release. Verify that the current original is unchanged.
      the plugin is still enabled, and the registry holds exactly one row for it.
   4. Disable the plugin, restart again, and confirm it stays disabled at the
      updated version.
-- **Expected**: Bundled means default and non-removable, not frozen. A user's
-  update outlives the launch that reconciles the shipped copy, an app that ships
-  a strictly newer version still wins, and a catalog version that is not newer
-  is never offered as an update.
-- **Specs linked**: `07-plugins/07-plugin-marketplace.md`, ADR 0104, ADR 0241
-- **Acceptance**: G (plugins), Quality
+  5. Start a build with a newer bundle, then one that no longer ships the ID.
+- **Expected**: The installed copy survives restart and a newer bundle.
+  The catalog offers only strictly newer releases. If the build stops
+  shipping the ID, the installed copy loses its bundled protection.
+- **Specs linked**: [Bundled plugins in the catalog](../../07-plugins/07-plugin-marketplace.md#bundled-plugins-in-the-catalog)
+- **Acceptance criterion**: G (plugins)
 - **Milestone**: M6+
-- **Status**: Unit coverage in host-core
-  `a_bundled_plugin_keeps_the_update_the_user_installed`,
-  `a_newer_shipped_version_replaces_an_older_user_install`,
-  `a_plugin_a_build_stops_shipping_is_no_longer_bundled`, and
-  `market_entry_offers_an_update_only_when_the_catalog_is_newer`; the packaged
-  journey is Draft
+- **Status**: Partially automated
+  Host tests include `a_bundled_plugin_keeps_the_update_the_user_installed`,
+  `newer_shipped_version_requires_an_explicit_choice`,
+  `a_plugin_a_build_stops_shipping_is_no_longer_bundled` and
+  `market_entry_offers_an_update_only_when_the_catalog_is_newer`.
+
+## E2E-PLUGIN-copy-selection: Switch plugin copies across restarts
+
+- **Preconditions**: A disposable profile contains a disabled, project-scoped
+  plugin with saved settings and a revoked grant. The new build ships a
+  newer copy of the same ID.
+- **Steps**:
+  1. Upgrade and inspect the Installed row, source, version and Pie feature notice.
+  2. Simulate a failed selection, retry while a previous list read is pending,
+     let the old list arrive after the new one, then cancel the choice.
+  3. Enable the plugin, choose the bundle and restart twice. Select the installed
+     copy and restart again. Compare the loaded versions and saved state.
+- **Expected**: Upgrade preserves the installed copy and disabled state.
+  Failed choices are retryable. A late response cannot hide or undo a pending
+  choice. Cancellation keeps the current source. Only the selected copy runs
+  after restart, with settings, enablement, project scope and revocations intact.
+- **Specs linked**: [Copy selection](../../07-plugins/07-plugin-marketplace.md#bundled-plugins-in-the-catalog), [Registry](../../07-plugins/11-plugin-storage-isolation.md#_2-registry)
+- **Acceptance criterion**: F (persistence), G (plugins)
+- **Milestone**: M6+
+- **Status**: Partially automated
+  `node scripts/e2e-plugin-copy-choice.mjs` uses real Host restarts and fixture
+  plugins. `apps/desktop/test/plugin-copy-choice-user-path.test.mjs` exercises
+  real buttons in hidden Electron with controlled IPC.
+
+## E2E-PLUGIN-file-manager-consent: Authorize workspace reads and links separately
+
+- **Preconditions**: The bundled File Manager declares workspace read access
+  but lacks the grant. Prepare a temporary Markdown file, a permitted intranet
+  link and a session with a retained version.
+- **Steps**:
+  1. Deny workspace read access. Try listing files, reading the Markdown file,
+     searching and opening a database. Approve the link separately.
+  2. Reload, approve reads and deny the link. Compare preview bytes with the file.
+  3. Reload with an existing workspace grant. Deny session listing, then on a
+     fresh load allow listing and deny preview. Try exporting the version.
+- **Expected**: Denied workspace calls never reach the plugin child. A denied
+  link never opens. Existing workspace access continues without another prompt.
+  Listing cannot authorize historical content, preview or export.
+- **Specs linked**: [Bundled File Manager consent](../../07-plugins/13-plugin-permissions-matrix.md#bundled-file-manager-consent)
+- **Acceptance criterion**: E (permissions), G (plugins)
+- **Milestone**: M6+
+- **Status**: Partially automated
+  `apps/desktop/test/bundled-remote-file-manager.test.mjs` uses the shipped
+  child and temporary files. `apps/desktop/test/plugin-session-follow.test.mjs`
+  covers SDK and session access. Both use controlled consent.
+
+## E2E-PLUGIN-dormant-reinstall: Protect an inactive installed copy
+
+- **Preconditions**: The bundled copy is active. A saved installation and an
+  earlier backup of its version have distinct contents.
+- **Steps**:
+  1. Reinstall the same ID with a required permission withheld. Choose the
+     saved installation, restart and check its version and settings.
+  2. In a disposable fixture, repeat with a failing registry write. Compare
+     the managed files and active source before and after the error.
+  3. Retry successfully, then inspect the new code and both backups.
+- **Expected**: A denied or failed replacement preserves the original files
+  and registry choice. A successful install backs up the dormant code without
+  overwriting an earlier backup.
+- **Specs linked**: [Install and upgrade](../../07-plugins/06-plugin-packaging.md#_5-install-and-upgrade)
+- **Acceptance criterion**: F (persistence), G (plugins)
+- **Milestone**: M6+
+- **Status**: Automated
+  `node scripts/e2e-plugin-copy-choice.mjs` covers the rejected reinstall.
+  Host test `reinstall_preserves_dormant_copy_on_failure_and_backs_it_up_on_success`
+  adds registry failure and successful replacement.
+
+### Installed qualification for Pie Code #118
+
+On offline Kylin ARM64 record the DEB hash and [overlay a disposable previous
+profile](../kylin-arm64-upgrade-0252.md#overlay-and-interruption). Check the
+compatibility notice, settings, scope, grants and switches across restarts.
+Exercise native file and link prompts independently. Verify offline traffic
+and [restore the old DEB and matching backup](../kylin-arm64-upgrade-0252.md#roll-back-as-a-pair).
+These installed checks remain pending for #118.
 
 ## E2E-NAV-plugins-button-goes-back: Plugins footer reuses navigation history
 
@@ -3979,6 +4053,20 @@ registry-only installation and credential isolation.
   group exact source text. Reject a lossy result and compare the original bytes.
   Upgrade a legacy profile with unconfirmed proposals, verify their IDs and
   pending state, then verify the legacy snapshot remains readable after a write.
+  With Official Enhancements installed at an older, equal or newer version,
+  upgrade the bundle to 0.15.0 and restart again. Confirm the installed
+  source, actual plugin launch path, version, project scope, title settings,
+  memory settings and revoked permissions persist on both launches.
+  Separately upgrade the bundled 0.14.1 with saved settings. Without
+  the new grant, expect no overview. Grant model context access and verify
+  the untrusted overview on the outgoing user message for the configured
+  intranet model only. Disable recall and repeat on a new turn. With AI
+  writes off, reject a save and compare memory bytes. Remove the model,
+  try enhancement and verify the intranet hint without a draft request.
+  Open the settings panel with B unavailable and A enabled. For suggestions,
+  enhancement, titles and compaction, check that B is marked unavailable.
+  Select follow or A and reopen to verify each saved choice. Remove all
+  models and verify the unavailable pin can still be cleared.
   Verify revoked grants stay revoked after restart and public or redirected
   endpoints cannot receive enhancements. Turn off prompt enhancement during
   model resolution and verify no completion starts. The default instruction
@@ -3988,6 +4076,10 @@ registry-only installation and credential isolation.
   recall and slot journey, repeat with `--memory-off` to verify exclusion),
   `apps/desktop/test/bundled-official-enhancements.test.mjs`
   (process lifecycle and compaction),
+  `scripts/e2e-enhancements-panel.cjs` (hidden Electron with built preload),
+  `node --test scripts/e2e-official-enhancements.mjs` (bundled and installed upgrades,
+  two loopback receivers, same-turn switch, retry, revocation, missing pins
+  and a refused model connection),
   `apps/desktop/test/official-enhancements-{memory,settings}.test.mjs`,
   the bundled permission reconciliation test in host-core, and the
   `intranet-completion` transport tests in agent-runtime.

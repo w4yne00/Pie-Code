@@ -4,6 +4,7 @@ export const enEntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
     highlights: [
+      "Keep installed plugins on upgrade or switch to a bundled copy after restart. File Manager asks separately for new file access and external links.",
       "Find, preview and save earlier file versions by turn in new sessions, even after background work finishes.",
       "Review storage use before clearing file history. Originals and exported copies are kept.",
     ],

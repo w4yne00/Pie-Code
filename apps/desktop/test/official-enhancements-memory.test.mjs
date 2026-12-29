@@ -103,3 +103,79 @@ test("a compaction that drops a fact leaves the original file and recall unchang
   const recalled = await open().execute({ action: "recall", query: "Yarn" }, agent);
   assert.match(recalled.memories[0].content, /Yarn for publishing/);
 });
+
+test("overview respects project ownership, scope switches, byte limits and pending approval", async (t) => {
+  const { directory, memory } = await fixture(t);
+  let projectPath = "/one";
+  const service = createMemoryService({
+    plugin: { getDataPath: async () => directory },
+    session: { getActive: async () => ({ sessionId: agent.sessionId, projectPath }) },
+    workspace: { get: async () => ({ path: projectPath }) },
+  });
+  await memory.updateSettings({ enabled: true, aiWriteEnabled: true });
+  await service.execute({ action: "save", scope: "user", content: "Still pending" }, agent);
+  const { context: bound } = await service.state();
+  await service.save({ scope: "project", context: bound, content: "Project one only" });
+  for (let i = 0; i < 8; i++) {
+    await service.save({ scope: "user", context: bound, content: String(i) + "甲".repeat(190) });
+  }
+  const text = await service.overview(agent);
+  assert.ok(Buffer.byteLength(text) <= 4096);
+  assert.match(text, /Project one only/);
+  assert.doesNotMatch(text, /Still pending/);
+  await service.updateSettings({ userEnabled: false });
+  assert.doesNotMatch(await service.overview(agent), /甲/);
+  projectPath = "/two";
+  assert.equal(await service.overview(agent), "");
+  await assert.rejects(service.overview({ sessionId: "background" }), { code: "MEMORY_SESSION_CHANGED" });
+});
+
+test("write-disabled AI cannot stage, delete, propose or compact either memory level", async (t) => {
+  const { directory } = await fixture(t);
+  const fs = require("node:fs/promises");
+  const mutations = [];
+  // Observe real disk operations, including temporary files that could disappear
+  // before a final byte comparison. Check the observer with an allowed write.
+  for (const method of ["open", "rename", "unlink", "writeFile", "mkdir"]) {
+    const original = fs[method];
+    t.mock.method(fs, method, (...args) => {
+      if (String(args[0]).startsWith(directory) && (method !== "open" || args[1] !== "r")) {
+        mutations.push(method);
+      }
+      return original(...args);
+    });
+  }
+  let compactions = 0;
+  const memory = createMemoryService({
+    plugin: { getDataPath: async () => directory },
+    session: { getActive: async () => ({ sessionId: agent.sessionId, projectPath: "/one" }) },
+    workspace: { get: async () => ({ path: "/one" }) },
+  }, { compress() { compactions++; throw new Error("Unexpected compaction"); } });
+  const { context: bound } = await memory.updateSettings({
+    enabled: true, aiWriteEnabled: false, limits: { userEntries: 5, projectEntries: 5 },
+  });
+  const scopes = ["user", "project"];
+  for (const scope of scopes) {
+    for (let i = 0; i < 5; i++) await memory.save({ context: bound, scope, content: scope + i });
+  }
+  assert.ok(mutations.includes("open") && mutations.includes("rename"));
+  mutations.length = 0;
+  const path = join(directory, "memory.v2.json");
+  const before = await readFile(path);
+  const state = await memory.state();
+  for (const scope of scopes) {
+    const { id, revision: expectedRevision } = state.entries.find((entry) => entry.scope === scope);
+    for (const args of [
+      { action: "save", scope, content: "extra" },
+      { action: "save", scope, content: "changed", id, expectedRevision },
+      { action: "delete", scope, id, expectedRevision },
+    ]) {
+      await assert.rejects(memory.execute(args, agent), { code: "MEMORY_DISABLED" });
+    }
+    await assert.rejects(memory.save({ context: bound, scope, content: "overflow" }), { code: "MEMORY_CAPACITY" });
+  }
+  assert.equal(compactions, 0);
+  assert.deepEqual(mutations, []);
+  assert.deepEqual(await readFile(path), before);
+  assert.deepEqual((await memory.state()).proposals, []);
+});

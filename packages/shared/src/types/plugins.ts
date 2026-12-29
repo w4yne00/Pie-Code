@@ -338,6 +338,9 @@ export type PluginSummary = {
    * updated, and this flag follows that update (ADR 0241).
    */
   bundled?: boolean;
+  /** Same-ID alternative. A pending choice applies on host restart. */
+  alternateVersion?: string;
+  nextBuiltin?: boolean;
   status: "ready" | "error" | "disabled" | "load_error";
   errorMessage?: string;
   permissions: string[];

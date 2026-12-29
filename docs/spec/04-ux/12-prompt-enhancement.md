@@ -12,7 +12,9 @@ explicitly from its separate repository or a configured plugin catalog.
 Bundled Official Enhancements only lists configured intranet models. The host
 validates the destination at completion time, pins the approved addresses and
 refuses redirects. Turning off prompt enhancement during model selection
-prevents a new completion from starting.
+prevents a new completion from starting. If a pinned model is unavailable,
+keep the draft local and prompt the user to check the intranet connection
+and model settings. Never substitute another model for an explicit pin.
 
 A plugin declares one or more `contributes.composerTransforms` entries and the
 `composer.transform` permission. Each entry supplies the action label and

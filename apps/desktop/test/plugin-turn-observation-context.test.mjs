@@ -127,3 +127,59 @@ test("model context changes only the outgoing message copy", () => {
   assert.match(outgoing[0].content[1].text, /\\u003c\/plugin-context\\u003e/);
   assert.doesNotMatch(outgoing[0].content[1].text, /oversize/);
 });
+
+test("Official Enhancements never reuses an overview across models, lost eligibility or revocation", async () => {
+  const official = "pi.official-enhancements";
+  let granted = true;
+  let current = "private fact";
+  const model = createPluginModelContext({
+    isDispatchable: () => true, projectFor: () => null, inProject: () => true,
+    projectId: async () => undefined,
+    providers: () => [
+      { pluginId: official, eligible: () => granted, read: async () => current },
+      { pluginId: "other", eligible: () => true, read: async () => "stable" },
+    ],
+  });
+  const send = async (turnId, modelKey, expected) => {
+    const messages = [{ role: "user", content: "continue" }];
+    const outgoing = withPluginModelContext(messages, await model.read({ sessionId: "s", turnId, modelKey }));
+    assert.match(JSON.stringify(outgoing), /stable/);
+    assert.equal(JSON.stringify(outgoing).includes(official), expected, turnId + "/" + modelKey);
+    assert.equal(messages[0].content, "continue");
+  };
+  await send("switch", "a/model", true);
+  await send("switch", "a/model", true);
+  await send("switch", "b/model", false);
+  await send("switch", "a/model", false);
+  await send("unknown", "a/model", true);
+  await send("unknown", undefined, false);
+  await send("revoked", "a/model", true);
+  granted = false;
+  await send("revoked", "a/model", false);
+  granted = true;
+  await send("revoked", "a/model", false);
+  await send("disabled", "a/model", true);
+  current = undefined;
+  await send("disabled", "a/model", false);
+  current = "private fact";
+  await send("disabled", "a/model", false);
+  await send("changed", "a/model", true);
+  current = "new private fact";
+  await send("changed", "a/model", false);
+});
+
+test("a model change invalidates even an outstanding overview capture", async () => {
+  const capture = Promise.withResolvers();
+  const model = createPluginModelContext({
+    isDispatchable: () => true, projectFor: () => null,
+    inProject: () => true, projectId: async () => undefined,
+    providers: () => [
+      { pluginId: "pi.official-enhancements", eligible: () => true, read: () => capture.promise },
+    ],
+  });
+  const request = { sessionId: "s", turnId: "t", modelKey: "a/model" };
+  const initial = model.read(request);
+  const switched = model.read({ ...request, modelKey: "b/model" });
+  capture.resolve("private");
+  assert.deepEqual(await Promise.all([initial, switched, model.read(request)]), [[], [], []]);
+});

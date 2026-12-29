@@ -1424,11 +1424,66 @@ fn pie_upgrade_preserves_the_user_file_manager_and_its_permissions() {
     assert!(after.bundled);
 }
 
-/// The other direction: an app update that ships a newer version than the one
-/// the user installed must win, otherwise a stale install would pin the plugin
-/// for good.
 #[test]
-fn a_newer_shipped_version_replaces_an_older_user_install() {
+fn copy_switch_preserves_read_grants_only_for_matching_file_policy() {
+    let data = tempdir().unwrap();
+    let ship = tempdir().unwrap();
+    let id = "pi.reader";
+    let manifest = |version: &str, scope: &str| {
+        json!({
+            "schemaVersion": 1, "id": id, "name": "Reader", "version": version,
+            "main": "main.js", "permissions": ["ui.panel", "fs.read"],
+            "fs": { "read": { "root": "workspace", "scope": [scope] } }
+        })
+    };
+    let package = data.path().join("package");
+    let installed = manifest("1.0.0", "docs/**");
+    write_plugin(&package, installed.clone(), &[]);
+    let mut mgr = PluginManager::new(data.path(), MarketChannel::Official, None);
+    mgr.install_from_path(
+        package.to_str().unwrap(),
+        InstallOptions {
+            source: "local".into(),
+            enable: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let grants = mgr.get(id).unwrap().permissions;
+    assert!(grants.iter().any(|p| p == "fs.read"));
+
+    for scope in ["docs/**", "**"] {
+        let bundled = manifest("2.0.0", scope);
+        write_plugin(&ship.path().join(id), bundled.clone(), &[]);
+        mgr.sync_builtin(Some(ship.path())).unwrap();
+        mgr.select_copy(id, true).unwrap();
+        mgr.reload_from_disk().unwrap();
+        mgr.sync_builtin(Some(ship.path())).unwrap();
+        let active = mgr.get(id).unwrap();
+        assert_eq!(active.source, "builtin");
+        assert_eq!(active.fs.as_ref(), Some(&bundled["fs"]));
+        if scope == "docs/**" {
+            assert_eq!(active.permissions, grants, "same policy lost fs.read");
+        } else {
+            assert_eq!(
+                active.permissions,
+                ["ui.panel"],
+                "broader policy inherited fs.read"
+            );
+        }
+
+        mgr.select_copy(id, false).unwrap();
+        mgr.reload_from_disk().unwrap();
+        mgr.sync_builtin(Some(ship.path())).unwrap();
+        let restored = mgr.get(id).unwrap();
+        assert_eq!(restored.source, "local");
+        assert_eq!(restored.fs.as_ref(), Some(&installed["fs"]));
+        assert_eq!(restored.permissions, grants, "switch back lost fs.read");
+    }
+}
+
+#[test]
+fn newer_shipped_version_requires_an_explicit_choice() {
     let ship = tempdir().unwrap();
     let shipped = ship.path().join("pi.view");
     let manifest = |version: &str| {
@@ -1464,8 +1519,22 @@ fn a_newer_shipped_version_replaces_an_older_user_install() {
     write_plugin(&shipped, manifest("2.0.0"), &[]);
     mgr.sync_builtin(Some(ship.path())).unwrap();
     let after = mgr.get("pi.view").unwrap();
+    assert_eq!(after.version, "1.1.0");
+    assert_eq!(after.alternate_version.as_deref(), Some("2.0.0"));
+    mgr.select_copy("pi.view", true).unwrap();
+    mgr.reload_from_disk().unwrap();
+    mgr.sync_builtin(Some(ship.path())).unwrap();
+    let after = mgr.get("pi.view").unwrap();
     assert_eq!(after.version, "2.0.0");
     assert_eq!(after.source, "builtin");
+    mgr.revoke_permissions("pi.view", vec!["ui.panel".into()])
+        .unwrap();
+    mgr.sync_builtin(None).unwrap();
+    let restored = mgr.get("pi.view").unwrap();
+    assert_eq!(restored.version, "1.1.0");
+    assert!(restored.permissions.is_empty());
+    assert!(!restored.enabled);
+    assert!(!restored.bundled);
     assert!(after.bundled);
 }
 
@@ -2879,4 +2948,73 @@ fn detail_carries_readme_safety_notes_and_publisher() {
         Some("Reads nothing outside its own folder.")
     );
     assert_eq!(detail.summary.publisher_id.as_deref(), Some("tioit-wang"));
+}
+
+#[test]
+fn reinstall_preserves_dormant_copy_on_failure_and_backs_it_up_on_success() {
+    let data = tempdir().unwrap();
+    let mut mgr = PluginManager::new(data.path(), MarketChannel::Official, None);
+    let id = "pi.saved";
+    let ship = data.path().join("ship");
+    let pkg = data.path().join("package");
+    let manifest = |version: &str| {
+        json!({
+            "schemaVersion": 1, "id":id, "name":"Saved", "version":version,
+            "main":"main.js", "permissions":["ui.view"]
+        })
+    };
+    write_plugin(&pkg, manifest("1.0.0"), &[("marker", "original")]);
+    mgr.install_from_path(pkg.to_str().unwrap(), InstallOptions::default())
+        .unwrap();
+    write_plugin(&ship.join(id), manifest("2.0.0"), &[("marker", "bundle")]);
+    mgr.sync_builtin(Some(&ship)).unwrap();
+    mgr.select_copy(id, true).unwrap();
+    mgr.sync_builtin(Some(&ship)).unwrap();
+    let marker = mgr.installed_dir(id).join("marker");
+    let older = data
+        .path()
+        .join("plugins/cache/backup")
+        .join(id)
+        .join("1.0.0");
+    fs::create_dir_all(&older).unwrap();
+    fs::write(older.join("marker"), "earlier backup").unwrap();
+    write_plugin(&pkg, manifest("3.0.0"), &[("marker", "new")]);
+    let denied = InstallOptions {
+        granted_permissions: Some(vec![]),
+        ..Default::default()
+    };
+    assert!(mgr
+        .install_from_path(pkg.to_str().unwrap(), denied)
+        .is_err());
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "original");
+    let registry = mgr.registry_path();
+    let saved = registry.with_extension("saved");
+    fs::rename(&registry, &saved).unwrap();
+    fs::create_dir(&registry).unwrap();
+    assert!(mgr
+        .install_from_path(pkg.to_str().unwrap(), InstallOptions::default())
+        .is_err());
+    assert_eq!(mgr.get(id).unwrap().source, "builtin");
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "original");
+    fs::remove_dir(&registry).unwrap();
+    fs::rename(saved, registry).unwrap();
+    mgr.install_from_path(pkg.to_str().unwrap(), InstallOptions::default())
+        .unwrap();
+    assert_eq!(fs::read_to_string(marker).unwrap(), "new");
+    assert_eq!(
+        fs::read_to_string(older.join("marker")).unwrap(),
+        "earlier backup"
+    );
+    assert!(
+        fs::read_dir(data.path().join("plugins/cache/backup").join(id))
+            .unwrap()
+            .flatten()
+            .any(|entry| fs::read_to_string(entry.path().join("marker"))
+                .as_deref()
+                .ok()
+                == Some("original"))
+    );
+    mgr.reload_from_disk().unwrap();
+    mgr.sync_builtin(Some(&ship)).unwrap();
+    assert_eq!(mgr.get(id).unwrap().version, "3.0.0");
 }
