@@ -795,6 +795,15 @@ export function usePluginsPage() {
     marketHasMore,
     loadMoreMarket,
     browseOrigin,
+    selectCopy: (id: string, builtin: boolean) => run(async () => {
+      if (!rowBusy.begin(id)) return;
+      try {
+        await api.selectPluginCopy(id, builtin);
+        await refreshPlugins({ afterMutation: true });
+      } finally {
+        rowBusy.end(id);
+      }
+    }),
     isPluginBusy: rowBusy.isBusy,
     reloadingId,
     pendingInstall,

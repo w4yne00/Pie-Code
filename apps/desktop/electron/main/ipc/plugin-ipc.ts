@@ -369,6 +369,11 @@ export function registerPluginIpc({
     return installed;
   });
 
+  handle(IPC.invoke.pluginSelectCopy, async ({ id, builtin }: { id: string; builtin: boolean }) => {
+    if (!host) throw new Error("host unavailable");
+    return host.call("plugins.selectCopy", { id, builtin });
+  });
+
   handle(IPC.invoke.pluginEnable, async (id: string) => {
     if (!host) throw new Error("host unavailable");
     const res = await host.call<{ plugin: any }>("plugins.enable", { id });

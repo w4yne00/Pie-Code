@@ -4,6 +4,7 @@ export const trEntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
     highlights: [
+      "Güncelleme, yüklediğiniz eklentileri korur. Bir sonraki başlatmada yerleşik sürüme geçmeyi seçebilirsiniz. Dosya yöneticisi yeni dosya okuma ve dış bağlantı açma izinlerini ayrı ayrı ister.",
       "Yeni oturumlarda arka plan görevlerinin çıktıları dahil dosya sürümlerini istek bazında önizleyip kaydedin.",
       "Geçmişi temizlemeden önce kullanılan alanı inceleyin. Asıl dosyalar ve dışa aktarılan kopyalar korunur.",
     ],

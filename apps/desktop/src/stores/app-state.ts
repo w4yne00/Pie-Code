@@ -368,7 +368,7 @@ export type AppState = {
   refreshProviderModelsFromCache: (providerId: string) => Promise<void>;
   /** Load a provider's model list into the cache (no-op when cached). */
   loadProviderModels: (providerId: string) => Promise<void>;
-  refreshPlugins: () => Promise<void>;
+  refreshPlugins: (options?: { afterMutation: boolean }) => Promise<void>;
   /** Reload contributed themes. */
   refreshPluginThemes: () => Promise<void>;
   /** Reload contributed work panel views. */

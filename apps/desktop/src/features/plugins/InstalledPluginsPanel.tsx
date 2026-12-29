@@ -31,6 +31,7 @@ export function InstalledPluginsPanel({
   setInstalledQuery,
   rowMenu,
   setRowMenu,
+  selectCopy,
   isPluginBusy,
   queueInstall,
   projects,
@@ -95,6 +96,8 @@ export function InstalledPluginsPanel({
                     aria-label={t(GROUP_LABEL_KEYS[group.id])}
                   >
                     {group.rows.map((plugin) => {
+                      const builtin = plugin.source === "builtin";
+                      const pending = plugin.nextBuiltin !== undefined;
                       const broken = group.id === "attention";
                       const menuOpen = rowMenu === plugin.id;
                       const update = desktopFeatures.onlineServices ? plugin.updateAvailable : undefined;
@@ -137,7 +140,7 @@ export function InstalledPluginsPanel({
                               {plugin.source === "dev" ? (
                                 <span className="plugins-tag">{t("plugins.tagLocal")}</span>
                               ) : null}
-                              {plugin.bundled ? (
+                              {plugin.bundled && !plugin.alternateVersion ? (
                                 <span className="plugins-tag">{t("plugins.tagBundled")}</span>
                               ) : null}
                             </div>
@@ -154,6 +157,30 @@ export function InstalledPluginsPanel({
                                 locale={locale}
                               />
                             </div>
+                            {plugin.alternateVersion ? (
+                              <div className="plugins-row-meta">
+                                <span>{builtin ? t("plugins.tagBundled") : t("plugins.installedCopy")}</span>
+                                {!builtin && (
+                                  <span>{plugin.id === "pi.file-manager"
+                                    ? t("plugins.fileCopyHint")
+                                    : t("plugins.copyHint")}</span>
+                                )}
+                                {pending && (
+                                  <span>{t("plugins.pendingCopy", {
+                                    version: plugin.alternateVersion,
+                                  })} ({t(plugin.nextBuiltin ? "plugins.tagBundled" : "plugins.installedCopy")})</span>
+                                )}
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled={isPluginBusy(plugin.id)}
+                                  onClick={() => void selectCopy(plugin.id, pending ? builtin : !builtin)}
+                                >
+                                  {pending ? t("plugins.cancel") : t(builtin ? "plugins.useInstalled" : "plugins.useBundled",
+                                    { version: plugin.alternateVersion })}
+                                </Button>
+                              </div>
+                            ) : null}
                             {plugin.errorMessage ? (
                               <p className="plugins-row-error">{plugin.errorMessage}</p>
                             ) : null}

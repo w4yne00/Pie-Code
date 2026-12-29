@@ -3218,6 +3218,8 @@ See ADR 0239, ADR 0240, E2E-SESSION-hover-card-model-and-links.
 - Editing writes stay inside the plugin's own jail, and the host gateway cannot mediate or declare a whole-tree write.
 
 See ADR 0241 (supersedes ADR 0105), ADR 0104, E2E-153.
+Pie Code #125 amends the precedence rule through
+[explicit plugin copy selection](../../adr/plugin-copy-selection.md#decision).
 
 ## 2026-09-14 — Delta-only coalesced streaming updates (D412)
 
