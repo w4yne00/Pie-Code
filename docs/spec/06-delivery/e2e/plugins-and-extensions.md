@@ -4182,3 +4182,17 @@ Electron and real-host lifecycle verification remain manual/CI coverage.
 ## E2E-ISSUE-2184
 
 Load the actual bundled plugin in an isolated workspace. Create a file and Unicode directory, rename and move the file; verify disk entries and response metadata. Invalid create/rename names fail before writing, and duplicate destinations are refused. Coverage: apps/desktop/test/file-manager-mutations.test.mjs. Existing Electron directory-location path also passes.
+
+## E2E-KYLIN-log-viewer
+
+For the [deferred viewer](../kylin-log-viewer.md), inspect the ARM64 DEB
+with scripts/check-linux-deb.mjs and verify a clean offline installation
+offers no bundled pi.log-viewer. On upgrade preserve any installed copy,
+its settings and grants. Do not enable a user copy for this check.
+
+For a newly approved build, verify default-off on a clean Kylin V10 SP1
+(2403) ARM64 profile. Enable offline, open a selected synthetic Chinese log,
+filter across chunk and page boundaries and follow appended matches.
+Verify denial for unselected siblings, unregistered drops and revoked
+access on restore and follow. Disable and restart. Record package digest,
+visible results and process-tree egress with a positive control.

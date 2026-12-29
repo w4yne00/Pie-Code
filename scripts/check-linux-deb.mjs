@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { MIN_LINUX_GLIBC, formatGlibcVersion, hostGlibcWithinFloor, maxNeededGlibc } from "../apps/desktop/electron/main/linux-glibc.ts";
 import { ModelsDevCatalog } from "../apps/desktop/electron/main/models-dev-catalog.ts";
+import { checkLogViewerExclusion } from "./check-log-viewer-exclusion.mjs";
 import { smokeTestOfflineOffice, verifyOfflineOfficeRuntime } from "./bundle-offline-office.mjs";
 
 const [arch, deb, officeFlag, ...extra] = process.argv.slice(2);
@@ -55,6 +56,7 @@ try {
   const app = path.join(root, "opt", productName);
   const required = new Set([executableName, "resources/bin/pi-desktop-host-core"]);
   const resources = path.join(app, "resources");
+  if (arch === "arm64") checkLogViewerExclusion(path.join(resources, "plugins"));
   const runtime = path.join(resources, "office-runtime");
   const officePlugin = path.join(resources, "plugins/pie.office-runtime");
   const oldOffice = /(?:^|[\\/])(?:pie\.offline-office|wx-runtime|offline-office)(?:[\\/]|$)/i;
