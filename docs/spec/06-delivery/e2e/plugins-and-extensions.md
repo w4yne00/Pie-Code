@@ -4053,7 +4053,11 @@ registry-only installation and credential isolation.
   group exact source text. Reject a lossy result and compare the original bytes.
   Upgrade a legacy profile with unconfirmed proposals, verify their IDs and
   pending state, then verify the legacy snapshot remains readable after a write.
-  Upgrade Official Enhancements from 0.14.1 with saved settings. Without
+  With Official Enhancements installed at an older, equal or newer version,
+  upgrade the bundle to 0.15.0 and restart again. Confirm the installed
+  source, actual plugin launch path, version, project scope, title settings,
+  memory settings and revoked permissions persist on both launches.
+  Separately upgrade the bundled 0.14.1 with saved settings. Without
   the new grant, expect no overview. Grant model context access and verify
   the untrusted overview on the outgoing user message for the configured
   intranet model only. Disable recall and repeat on a new turn. With AI
@@ -4073,7 +4077,7 @@ registry-only installation and credential isolation.
   `apps/desktop/test/bundled-official-enhancements.test.mjs`
   (process lifecycle and compaction),
   `scripts/e2e-enhancements-panel.cjs` (hidden Electron with built preload),
-  `node --test scripts/e2e-official-enhancements.mjs` (bundled upgrade,
+  `node --test scripts/e2e-official-enhancements.mjs` (bundled and installed upgrades,
   two loopback receivers, same-turn switch, retry, revocation, missing pins
   and a refused model connection),
   `apps/desktop/test/official-enhancements-{memory,settings}.test.mjs`,

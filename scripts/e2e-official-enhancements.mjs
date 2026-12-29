@@ -1,7 +1,7 @@
 // Run from a built worktree with the Pie 0.14.1 baseline available locally.
 import assert from "node:assert/strict";
 import { execFileSync, fork } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -37,6 +37,88 @@ function spawnProcess({ entry }) {
     onExit: (handler) => child.on("exit", (code) => handler(code ?? 0)),
     kill: () => child.kill(),
   };
+}
+
+for (const version of ["0.14.1", "0.15.0", "0.15.1"]) {
+  test("retain installed Official Enhancements " + version + " across upgrade and restart", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "pie-installed-"));
+    const data = join(root, "data");
+    const previous = join(root, "previous");
+    const pkg = join(root, "package");
+    const installed = join(data, "plugins/installed", id);
+    const originalData = process.env.PI_DESKTOP_DATA_DIR;
+    process.env.PI_DESKTOP_DATA_DIR = data;
+    t.after(async () => {
+      if (originalData === undefined) delete process.env.PI_DESKTOP_DATA_DIR;
+      else process.env.PI_DESKTOP_DATA_DIR = originalData;
+      if (!process.env.E2E_KEEP_ARTIFACTS) await rm(root, { recursive: true, force: true });
+    });
+
+    await extractPreviousBundle(previous);
+    await cp(join(version === "0.14.1" ? previous : bundle, id), pkg, { recursive: true });
+    const manifestPath = join(pkg, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    // Only the newer fixture uses a synthetic version of the reviewed package.
+    if (version === "0.15.1") await writeFile(manifestPath, JSON.stringify({ ...manifest, version }));
+    else assert.equal(manifest.version, version);
+    const revoked = ["session.autoTitle"];
+    if (version !== "0.14.1") revoked.push("agent.modelContext");
+    const settings = { titlePrompt: "installed " + version, titleModelKey: "b/model", titlesEnabled: true };
+    const memory = { enabled: true, aiWriteEnabled: false, compactionModelKey: "a/model" };
+    const retained = manifest.permissions.filter((permission) => !revoked.includes(permission)).sort();
+
+    for (const stage of ["install", "upgrade", "restart"]) {
+      const first = stage === "install";
+      const host = new Host(resolveHostBinary(), data, { env: {
+        HOME: root, PI_DESKTOP_DISABLE_PLUGIN_MARKET: "1",
+        PI_DESKTOP_BUILTIN_PLUGINS_DIR: first ? previous : resolve(bundle),
+      } });
+      const runtime = new PluginRuntime({
+        hostEntry: resolve("apps/desktop/electron/main/plugin-host-process.mjs"),
+        spawnProcess(options) {
+          assert.equal(options.pluginPath, installed);
+          return spawnProcess(options);
+        },
+        isPluginActiveInProject: () => true,
+        getActiveSession: () => null,
+        listModels: async () => [],
+      });
+      const invoke = (channel, payload) => runtime.invokePanelBridge(id, channel, payload);
+      try {
+        await host.start();
+        if (first) {
+          await host.call("plugins.installFromPath", { path: pkg, enable: true, grantedPermissions: manifest.permissions });
+          await host.call("plugins.setScope", { id, mode: "projects", projects: [root] });
+        }
+        const row = (await host.call("plugins.list")).plugins.find((item) => item.id === id);
+        t.diagnostic([stage, row.source, row.version, row.path, "alternate=" + row.alternateVersion].join(" "));
+        assert.equal(row.source, "installed");
+        assert.equal(row.path, installed);
+        assert.equal(row.version, version);
+        assert.equal(row.enabled, true);
+        assert.deepEqual(row.scope, { mode: "projects", projects: [root] });
+        assert.deepEqual([...row.permissions].sort(), first ? [...manifest.permissions].sort() : retained);
+        if (!first) assert.equal(row.alternateVersion, "0.15.0");
+        const loaded = await runtime.loadFromPath(row.path, row.permissions);
+        assert.equal(loaded.version, version);
+        if (first) {
+          assert.ok((await invoke("enhancements.saveSettings", settings)).ok);
+          await invoke("memory.settings", { partial: memory });
+          await host.call("plugins.revokePermissions", { id, permissions: revoked });
+        } else {
+          assert.deepEqual(runtime.modelContextProviders(() => true), []);
+          const restored = (await invoke("enhancements.panelState")).settings;
+          const state = (await invoke("memory.state")).settings;
+          for (const [key, value] of Object.entries(settings)) assert.equal(restored[key], value);
+          for (const [key, value] of Object.entries(memory)) assert.equal(state[key], value);
+          t.diagnostic(stage + " settings restored, still denied " + revoked.join(", "));
+        }
+      } finally {
+        await runtime.unload(id);
+        await host.stop();
+      }
+    }
+  });
 }
 
 test("upgrade the bundled plugin and trace outgoing model requests", { timeout: 125_000 }, async (t) => {
