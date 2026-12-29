@@ -6,6 +6,36 @@ and the engine does not enforce selected-file access. The ARM64 DEB check
 rejects the plugin ID in the extracted builtin directory pending review.
 This does not change user installations, grants or settings.
 
+## [#118](https://github.com/w4yne00/Pie-Code/issues/118) viewer acceptance
+
+| Requirement | Status | Evidence and remaining condition |
+| --- | --- | --- |
+| Source, release and digest | Verified | Tag, commit, nine archive entries, size and SHA-256 checked below. Repeat for any replacement. |
+| Redistribution rights | Failed | No grant established. Obtain written rights covering redistribution and any Pie changes, including required notices. |
+| ARM64 dependencies | Verified (static only) | JS and built-ins only. Reinspect dependencies and native files on every new artifact. |
+| Default off | Failed | Published manifest omits the opt-in flag. Require explicit false and a clean-install check before inclusion. |
+| Bundle exclusion | Verified (repository) | Current builtin manifests contain no viewer. Keep the ID blocked until requalification. |
+| ARM64 inspection CLI | Simulated | Real checker, synthetic metadata and extraction. A disabled, renamed copy is rejected. The unrelated control reaches the missing archive check. |
+| Installed ARM64 DEB | Not run | No local DEB found in the project checkout or worktrees. Inspect the actual Office-enabled candidate and record its SHA-256. |
+| Offline startup | Simulated | Plugin command requested a panel. Verify a rendered panel and process-tree egress with a positive control on disconnected Kylin. |
+| Chinese filtering | Simulated | All 20 matches returned by the packaged engine. Repeat with the real picker and rendered list. |
+| Paging | Simulated | Seven pages without gaps or duplicates. Repeat across chunk boundaries on the target. |
+| Follow | Simulated | Appended match observed. Repeat after rotation and access revocation. |
+| Deny unselected files | Failed | Engine accepted a sibling in the simulated panel test. Require denial before opening, including after restoring tabs. |
+| Self-installed copy, settings, toggle and permissions | Verified (Host fixture) | Real macOS ARM64 Host with a synthetic same-ID install. Two restarts preserved path, source, version, private settings, disabled then enabled state, project scope and clipboard revocation. |
+| Installed upgrade and intranet | Not run | Repeat on a disposable 0.25.0 profile and clean Kylin V10 SP1 (2403) ARM64 using the same inspected package. Check settings and grants, offline behavior and rollback. |
+
+Run `node --test apps/desktop/test/log-viewer-qualification.test.mjs scripts/e2e/kylin-upgrade-plugin.test.mjs`
+from the repository root on POSIX for the CLI and private-settings checks.
+The CLI fixture substitutes only dpkg-deb. Neither case builds a package.
+For Host regressions run
+`cargo test --offline --locked -p host-core --bin pi-desktop-host-core -- plugins::tests::bundled_ plugins::tests::a_bundled_plugin_keeps plugins::tests::pie_upgrade_preserves plugins::tests::a_plugin_a_build_stops`.
+These cover generic registry behavior. For the same-ID check, start with
+the candidate builtins in a fresh isolated profile, install an inert
+pi.log-viewer fixture, set a private marker and project scope, revoke
+clipboard.write while keeping ui.panel, disable and restart. Verify all
+fields, enable and restart again. Never load the rejected viewer for this test.
+
 ## Provenance
 
 - [Distribution catalog](https://github.com/AIUO-Net/pi-desktop-plugins/blob/main/catalog.json),

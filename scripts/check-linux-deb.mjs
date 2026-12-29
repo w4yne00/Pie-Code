@@ -5,7 +5,6 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { MIN_LINUX_GLIBC, formatGlibcVersion, hostGlibcWithinFloor, maxNeededGlibc } from "../apps/desktop/electron/main/linux-glibc.ts";
-import { ModelsDevCatalog } from "../apps/desktop/electron/main/models-dev-catalog.ts";
 import { checkLogViewerExclusion } from "./check-log-viewer-exclusion.mjs";
 import { smokeTestOfflineOffice, verifyOfflineOfficeRuntime } from "./bundle-offline-office.mjs";
 
@@ -86,6 +85,7 @@ try {
     required.add("resources/office-runtime/node/bin/node");
     required.add("resources/office-runtime/python/bin/python3.12");
   }
+  const { ModelsDevCatalog } = await import("../apps/desktop/electron/main/models-dev-catalog.ts");
   const catalog = new ModelsDevCatalog({ catalogPath: path.join(app, "resources/models.dev/api.json") });
   await catalog.loadLocal();
   const { fetchedAt, modelCount, lastError } = catalog.getStatus();
