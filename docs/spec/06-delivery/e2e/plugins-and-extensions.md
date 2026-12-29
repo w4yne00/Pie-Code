@@ -4285,6 +4285,11 @@ Load the actual bundled plugin in an isolated workspace. Create a file and Unico
 - **Milestone**: M6+
 - **Status**: Partially automated
 
+Run the [private offline adaptation](../kylin-log-viewer.md#private-offline-adaptation-of-the-pinned-archive)
+with the pinned local input. Require all three tests to run. Record real
+Host results separately from the injected drop context and panel callback.
+Keep all generated files out of the package.
+
 For the [deferred viewer](../kylin-log-viewer.md), inspect the ARM64 DEB
 with scripts/check-linux-deb.mjs and verify a clean offline installation
 offers no bundled pi.log-viewer. On upgrade preserve any installed copy,
