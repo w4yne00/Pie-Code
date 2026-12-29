@@ -31,6 +31,12 @@ changes or the conversation model is missing from the intranet list. A
 background turn can therefore have no overview. The host still owns scope,
 revocation, timeouts and the outgoing untrusted reference block.
 
+A turn can switch models between requests. Bind the overview to the first
+model and revalidate the original text on retry. This costs a bounded hook
+call and may omit a changed overview until the next turn. It avoids both
+cross-model delivery and silently refreshing frozen content. The rule is
+specific to Official Enhancements. Other providers keep the SDK lifetime.
+
 ## Consequences
 
 An older build can reopen the original snapshot. Each format retains its own

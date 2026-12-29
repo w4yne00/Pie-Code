@@ -3994,6 +3994,9 @@ registry-only installation and credential isolation.
   recall and slot journey, repeat with `--memory-off` to verify exclusion),
   `apps/desktop/test/bundled-official-enhancements.test.mjs`
   (process lifecycle and compaction),
+  `node --test scripts/e2e-official-enhancements.mjs` (bundled upgrade,
+  two loopback receivers, same-turn switch, retry, revocation, missing pins
+  and a refused model connection),
   `apps/desktop/test/official-enhancements-{memory,settings}.test.mjs`,
   the bundled permission reconciliation test in host-core, and the
   `intranet-completion` transport tests in agent-runtime.

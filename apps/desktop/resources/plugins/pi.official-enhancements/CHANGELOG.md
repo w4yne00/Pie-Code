@@ -12,6 +12,8 @@
   model after granting model context access and enabling AI recall. Existing
   settings and proposals are retained. AI writes remain independently controlled.
 - Explain how to check intranet model availability in English and Chinese.
+  Stop using a turn's overview after a model change or revoked access.
+  Never substitute another model for a missing explicit selection.
 
 ## Unreleased
 

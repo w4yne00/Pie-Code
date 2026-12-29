@@ -3,6 +3,10 @@ import { readFile, writeFile } from "node:fs/promises";
 
 const panel = new URL("../../resources/plugins/pi.official-enhancements/views/index.html", import.meta.url);
 const changes = [
+  ["Used only when a level reaches its limit and the plugin has to compact. A model that is disabled or gone falls back to the conversation's.",
+    "Used when a memory level fills up. If the selected intranet model is unavailable, choose another or free space manually."],
+  ["仅在某一级别达到上限、需要压缩时使用。所选模型被禁用或已不存在时，回退到当前对话的模型。",
+    "仅在记忆达到容量上限时用于压缩。指定内网模型不可用时，请改选模型或手动释放空间。"],
   ["No model is enabled yet; add one in Settings.", "Enable an intranet model in Settings and check the connection."],
   ["尚未启用模型，请先在设置中添加。", "请在设置中启用内网模型并检查连接。"],
   ["No model is available.", "No intranet model is available. Check model settings and the intranet connection."],

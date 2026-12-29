@@ -102,6 +102,12 @@ the real limit.
 (`composer.suggest`). On a host without it the plugin says so in its window and
 never spends a completion on a suggestion it could not show.
 
+**Model selection.** A pinned model must be available on the intranet.
+If it is missing, select another model or clear the pin. No other model
+automatically receives that operation. Changing models, revoking access or
+turning off recall stops the overview on the next request of the same turn.
+A changed overview waits for a new turn.
+
 **Thinking level.** All three model-backed capabilities can pin a reasoning level. While no model
 is pinned the picker offers every level the host knows (`off`, `minimal`, `low`,
 `medium`, `high`, `xhigh`, `max`); once a model is pinned it offers only what
