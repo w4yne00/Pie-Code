@@ -70,6 +70,8 @@ permission, marking the ones an update adds, and the installer refuses a grant
 that leaves any declared permission out (`PLUGIN_PERMISSION_DENIED: missing
 grant for <permission>`). Auto-update skips any update that adds permissions (§5).
 
+### Bundled File Manager consent
+
 Pie bundled File Manager asks independently for session file metadata,
 historical bytes and approved external links on first use per load. An existing
 workspace read grant remains valid within its scope. A missing declared

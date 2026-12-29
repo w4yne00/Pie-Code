@@ -1,9 +1,18 @@
-# Explicit plugin copy selection in Pie
+# ADR: Explicit plugin copy selection in Pie
 
-Supersedes the automatic version precedence in [ADR 0241](0241-vendored-updatable-file-view-plugin.md).
+## Status
+
+Implemented candidate
+
+Amends decision 4 of [ADR 0241](0241-vendored-updatable-file-view-plugin.md#decision) for Pie Code #125.
+
+## Context
 
 A newer bundled release can replace a customized install without the user's
 knowledge. Version order also says nothing about Pie-specific functionality.
+
+## Decision
+
 Keep the installed copy by default. Stage a source choice in the existing Host
 registry and apply it at startup. A live swap would require coordinating every
 loaded view, tool and service with the new permission set.
@@ -17,7 +26,8 @@ bundled view uses custom messages for local files, so Main checks workspace
 read consent before dispatch as well as at the SDK boundary. This leaves the
 vendored plugin unchanged and keeps unrelated plugins on their existing API.
 
+## Consequences
+
 This costs a restart and shared settings can still have incompatible meanings
 between releases. Switch back through Installed to recover the previous code.
-For application downgrade restore the matching closed-profile backup with the
-old package, since older hosts do not retain the new fields.
+For application downgrade, [restore the matching closed-profile backup and old package](../spec/06-delivery/kylin-arm64-upgrade-0252.md#roll-back-as-a-pair). Older hosts do not retain the new fields.

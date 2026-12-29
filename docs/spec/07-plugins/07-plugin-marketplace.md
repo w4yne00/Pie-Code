@@ -191,8 +191,8 @@ the update affordance.
 
 Updating a bundled plugin keeps it bundled. Removal stays refused by ID against
 what the build ships, not by the row's `source`, so an updated plugin is still
-protected from removal. Pie keeps the installed version even when a newer
-build ships. The Installed tab shows the active source, the alternative version
+protected from removal. [Pie copy selection](../../adr/plugin-copy-selection.md#decision)
+keeps the installed version even when a newer build ships. The Installed tab shows the active source, the alternative version
 and a warning about unavailable Pie features. Select the other source there
 and restart the app. Cancel before restart to keep the active source.
 

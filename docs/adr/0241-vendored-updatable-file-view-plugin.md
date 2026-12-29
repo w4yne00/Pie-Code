@@ -9,7 +9,7 @@
   [07-plugins/07-plugin-marketplace](../spec/07-plugins/07-plugin-marketplace.md)
 
 Pie supersedes the version precedence in decision 4 with
-[explicit copy selection](plugin-copy-selection.md).
+[explicit copy selection](plugin-copy-selection.md#decision).
 
 ## Context
 

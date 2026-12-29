@@ -1360,7 +1360,7 @@ release. Verify that the current original is unchanged.
   `apps/desktop/test/transcript-file-chips.test.mjs`); the plugin-side journey
   is Draft (run only in a capable environment when this surface changes)
 
-## E2E-PLUGIN-bundled-plugin-keeps-a-marketplace-update
+## E2E-PLUGIN-bundled-plugin-keeps-a-marketplace-update: Retain the installed update {#e2e-plugin-bundled-plugin-keeps-a-marketplace-update}
 
 - **Preconditions**: A build that ships a bundled plugin whose marketplace entry
   offers a newer version, and a data directory the user can install into.
@@ -1373,36 +1373,93 @@ release. Verify that the current original is unchanged.
      the plugin is still enabled, and the registry holds exactly one row for it.
   4. Disable the plugin, restart again, and confirm it stays disabled at the
      updated version.
-  5. Overlay a newer bundled version. Verify the installed source and Pie
-     compatibility notice. Choose the bundle, restart twice, then switch back.
-     Check cancellation, settings, scope, revocations and enablement.
-  6. In bundled File Manager deny a missing workspace read, session listing,
-     preview and external link separately. Verify each denied operation has
-     no effect. Reload, approve one, and verify the others still need consent.
-- **Expected**: The installed copy survives a newer bundle. Only the selected
-  source runs after restart. The catalog offers strictly newer releases only.
-- **Offline coverage**: `node scripts/e2e-plugin-copy-choice.mjs` exercises real
-  host restarts and plugin settings. `plugin-copy-choice-user-path.test.mjs`
-  clicks the actual installed row in hidden Electron with a controlled IPC
-  endpoint, including retry, cancellation and late catalog results.
-  `bundled-remote-file-manager.test.mjs` runs the shipped plugin child against
-  temporary files. Denied reads must never reach it. Allow links while reads
-  are denied, then reverse the decisions and check preview bytes and preferences.
-  `plugin-session-follow.test.mjs` exercises the SDK and session gates.
-- **Deferred to #118**: On offline Kylin ARM64 record the DEB hash, overlay an
-  actual previous profile, check settings, scope, switches and the compatibility
-  notice, click both directions across restarts, and exercise native read and
-  link prompts separately. Verify offline traffic and restore the old DEB and
-  matching backup. Local fixtures cannot establish these installed results.
-- **Specs linked**: `07-plugins/07-plugin-marketplace.md`, ADR 0104, ADR 0241
-- **Acceptance**: G (plugins), Quality
+  5. Start a build with a newer bundle, then one that no longer ships the ID.
+- **Expected**: The installed copy survives restart and a newer bundle.
+  The catalog offers only strictly newer releases. If the build stops
+  shipping the ID, the installed copy loses its bundled protection.
+- **Specs linked**: [Bundled plugins in the catalog](../../07-plugins/07-plugin-marketplace.md#bundled-plugins-in-the-catalog)
+- **Acceptance criterion**: G (plugins)
 - **Milestone**: M6+
-- **Status**: Unit coverage in host-core
-  `a_bundled_plugin_keeps_the_update_the_user_installed`,
+- **Status**: Partially automated
+  Host tests include `a_bundled_plugin_keeps_the_update_the_user_installed`,
   `newer_shipped_version_requires_an_explicit_choice`,
-  `a_plugin_a_build_stops_shipping_is_no_longer_bundled`, and
-  `market_entry_offers_an_update_only_when_the_catalog_is_newer`; the packaged
-  journey is Draft
+  `a_plugin_a_build_stops_shipping_is_no_longer_bundled` and
+  `market_entry_offers_an_update_only_when_the_catalog_is_newer`.
+
+## E2E-PLUGIN-copy-selection: Switch plugin copies across restarts
+
+- **Preconditions**: A disposable profile contains a disabled, project-scoped
+  plugin with saved settings and a revoked grant. The new build ships a
+  newer copy of the same ID.
+- **Steps**:
+  1. Upgrade and inspect the Installed row, source, version and Pie feature notice.
+  2. Simulate a failed selection, retry while a previous list read is pending,
+     let the old list arrive after the new one, then cancel the choice.
+  3. Enable the plugin, choose the bundle and restart twice. Select the installed
+     copy and restart again. Compare the loaded versions and saved state.
+- **Expected**: Upgrade preserves the installed copy and disabled state.
+  Failed choices are retryable. A late response cannot hide or undo a pending
+  choice. Cancellation keeps the current source. Only the selected copy runs
+  after restart, with settings, enablement, project scope and revocations intact.
+- **Specs linked**: [Copy selection](../../07-plugins/07-plugin-marketplace.md#bundled-plugins-in-the-catalog), [Registry](../../07-plugins/11-plugin-storage-isolation.md#_2-registry)
+- **Acceptance criterion**: F (persistence), G (plugins)
+- **Milestone**: M6+
+- **Status**: Partially automated
+  `node scripts/e2e-plugin-copy-choice.mjs` uses real Host restarts and fixture
+  plugins. `apps/desktop/test/plugin-copy-choice-user-path.test.mjs` exercises
+  real buttons in hidden Electron with controlled IPC.
+
+## E2E-PLUGIN-file-manager-consent: Authorize workspace reads and links separately
+
+- **Preconditions**: The bundled File Manager declares workspace read access
+  but lacks the grant. Prepare a temporary Markdown file, a permitted intranet
+  link and a session with a retained version.
+- **Steps**:
+  1. Deny workspace read access. Try listing files, reading the Markdown file,
+     searching and opening a database. Approve the link separately.
+  2. Reload, approve reads and deny the link. Compare preview bytes with the file.
+  3. Reload with an existing workspace grant. Deny session listing, then on a
+     fresh load allow listing and deny preview. Try exporting the version.
+- **Expected**: Denied workspace calls never reach the plugin child. A denied
+  link never opens. Existing workspace access continues without another prompt.
+  Listing cannot authorize historical content, preview or export.
+- **Specs linked**: [Bundled File Manager consent](../../07-plugins/13-plugin-permissions-matrix.md#bundled-file-manager-consent)
+- **Acceptance criterion**: E (permissions), G (plugins)
+- **Milestone**: M6+
+- **Status**: Partially automated
+  `apps/desktop/test/bundled-remote-file-manager.test.mjs` uses the shipped
+  child and temporary files. `apps/desktop/test/plugin-session-follow.test.mjs`
+  covers SDK and session access. Both use controlled consent.
+
+## E2E-PLUGIN-dormant-reinstall: Protect an inactive installed copy
+
+- **Preconditions**: The bundled copy is active. A saved installation and an
+  earlier backup of its version have distinct contents.
+- **Steps**:
+  1. Reinstall the same ID with a required permission withheld. Choose the
+     saved installation, restart and check its version and settings.
+  2. In a disposable fixture, repeat with a failing registry write. Compare
+     the managed files and active source before and after the error.
+  3. Retry successfully, then inspect the new code and both backups.
+- **Expected**: A denied or failed replacement preserves the original files
+  and registry choice. A successful install backs up the dormant code without
+  overwriting an earlier backup.
+- **Specs linked**: [Install and upgrade](../../07-plugins/06-plugin-packaging.md#_5-install-and-upgrade)
+- **Acceptance criterion**: F (persistence), G (plugins)
+- **Milestone**: M6+
+- **Status**: Automated
+  `node scripts/e2e-plugin-copy-choice.mjs` covers the rejected reinstall.
+  Host test `reinstall_preserves_dormant_copy_on_failure_and_backs_it_up_on_success`
+  adds registry failure and successful replacement.
+
+### Installed qualification for Pie Code #118
+
+On offline Kylin ARM64 record the DEB hash and [overlay a disposable previous
+profile](../kylin-arm64-upgrade-0252.md#overlay-and-interruption). Check the
+compatibility notice, settings, scope, grants and switches across restarts.
+Exercise native file and link prompts independently. Verify offline traffic
+and [restore the old DEB and matching backup](../kylin-arm64-upgrade-0252.md#roll-back-as-a-pair).
+These installed checks remain pending for #118.
 
 ## E2E-NAV-plugins-button-goes-back: Plugins footer reuses navigation history
 
