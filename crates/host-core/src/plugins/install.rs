@@ -104,6 +104,15 @@ impl PluginManager {
                     .unwrap_or_default(),
                 source: opts.source.clone(),
                 bundled: self.bundled_ids.contains(&manifest.id),
+                alternate_version: existing.as_ref().and_then(|row| {
+                    if row.source == "builtin" {
+                        Some(row.version.clone())
+                    } else {
+                        row.alternate_version.clone()
+                    }
+                }),
+                next_builtin: None,
+                installed_copy: None,
                 status: if opts.enable {
                     "ready".into()
                 } else {

@@ -68,9 +68,15 @@ The Default policy column is the intended policy. The current host does not
 apply it per permission: the install and update review lists every declared
 permission, marking the ones an update adds, and the installer refuses a grant
 that leaves any declared permission out (`PLUGIN_PERMISSION_DENIED: missing
-grant for <permission>`). Nothing prompts again at first use — `clipboard.*`
-and `shell.openExternal` only check the stored grant. Auto-update skips any
-update that adds permissions (§5).
+grant for <permission>`). Auto-update skips any update that adds permissions (§5).
+
+Pie bundled File Manager asks independently for session file metadata,
+historical bytes and approved external links on first use per load. An existing
+workspace read grant remains valid within its scope. A missing declared
+`fs.read` needs its own approval before host-mediated reads. Denial blocks
+that capability for the load. Consent never changes the saved grant list or
+bypasses the root, path, session or destination checks. This gateway does
+not mediate the plugin's own local Node filesystem operations (ADR 0241).
 
 ## 2A. A permission is the switch; the manifest carries the range
 

@@ -2645,6 +2645,8 @@ export class PluginRuntime {
         PLUGIN_PANEL_TIMEOUT_MS,
       );
     }
+    const readConsent = this.requestWorkspaceRead(loaded, channel);
+    if (readConsent) await readConsent;
     const api = this.hostApi(loaded);
     switch (channel) {
       case "ui.showToast":
@@ -2935,6 +2937,8 @@ export class PluginRuntime {
     args: unknown[],
   ): Promise<unknown> {
     const pluginId = loaded.manifest.id;
+    const readConsent = this.requestWorkspaceRead(loaded, api);
+    if (readConsent) await readConsent;
     if (artifactChannels.includes(api)) return this.invokeArtifactChannel(loaded, api, args[0]);
     switch (api) {
       case "commands.register": {
@@ -5143,13 +5147,28 @@ export class PluginRuntime {
     }
   }
 
-  private requestFileManagerAccess(loaded: LoadedPlugin, permission: string) {
-    const decision = loaded.requestAccess?.(permission);
+  private requestWorkspaceRead(loaded: LoadedPlugin, channel: string) {
+    if (!loaded.requestAccess || loaded.permissions.has("fs.read") ||
+        !["fs.readText", "fs.stat", "fs.readRange", "fs.registerDropped", "fs.readPreview",
+          "fs.openDefault", "fs.openInBrowser", "fs.reveal", "fs.glob", "fs.list",
+          "fs.requestDirectory"].includes(channel)) return;
+    const rule = loaded.fsPolicy.read ?? { root: "workspace", scope: [] };
+    const root = this.fsRoot(loaded, rule);
+    return this.requestFileManagerAccess(loaded, "fs.read", () => {
+      if (this.fsRoot(loaded, rule) !== root) {
+        throw apiError("WORKSPACE_CHANGED", "Workspace changed during file consent");
+      }
+    });
+  }
+
+  private requestFileManagerAccess(loaded: LoadedPlugin, permission: string, checkContext?: () => void) {
+    const decision = loaded.requestAccess?.(permission, checkContext);
     if (!decision) return;
     return decision.then(approved => {
       if (loaded.disposing || this.loaded.get(loaded.manifest.id) !== loaded) {
         throw apiError("PLUGIN_UNLOADED", "Plugin unloaded");
       }
+      checkContext?.();
       if (approved) loaded.permissions.add(permission);
     });
   }

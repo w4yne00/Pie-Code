@@ -51,6 +51,13 @@ pub struct PluginSummary {
     /// offering the actions that stay valid for the plugin.
     #[serde(default)]
     pub bundled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alternate_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_builtin: Option<bool>,
+    /// Registry only. Never hand the dormant path or grants to RPC consumers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_copy: Option<Box<PluginSummary>>,
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_message: Option<String>,
@@ -175,6 +182,7 @@ impl PluginSummary {
     /// strings its author wrote.
     pub(crate) fn localized(&self, locale: &str) -> PluginSummary {
         let mut out = self.clone();
+        out.installed_copy = None;
         if let Some(name) = localized_field(self.i18n.as_ref(), locale, |entry| entry.name.as_ref())
         {
             out.name = name.clone();

@@ -1373,16 +1373,23 @@ release. Verify that the current original is unchanged.
      the plugin is still enabled, and the registry holds exactly one row for it.
   4. Disable the plugin, restart again, and confirm it stays disabled at the
      updated version.
-- **Expected**: Bundled means default and non-removable, not frozen. A user's
-  update outlives the launch that reconciles the shipped copy, an app that ships
-  a strictly newer version still wins, and a catalog version that is not newer
-  is never offered as an update.
+  5. Overlay a newer bundled version. Verify the installed source and Pie
+     compatibility notice. Choose the bundle, restart twice, then switch back.
+     Check cancellation, settings, scope, revocations and enablement.
+  6. In bundled File Manager deny a missing workspace read, session listing,
+     preview and external link separately. Verify each denied operation has
+     no effect. Reload, approve one, and verify the others still need consent.
+- **Expected**: The installed copy survives a newer bundle. Only the selected
+  source runs after restart. The catalog offers strictly newer releases only.
+- **Offline coverage**: `node scripts/e2e-plugin-copy-choice.mjs` exercises real
+  host restarts and plugin settings. Desktop tests `market-browse-render` and
+  `plugin-session-follow` cover row rendering and simulated consent.
 - **Specs linked**: `07-plugins/07-plugin-marketplace.md`, ADR 0104, ADR 0241
 - **Acceptance**: G (plugins), Quality
 - **Milestone**: M6+
 - **Status**: Unit coverage in host-core
   `a_bundled_plugin_keeps_the_update_the_user_installed`,
-  `a_newer_shipped_version_replaces_an_older_user_install`,
+  `newer_shipped_version_requires_an_explicit_choice`,
   `a_plugin_a_build_stops_shipping_is_no_longer_bundled`, and
   `market_entry_offers_an_update_only_when_the_catalog_is_newer`; the packaged
   journey is Draft

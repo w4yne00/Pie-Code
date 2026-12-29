@@ -1424,11 +1424,8 @@ fn pie_upgrade_preserves_the_user_file_manager_and_its_permissions() {
     assert!(after.bundled);
 }
 
-/// The other direction: an app update that ships a newer version than the one
-/// the user installed must win, otherwise a stale install would pin the plugin
-/// for good.
 #[test]
-fn a_newer_shipped_version_replaces_an_older_user_install() {
+fn newer_shipped_version_requires_an_explicit_choice() {
     let ship = tempdir().unwrap();
     let shipped = ship.path().join("pi.view");
     let manifest = |version: &str| {
@@ -1464,8 +1461,22 @@ fn a_newer_shipped_version_replaces_an_older_user_install() {
     write_plugin(&shipped, manifest("2.0.0"), &[]);
     mgr.sync_builtin(Some(ship.path())).unwrap();
     let after = mgr.get("pi.view").unwrap();
+    assert_eq!(after.version, "1.1.0");
+    assert_eq!(after.alternate_version.as_deref(), Some("2.0.0"));
+    mgr.select_copy("pi.view", true).unwrap();
+    mgr.reload_from_disk().unwrap();
+    mgr.sync_builtin(Some(ship.path())).unwrap();
+    let after = mgr.get("pi.view").unwrap();
     assert_eq!(after.version, "2.0.0");
     assert_eq!(after.source, "builtin");
+    mgr.revoke_permissions("pi.view", vec!["ui.panel".into()])
+        .unwrap();
+    mgr.sync_builtin(None).unwrap();
+    let restored = mgr.get("pi.view").unwrap();
+    assert_eq!(restored.version, "1.1.0");
+    assert!(restored.permissions.is_empty());
+    assert!(!restored.enabled);
+    assert!(!restored.bundled);
     assert!(after.bundled);
 }
 

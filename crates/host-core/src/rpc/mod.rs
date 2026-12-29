@@ -5346,6 +5346,23 @@ pub(crate) async fn handle_request(
             }
             Ok(json!({ "plugin": plugin }))
         }
+        "plugins.selectCopy" => {
+            let id = params
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+            let builtin = params
+                .get("builtin")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| rpc_err(1002, "builtin required", "INVALID_PARAMS"))?;
+            state
+                .lock()
+                .await
+                .plugins
+                .select_copy(id, builtin)
+                .map_err(|e| rpc_err(1000, e.to_string(), "PLUGIN_INVALID"))?;
+            Ok(json!({ "ok": true }))
+        }
         "plugins.enable" => {
             let id = params
                 .get("id")
