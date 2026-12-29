@@ -34,3 +34,30 @@ the panel. The patch restores the pending proposal review controls.
 Commit the generated panel with any source changes. Keep the upstream license
 and dependency notices with the runtime and update notices when changing
 bundled dependencies.
+
+## Pie 0.25.2 selection
+
+Use a Pie adaptation of the 0.15.0 bundle in
+[PI-Desktop v0.25.2](https://github.com/vastsa/PI-Desktop/tree/b24bb2ab77b6e69bc15be2bae28c7218ed73fe8e/apps/desktop/resources/plugins/pi.official-enhancements).
+This is a source port onto the 0.14.1 base above. No marketplace binary,
+new dependencies or native modules are imported. The upstream license
+(LGPL v3 text) and third-party notices match the existing files.
+
+Reviewed upstream inputs (SHA-256 before adaptation):
+
+| File | SHA-256 |
+| --- | --- |
+| manifest.json | 91d450a177014527df312e1a8699db7ab73181772855a1e71acd1c598c164fdd |
+| main.js | 036d758981b44d1905d49e4fd56d3518dab6941bb5c69a503059506d0e8cb6d2 |
+| memory/model.js | 6ded2f66b9aa77cfb0f5e827ced61e1570704b455c217880f4329fe916885e5f |
+| memory/service.js | af4940bad1037fede4314a3ae218889329ec661c6577bf04231474720347f891 |
+
+Port the overview formatter and service read guard. Use Pie's per-turn
+`modelContext` hook with the new `agent.modelContext` permission in place
+of upstream `sessionContext`. Keep Pie's active-session checks, opt-in titles,
+proposal review, storage and lossless compaction. Retain the Pie title
+normalizer and trusted extension. Do not import upstream session cache keys
+or replace the reviewed panel. After the base panel build, run
+`node apps/desktop/plugin-sources/official-enhancements/panel-copy.mjs`
+from the repository root for the localized recall and intranet hints.
+Rollback restores the previous bundle with its matching profile backup.

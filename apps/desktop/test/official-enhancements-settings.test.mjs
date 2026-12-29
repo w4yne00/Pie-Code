@@ -86,3 +86,23 @@ test("prompt enhancement forwards fidelity instructions and honors a saved templ
     delete globalThis.pi;
   }
 });
+
+test("unavailable intranet models give actionable feedback without sending drafts", async () => {
+  globalThis.pi = {
+    plugin: { getSettings: async () => ({ promptEnhancementEnabled: true, enhancementModelKey: "old/model" }) },
+    events: { on() {}, off() {} },
+    app: { getAppearance: async () => ({ locale: "zh-CN" }) },
+    models: { list: async () => [] },
+    agent: { complete: async () => assert.fail("must not contact the old model") },
+  };
+  await plugin.onLoad();
+  try {
+    await assert.rejects(plugin.onComposerTransform({ text: "private" }), /内网模型/);
+    const result = await plugin.onPanelInvoke("enhancements.testModel");
+    assert.equal(result.code, "ENHANCEMENT_NO_MODEL");
+    assert.match(result.message, /内网模型/);
+  } finally {
+    await plugin.onUnload();
+    delete globalThis.pi;
+  }
+});

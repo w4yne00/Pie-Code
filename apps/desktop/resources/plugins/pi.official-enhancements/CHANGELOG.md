@@ -6,6 +6,13 @@
   and AI memory off on a fresh profile. Existing explicit settings win, and
   private plugin data is preserved across upgrades.
 
+## 0.15.0 (Pie Code)
+
+- Allow a bounded memory overview for the configured intranet conversation
+  model after granting model context access and enabling AI recall. Existing
+  settings and proposals are retained. AI writes remain independently controlled.
+- Explain how to check intranet model availability in English and Chinese.
+
 ## Unreleased
 
 - Fix host-bound memory writes, deletions and compaction. Register only enabled

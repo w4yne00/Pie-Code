@@ -3979,6 +3979,12 @@ registry-only installation and credential isolation.
   group exact source text. Reject a lossy result and compare the original bytes.
   Upgrade a legacy profile with unconfirmed proposals, verify their IDs and
   pending state, then verify the legacy snapshot remains readable after a write.
+  Upgrade Official Enhancements from 0.14.1 with saved settings. Without
+  the new grant, expect no overview. Grant model context access and verify
+  the untrusted overview on the outgoing user message for the configured
+  intranet model only. Disable recall and repeat on a new turn. With AI
+  writes off, reject a save and compare memory bytes. Remove the model,
+  try enhancement and verify the intranet hint without a draft request.
   Verify revoked grants stay revoked after restart and public or redirected
   endpoints cannot receive enhancements. Turn off prompt enhancement during
   model resolution and verify no completion starts. The default instruction

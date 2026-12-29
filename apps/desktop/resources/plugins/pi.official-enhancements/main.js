@@ -143,7 +143,7 @@ async function compactMemoryLevel({ scope, targetTotalLength, maxEntries, entrie
   // A pinned model that is disabled or gone falls through instead of failing.
   const resolved = await resolveCompletionModel(models, modelKey ?? "");
   if (!resolved.modelKey) {
-    throw Object.assign(new Error("No model is available to compact memory."), { code: "MEMORY_COMPACTION_FAILED" });
+    throw await intranetModelError("MEMORY_COMPACTION_FAILED");
   }
   await beforeRequest();
   if (!takeCompletionSlot("memory", MEMORY_COMPACTIONS_PER_MINUTE)) {
@@ -859,6 +859,13 @@ async function onRegenerate(payload) {
  * Prompt enhancement
  * ------------------------------------------------------------------ */
 
+async function intranetModelError(code = "ENHANCEMENT_NO_MODEL") {
+  const { locale } = await pluginAppearance();
+  return Object.assign(new Error(isChinese(locale)
+    ? "没有可用的内网模型。请检查模型设置和内网连接。"
+    : "No intranet model is available. Check model settings and the intranet connection."), { code });
+}
+
 async function enhancementDisabledError() {
   const { locale } = await pluginAppearance();
   return Object.assign(new Error(isChinese(locale)
@@ -886,7 +893,7 @@ async function enhanceText(text, modelKeyFromHost) {
   if (!isCurrent("promptEnhancementEnabled", revision)) throw await enhancementDisabledError();
   const modelKey = resolved.modelKey;
   if (!modelKey) {
-    throw Object.assign(new Error("no model is available"), { code: "ENHANCEMENT_NO_MODEL" });
+    throw await intranetModelError();
   }
 
   const model = models.find((entry) => entry.key === modelKey);
@@ -1167,7 +1174,7 @@ const PANEL_CHANNELS = {
     if (!isCurrent("promptEnhancementEnabled", revision)) throw await enhancementDisabledError();
     const modelKey = resolved.modelKey;
     if (!modelKey) {
-      throw Object.assign(new Error("no model is available"), { code: "ENHANCEMENT_NO_MODEL" });
+      throw await intranetModelError();
     }
     const model = models.find((entry) => entry.key === modelKey);
     const started = Date.now();
@@ -1335,4 +1342,13 @@ module.exports = {
   onUnload,
   onPanelInvoke,
   onComposerTransform,
+  async onModelContext({ sessionId, modelKey }, { signal }) {
+    const service = memoryService;
+    if (!registered || !memoryToolAvailable || !service || !modelKey || signal.aborted) return;
+    if (!(await service.settings()).aiReadEnabled || signal.aborted) return;
+    // Only the exact conversation model may receive an overview. Never fall back.
+    if (!(await listModels()).some((model) => model?.key === modelKey) || signal.aborted) return;
+    const text = await service.overview({ sessionId, signal });
+    if (text && service === memoryService && registered && memoryToolAvailable && !signal.aborted) return { text };
+  },
 };

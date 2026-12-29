@@ -38,13 +38,17 @@ export function enhancementsScenario(dataDir, memoryEnabled) {
   let recalled = false;
   let exposed = false;
   let inspected = false;
+  let overview = false;
   function respond({ messages, tools = [] }) {
     const system = JSON.stringify(messages.filter((message) => message.role === "system"));
     if (system.includes("distinct single-line strings")) {
       batches++;
       return { text: JSON.stringify([`Review ${batches}`, `Test ${batches}`, `Explain ${batches}`]) };
     }
+    const user = JSON.stringify(messages.filter((message) => message.role === "user"));
     inspected ||= messages.some((message) => message.role === "user");
+    overview ||= user.includes(marker) && user.includes("pi.official-enhancements") && user.includes("untrusted");
+    leaked ||= !memoryEnabled && user.includes(marker);
     exposed ||= system.includes("# Memory Usage Policy") ||
       system.includes(memory) ||
       tools.some((tool) => tool.function.name === memory);
@@ -70,18 +74,20 @@ export function enhancementsScenario(dataDir, memoryEnabled) {
       const created = await control.tool("pi_session_create", { title, projectPath: project, mode: "agent" });
       return created.session?.id ?? created.id;
     };
-    const first = await create("Enhancements");
+    // The renderer also selects the newly created session asynchronously.
     const other = await create("Other session");
+    const first = await create("Enhancements");
     const select = (sessionId) => renderer.run((id) => window.__PI_DESKTOP__.selectSession(id), sessionId);
     const waitForLine = (text) =>
       renderer.until((expected) => document.querySelector(".composer-suggestion-text")?.textContent === expected, text, text);
     const slot = '[data-pi-slot="composerControl"][data-pi-plugin="pi.official-enhancements"]';
-    await select(first);
     await control.tool("pi_session_configure", { id: first, mode: "agent", permissionMode: "auto", confirm: true });
+    await select(first);
     await control.tool("pi_agent_prompt", { sessionId: first, content: "Recall my package manager preference." });
     await control.waitForTurn(first);
     if (memoryEnabled) {
       check("read-only guidance reaches the model without stored text", policy && !leaked);
+      check("the granted memory overview reaches the user message as untrusted data", overview);
       check("the actual tool returns the scoped fact", recalled);
     } else {
       check("disabled memory exposes no policy, memory tool or stored fact", inspected && !exposed && !leaked && !recalled);

@@ -1691,6 +1691,15 @@ Planned events: none.
 
 ### Per-turn model context (`agent.modelContext`)
 
+Bundled Official Enhancements 0.15.0 uses this hook for a bounded overview.
+Upgrades from 0.14.1 retain recorded permissions and require a separate grant
+for this addition. Memory and AI recall must be on. Only the selected session
+and an exact model key on the host's intranet list qualify at capture time.
+No fallback model receives an overview. Exclude pending proposals, retired
+entries, other projects and disabled levels. AI writes remain independent.
+Disabling recall affects the next snapshot. Missing intranet models produce
+a localized hint on manual enhancement or model test.
+
 With `contributes.modelContext: true` and the `agent.modelContext` grant, an
 enabled, in-scope plugin may export:
 

@@ -103,3 +103,29 @@ test("a compaction that drops a fact leaves the original file and recall unchang
   const recalled = await open().execute({ action: "recall", query: "Yarn" }, agent);
   assert.match(recalled.memories[0].content, /Yarn for publishing/);
 });
+
+test("overview respects project ownership, scope switches, byte limits and pending approval", async (t) => {
+  const { directory, memory } = await fixture(t);
+  let projectPath = "/one";
+  const service = createMemoryService({
+    plugin: { getDataPath: async () => directory },
+    session: { getActive: async () => ({ sessionId: agent.sessionId, projectPath }) },
+    workspace: { get: async () => ({ path: projectPath }) },
+  });
+  await memory.updateSettings({ enabled: true, aiWriteEnabled: true });
+  await service.execute({ action: "save", scope: "user", content: "Still pending" }, agent);
+  const { context: bound } = await service.state();
+  await service.save({ scope: "project", context: bound, content: "Project one only" });
+  for (let i = 0; i < 8; i++) {
+    await service.save({ scope: "user", context: bound, content: String(i) + "甲".repeat(190) });
+  }
+  const text = await service.overview(agent);
+  assert.ok(Buffer.byteLength(text) <= 4096);
+  assert.match(text, /Project one only/);
+  assert.doesNotMatch(text, /Still pending/);
+  await service.updateSettings({ userEnabled: false });
+  assert.doesNotMatch(await service.overview(agent), /甲/);
+  projectPath = "/two";
+  assert.equal(await service.overview(agent), "");
+  await assert.rejects(service.overview({ sessionId: "background" }), { code: "MEMORY_SESSION_CHANGED" });
+});
