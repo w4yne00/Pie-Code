@@ -76,7 +76,9 @@ async function probe() {
     await chrome.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html.replace("<head>", "<head>" + bridge)));
     const read = expression => chrome.webContents.executeJavaScript(expression);
     assert.equal(await read("document.querySelector('#url').value"), state.url);
-    const controls = await read("Array.from(document.querySelectorAll('button'), b => b.id)");
+    const picker = await read(`Array.from(document.querySelectorAll("button, [role=button]")).some(button =>
+      button.id === "pick" || [button.title, button.getAttribute("aria-label"), button.textContent]
+        .some(label => /^(select an element|选择页面元素)$/i.test(label?.trim())))`);
     const target = await host.evaluate("document.querySelector('#target').textContent", "A");
     assert.equal(target, "工单 A");
     const guest = panes[0].getWebContents();
@@ -89,12 +91,12 @@ async function probe() {
     assert.equal(selectedText, target);
     await click("target");
     assert.equal(await host.evaluate("document.querySelector('#target').textContent", "A"), "已点击");
-    const picker = controls.includes("pick");
     const calls = await read("window.calls");
     const methods = [...new Set(calls.map(call => call.method))].sort();
-    assert.deepEqual(methods, ["app.getAppearance", "browser.getState", "browser.setBounds", "browser.setVisible"]);
+    assert(methods.includes("browser.getState"));
     assert(!JSON.stringify(calls).includes(target));
-    const result = { version: manifest.version, controls, selectedText, picker, methods, attachment: "untested" };
+    const result = { version: manifest.version, electron: process.versions.electron,
+      platform: process.platform, arch: process.arch, selectedText, picker, methods, attachment: "untested" };
     if (process.env.BROWSER_REQUIRE_PICKER === "1") {
       writeFileSync(join(output, "result.json"), JSON.stringify(result, null, 2));
       assert(picker, "Browser has no Select an element button");
@@ -102,8 +104,7 @@ async function probe() {
       return;
     }
     assert(!picker, "Picker detected: replace deferral with attachment and send qualification");
-    assert.deepEqual([...controls].sort(), ["back", "external", "forward", "reload"],
-      "Browser controls changed: requalify element delivery before retaining the deferral");
+    assert(!methods.includes("browser.pickElement"), "Picker invoked: requalify element delivery");
 
     const children = [];
     guest.on("did-create-window", child => children.push(child.id));

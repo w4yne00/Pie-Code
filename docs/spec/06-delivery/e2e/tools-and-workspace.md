@@ -756,6 +756,14 @@ A version match cannot qualify these features. Keep Pie's
 [deployment policy](../../../adr/browser-deployment-origins.md) and shared
 guest partition. No upstream code or permission change is included.
 
+**Pie evidence.** The first probe ran on
+`7d407d8d4ff102162b78da72b480fe86c659752f` against
+`91de8ee309fd13025dd473051ea2ebbc69d948f0`. For each rerun use
+`summary.json` beside `result.json` to identify the actual candidate,
+base (`origin/main` or `PR_BASE_SHA`), dirty flag, probe and exit code.
+Verify the digest with `shasum -a 256 result.json`. Use a clean candidate
+containing the recorded base for release evidence. Ports and paths vary.
+
 **Reproduction.** Run from the candidate root with an existing Electron
 installation (set `E2E_DEPENDENCY_ROOT` to its absolute checkout path if
 shared). Both probes write `result.json` in the printed temporary directory.
@@ -763,11 +771,12 @@ shared). Both probes write `result.json` in the printed temporary directory.
 - `BROWSER_REQUIRE_PICKER=1 node scripts/e2e-browser-intranet.mjs` checks
   entry availability only. Expected red on this baseline: no picker button.
 - `node scripts/e2e-browser-intranet.mjs` checks the deferred baseline and
-  isolation. A new control requires requalification. Also run
+  isolation. The upstream picker ID, English or Chinese label, or a picker
+  invocation triggers requalification. Unrelated buttons may change. Also run
   `node scripts/e2e-browser-local-file-access.mjs` for redirects,
   subresources and TLS rejection.
 
-**Offline observations (macOS ARM64, hidden Electron, disposable profile,
+**Pie observations (macOS ARM64, hidden Electron, disposable profile,
 three loopback origins).** The real bundled chrome received state from a
 test bridge. In the production BrowserHost/BrowserPane guest, selecting
 the Chinese order label with the DOM Selection API and clicking the button
@@ -785,17 +794,63 @@ Closing A destroyed its guest, both explicit and implicit reads failed,
 and B stayed usable. These checks do not establish separate cookie stores,
 SSO completion or isolation of pending attachments.
 
-**Before inclusion.** On the installed offline Kylin V10 SP1 (2403) ARM64
-DEB record base, candidate, package SHA-256 and network trace with a positive
-control. Use synthetic intranet credentials and a controlled model sink.
-Pick a nested element beside unrelated text, password and hidden fields,
-with URL query and fragment markers. Check the HTML card and scratch bytes,
-no turn before Send, one intended attachment on Send, no sensitive markers
-or sibling content, and removal before Send. Repeat with approved and denied
-frame origins, redirects and login popups. Verify opener ownership and
-cleanup. Switch sessions, navigate and close during selection and during
-file delivery. Reject stale results and check both drafts and scratch
-directories. Keep this gate open until those results are available.
+**Separate upstream positive control.** On macOS ARM64 with Electron
+43.6.0, the isolated v0.25.2 source at
+`b24bb2ab77b6e69bc15be2bae28c7218ed73fe8e` ran with a disposable profile,
+loopback HTML, a test plugin bridge and a test listener replacing editor
+insertion. The real toolbar, BrowserHost, Chromium inspect mode, picker,
+delivery port, preload, Composer receiver and paste writer ran. No upstream
+implementation was installed in Pie.
+
+1. Click Select an element and click the padding of `form#order` in A and
+   B. Each receiver got its own session ID and HTML matching its 473-byte
+   scratch file byte for byte. The header held the page URL, title and
+   selector. Password, hidden input and one-time-code values were redacted.
+   Sibling text, script, event handler, data attribute, URL queries and
+   fragments were absent. **Ordinary input value attributes survived**,
+   including the synthetic sample for each session. Review the selected
+   subtree as potentially sensitive even after filtering.
+2. Switch or close while inspecting. Both cancelled before publication.
+   Repeat after the writer saves but before it returns the file grant.
+   Both initial payloads had already reached the receiver. Both cancelled
+   without adding a card and discarded the pending file. Each session kept
+   only its successful sample. This leaves post-grant races untested.
+3. Reuse the two actual file records with a synthetic inline chip and a
+   plain instruction. Run the upstream `useComposerSubmit` submit body,
+   reference serializers, `promptAttachmentsFromDraft`, queue request
+   construction, `preparePromptAttachments` and `appendPromptFallbackPaths`.
+   The harness extracted the request and foreground agent content/attachment
+   expressions from `queue-slice.ts` and `agent-ipc.ts` and supplied draft
+   state and an API adapter. A loopback HTTP receiver observed no request
+   before submit and one per submission. In both projections each session
+   sent the instruction plus one `@<session scratch HTML path>` and an empty
+   `attachments` array. Removing the chip left only the instruction. HTML
+   and ordinary values were absent from these requests. A subsequent file
+   read can still expose them. This exercises construction only. The editor,
+   full store, sidecar, provider and later tool reads were outside the run.
+
+Control evidence SHA-256 (exact run, including generated paths and ports):
+
+| Artifact | Digest |
+| --- | --- |
+| Picker, receiver and lifecycle result.json | `acd762a998f2b341a410093e0bed2cb94df1918189d9f1af7b1ae26244b56987` |
+| Loopback send projections received.json | `af4d29dfe5a216ee959dd444aee1c7fa8a7abad6fae4dd10975999b509690a56` |
+
+**Deferrals and ownership.** #127 records the evaluation. The #118 release
+owner retains the following installed acceptance gates for Pie 0.25.2.
+Keep each deferred capability out until its gate passes.
+
+| Scope | #127 outcome | #118 evidence required before inclusion |
+| --- | --- | --- |
+| Picker and Composer delivery | Defer. Pie lacks the entry and relay. | Pick nested elements on an approved intranet page. Inspect the card, scratch bytes, sensitive fields including ordinary inputs, and removal before Send. |
+| Send and later reads | Defer. Only upstream construction reached a loopback sink. | Trace one intended reference on Send, none before or after removal, and approved file access through the installed runtime with a controlled model sink. |
+| Login windows | Defer opener-preserving popups. Retain Pie URL handoff. | Verify approved SSO with synthetic credentials, blocked destinations, opener ownership and cleanup on hide, switch and close. |
+| Origin and lifecycle isolation | Retain Pie navigation policy. Defer picker-specific qualification. | Exercise approved and denied frames, redirects and navigation during selection. Switch and close before and after file grant. Inspect both drafts and scratch directories for stale results. |
+
+For #118 use the same inspected offline Kylin V10 SP1 (2403) ARM64 DEB on
+clean and disposable upgraded profiles. Record base and candidate SHAs,
+DEB SHA-256, environment, network trace with a positive control, results
+and rollback evidence. Neither macOS run qualifies the installed release.
 
 ## E2E-059: Embedded browser preview isolation and overlays
 
