@@ -1425,6 +1425,64 @@ fn pie_upgrade_preserves_the_user_file_manager_and_its_permissions() {
 }
 
 #[test]
+fn copy_switch_preserves_read_grants_only_for_matching_file_policy() {
+    let data = tempdir().unwrap();
+    let ship = tempdir().unwrap();
+    let id = "pi.reader";
+    let manifest = |version: &str, scope: &str| {
+        json!({
+            "schemaVersion": 1, "id": id, "name": "Reader", "version": version,
+            "main": "main.js", "permissions": ["ui.panel", "fs.read"],
+            "fs": { "read": { "root": "workspace", "scope": [scope] } }
+        })
+    };
+    let package = data.path().join("package");
+    let installed = manifest("1.0.0", "docs/**");
+    write_plugin(&package, installed.clone(), &[]);
+    let mut mgr = PluginManager::new(data.path(), MarketChannel::Official, None);
+    mgr.install_from_path(
+        package.to_str().unwrap(),
+        InstallOptions {
+            source: "local".into(),
+            enable: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let grants = mgr.get(id).unwrap().permissions;
+    assert!(grants.iter().any(|p| p == "fs.read"));
+
+    for scope in ["docs/**", "**"] {
+        let bundled = manifest("2.0.0", scope);
+        write_plugin(&ship.path().join(id), bundled.clone(), &[]);
+        mgr.sync_builtin(Some(ship.path())).unwrap();
+        mgr.select_copy(id, true).unwrap();
+        mgr.reload_from_disk().unwrap();
+        mgr.sync_builtin(Some(ship.path())).unwrap();
+        let active = mgr.get(id).unwrap();
+        assert_eq!(active.source, "builtin");
+        assert_eq!(active.fs.as_ref(), Some(&bundled["fs"]));
+        if scope == "docs/**" {
+            assert_eq!(active.permissions, grants, "same policy lost fs.read");
+        } else {
+            assert_eq!(
+                active.permissions,
+                ["ui.panel"],
+                "broader policy inherited fs.read"
+            );
+        }
+
+        mgr.select_copy(id, false).unwrap();
+        mgr.reload_from_disk().unwrap();
+        mgr.sync_builtin(Some(ship.path())).unwrap();
+        let restored = mgr.get(id).unwrap();
+        assert_eq!(restored.source, "local");
+        assert_eq!(restored.fs.as_ref(), Some(&installed["fs"]));
+        assert_eq!(restored.permissions, grants, "switch back lost fs.read");
+    }
+}
+
+#[test]
 fn newer_shipped_version_requires_an_explicit_choice() {
     let ship = tempdir().unwrap();
     let shipped = ship.path().join("pi.view");

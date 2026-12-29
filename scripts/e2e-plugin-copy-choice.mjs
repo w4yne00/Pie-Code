@@ -41,16 +41,17 @@ async function exercise(row, configure = false) {
   }
 }
 
-async function fixture(dir, version, permissions) {
+async function fixture(dir, version, permissions, readScope = "docs/**") {
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "manifest.json"), JSON.stringify({
     schemaVersion: 1, id, name: id, version, main: "main.js", permissions,
+    fs: { read: { root: "workspace", scope: [readScope] } },
     contributes: { settings: [{ key: "keep", title: "Keep", type: "boolean", default: false }] },
   }));
   await writeFile(join(dir, "main.js"), "module.exports = {}");
 }
-async function boot(check) {
-  const host = new Host(resolveHostBinary(), data, { env: {
+async function boot(check, profile = data) {
+  const host = new Host(resolveHostBinary(), profile, { env: {
     HOME: root, PI_CODING_AGENT_DIR: join(root, "agent"),
     PI_DESKTOP_DISABLE_PLUGIN_MARKET: "1", PI_DESKTOP_BUILTIN_PLUGINS_DIR: ship,
   } });
@@ -65,7 +66,8 @@ async function boot(check) {
   }
 }
 try {
-  await fixture(pkg, "1.0.0", ["ui.view", "fs.read"]);
+  const grants = ["ui.view", "fs.read"];
+  await fixture(pkg, "1.0.0", grants);
   let original;
   await boot(async (host, current) => {
     await host.call("plugins.installFromPath", { path: pkg, enable: true });
@@ -76,6 +78,34 @@ try {
     original = await current();
     await assert.rejects(host.call("plugins.selectCopy", { id, builtin: true }));
   });
+
+  // Keep the revoked upgrade profile untouched while testing live grants.
+  const policyData = join(root, "policy-data");
+  await boot(async (host) => {
+    await host.call("plugins.installFromPath", { path: pkg, enable: true });
+  }, policyData);
+  for (const scope of ["docs/**", "**"]) {
+    await fixture(join(ship, id), "2.0.0", grants, scope);
+    await boot(async (host, current) => {
+      assert.deepEqual((await current()).permissions, grants);
+      await host.call("plugins.selectCopy", { id, builtin: true });
+    }, policyData);
+    await boot(async (host, current) => {
+      const row = await current();
+      assert.equal(row.source, "builtin");
+      assert.deepEqual(row.fs.read.scope, [scope]);
+      assert.deepEqual(row.permissions, scope === "docs/**" ? grants : ["ui.view"]);
+      await host.call("plugins.selectCopy", { id, builtin: false });
+    }, policyData);
+    await boot(async (_host, current) => {
+      const row = await current();
+      assert.equal(row.version, "1.0.0");
+      assert.deepEqual(row.fs.read.scope, ["docs/**"]);
+      assert.deepEqual(row.permissions, grants);
+    }, policyData);
+    console.log("PASS fs.read policy and installed grant restoration", scope);
+  }
+
   await fixture(join(ship, id), "2.0.0", ["ui.view", "fs.read", "shell.openExternal"]);
   let enabled = false;
   for (const [builtin, next] of [[false, true], [true, true], [true, false], [false, false]]) {
