@@ -360,6 +360,7 @@ export const IPC = {
     pluginCreateFromTemplate: "pi-desktop/plugin/createFromTemplate",
     pluginInstallFromPath: "pi-desktop/plugin/installFromPath",
     pluginInstallFromPackage: "pi-desktop/plugin/installFromPackage",
+    pluginSelectCopy: "pi-desktop/plugin/selectCopy",
     pluginEnable: "pi-desktop/plugin/enable",
     pluginDisable: "pi-desktop/plugin/disable",
     pluginSetScope: "pi-desktop/plugin/setScope",

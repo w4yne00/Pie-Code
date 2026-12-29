@@ -208,13 +208,14 @@ export function createCatalogSlice({
       }
     },
 
-    refreshPlugins: async () => {
+    refreshPlugins: async (options) => {
+      // Invalidate a pre-mutation snapshot without blocking the row on it.
+      if (options?.afterMutation) catalogRuntime.setPluginRefresh(null);
       const existing = catalogRuntime.getPluginRefresh();
       if (existing) return existing;
-      const load = (async () => {
-        const plugins = await api.listPlugins();
-        set({ plugins: plugins.plugins });
-      })();
+      const load = api.listPlugins().then(({ plugins }) => {
+        if (catalogRuntime.getPluginRefresh() === load) set({ plugins });
+      });
       catalogRuntime.setPluginRefresh(load);
       try {
         await load;

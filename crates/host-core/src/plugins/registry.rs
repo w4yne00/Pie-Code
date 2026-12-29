@@ -76,10 +76,8 @@ impl PluginManager {
     /// grants carry across. A bundled plugin that disappears from a newer build leaves the
     /// registry with it.
     ///
-    /// The user *may* update a bundled plugin from the marketplace (ADR 0241).
-    /// Their copy is not state to discard: it stays registered for as long as
-    /// this build does not ship something newer, so an update survives the next
-    /// launch. Pie File Manager preserves the user's install at any version.
+    /// An installed copy wins at any version until the user chooses otherwise.
+    /// Apply choices only at startup so the loaded code and its grants agree.
     pub fn sync_builtin(&mut self, dir: Option<&Path>) -> Result<()> {
         let mut shipped: Vec<PluginSummary> = Vec::new();
         if let Some(dir) = dir {
@@ -118,6 +116,9 @@ impl PluginManager {
                     scope: previous.map(|p| p.scope.clone()).unwrap_or_default(),
                     source: "builtin".into(),
                     bundled: true,
+                    alternate_version: None,
+                    next_builtin: None,
+                    installed_copy: None,
                     status: if enabled {
                         "ready".into()
                     } else {
@@ -128,7 +129,10 @@ impl PluginManager {
                         .permissions
                         .iter()
                         .filter(|permission| {
-                            previous.is_none_or(|plugin| plugin.permissions.contains(permission))
+                            previous.is_none_or(|plugin| {
+                                plugin.permissions.contains(permission)
+                                    && (!permission.starts_with("fs.") || plugin.fs == manifest.fs)
+                            })
                         })
                         .cloned()
                         .collect(),
@@ -157,26 +161,12 @@ impl PluginManager {
         self.bundled_ids = shipped.iter().map(|p| p.id.clone()).collect();
         self.drop_missing_builtin(&shipped)?;
         for summary in shipped {
-            // An install the user made over a bundled plugin is theirs to keep:
-            // File Manager introduces new data access. Keep the selected copy
-            // and grants across this upgrade, regardless of version ordering.
-            let user_copy = self
-                .runtime
-                .iter()
-                .find(|p| p.id == summary.id && p.source != "builtin")
-                .filter(|p| {
-                    p.id == "pi.file-manager"
-                        || compare_plugin_versions(&p.version, &summary.version) != Ordering::Less
-                })
-                .cloned();
-            self.runtime.retain(|p| p.id != summary.id);
-            self.runtime.push(match user_copy {
-                Some(existing) => PluginSummary {
-                    bundled: true,
-                    ..existing
-                },
-                None => summary,
-            });
+            let Some(index) = self.runtime.iter().position(|p| p.id == summary.id) else {
+                self.runtime.push(summary);
+                continue;
+            };
+            let current = self.runtime.remove(index);
+            self.runtime.push(Self::resolve_copy(current, summary));
         }
         // What this build ships decides the flag, not what the row says: a
         // plugin dropped from a newer build stops being bundled on the same
@@ -188,9 +178,67 @@ impl PluginManager {
         self.save()
     }
 
+    fn resolve_copy(mut current: PluginSummary, mut shipped: PluginSummary) -> PluginSummary {
+        let builtin = current
+            .next_builtin
+            .take()
+            .unwrap_or(current.source == "builtin");
+        let mut installed = if current.source == "builtin" {
+            let Some(mut saved) = current.installed_copy.take() else {
+                return shipped;
+            };
+            saved.enabled = current.enabled;
+            saved.scope = current.scope;
+            saved.status = current.status;
+            *saved
+        } else {
+            current
+        };
+        installed.bundled = true;
+        installed.alternate_version = Some(shipped.version.clone());
+        if !builtin {
+            return installed;
+        }
+        shipped.alternate_version = Some(installed.version.clone());
+        shipped.installed_copy = Some(Box::new(installed));
+        shipped
+    }
+
+    pub fn select_copy(&mut self, id: &str, builtin: bool) -> Result<()> {
+        let index = self
+            .runtime
+            .iter()
+            .position(|p| p.id == id && p.bundled && p.alternate_version.is_some())
+            .context("No alternate plugin copy")?;
+        let row = &mut self.runtime[index];
+        let previous = row.next_builtin;
+        row.next_builtin = (builtin != (row.source == "builtin")).then_some(builtin);
+        if let Err(error) = self.save() {
+            self.runtime[index].next_builtin = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     /// Forget bundled rows this build no longer ships.
     fn drop_missing_builtin(&mut self, shipped: &[PluginSummary]) -> Result<()> {
         let keep: Vec<&str> = shipped.iter().map(|p| p.id.as_str()).collect();
+        for row in &mut self.runtime {
+            if keep.contains(&row.id.as_str()) {
+                continue;
+            }
+            if let Some(saved) = row.installed_copy.take() {
+                let scope = row.scope.clone();
+                *row = *saved;
+                row.scope = scope;
+                // Losing the selected build must not launch different code.
+                row.enabled = false;
+                row.status = "disabled".into();
+            }
+            row.alternate_version = None;
+            row.next_builtin = None;
+            row.bundled = false;
+        }
         self.runtime
             .retain(|p| p.source != "builtin" || keep.contains(&p.id.as_str()));
         Ok(())
@@ -300,20 +348,27 @@ impl PluginManager {
         let raw = fs::read_to_string(path)?;
         self.runtime = serde_json::from_str(&raw).unwrap_or_default();
         for plugin in &mut self.runtime {
-            let Some(plugin_path) = plugin.path.as_deref() else {
-                continue;
-            };
-            let manifest_path = Path::new(plugin_path).join("manifest.json");
-            let Ok(manifest_raw) = fs::read_to_string(manifest_path) else {
-                continue;
-            };
-            let Ok(manifest) = serde_json::from_str::<PluginManifest>(&manifest_raw) else {
-                continue;
-            };
-            plugin.settings = derive_settings(&manifest);
-            plugin.i18n = manifest.i18n.clone();
+            if let Some(saved) = plugin.installed_copy.as_mut() {
+                Self::refresh_display(saved);
+            }
+            Self::refresh_display(plugin);
         }
         Ok(())
+    }
+
+    fn refresh_display(plugin: &mut PluginSummary) {
+        let Some(plugin_path) = plugin.path.as_deref() else {
+            return;
+        };
+        let manifest_path = Path::new(plugin_path).join("manifest.json");
+        let Ok(manifest_raw) = fs::read_to_string(manifest_path) else {
+            return;
+        };
+        let Ok(manifest) = serde_json::from_str::<PluginManifest>(&manifest_raw) else {
+            return;
+        };
+        plugin.settings = derive_settings(&manifest);
+        plugin.i18n = manifest.i18n.clone();
     }
 
     pub(crate) fn save(&self) -> Result<()> {
@@ -321,18 +376,34 @@ impl PluginManager {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(path, serde_json::to_string_pretty(&self.runtime)?)?;
+        // A failed selection must leave both copies and their grants readable.
+        let bytes = serde_json::to_vec_pretty(&self.runtime)?;
+        let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        if let Err(error) = fs::write(&temp, bytes).and_then(|_| fs::rename(&temp, &path)) {
+            let _ = fs::remove_file(temp);
+            return Err(error.into());
+        }
         Ok(())
     }
 
     pub(crate) fn upsert_summary(&mut self, summary: PluginSummary) -> Result<PluginSummary> {
-        self.runtime.retain(|p| p.id != summary.id);
+        let previous = self
+            .runtime
+            .iter()
+            .position(|p| p.id == summary.id)
+            .map(|index| (index, self.runtime.remove(index)));
         // The row is stored as the author wrote it and localized on the way
         // out, so every reader of this summary gets the same treatment as
         // `list()` and `get()`.
         let response = summary.localized(&self.locale);
         self.runtime.push(summary);
-        self.save()?;
+        if let Err(error) = self.save() {
+            self.runtime.pop();
+            if let Some((index, row)) = previous {
+                self.runtime.insert(index, row);
+            }
+            return Err(error);
+        }
         Ok(response)
     }
 
@@ -349,6 +420,9 @@ impl PluginManager {
             scope: ActivationScope::default(),
             source: "dev".into(),
             bundled: false,
+            alternate_version: None,
+            next_builtin: None,
+            installed_copy: None,
             status: "ready".into(),
             error_message: None,
             permissions: manifest.permissions.clone(),
@@ -471,9 +545,10 @@ impl PluginManager {
         permissions: Vec<String>,
     ) -> Result<Option<PluginSummary>> {
         if let Some(plugin) = self.runtime.iter_mut().find(|p| p.id == id) {
-            plugin
-                .permissions
-                .retain(|p| !permissions.iter().any(|x| x == p));
+            plugin.permissions.retain(|p| !permissions.contains(p));
+            if let Some(saved) = plugin.installed_copy.as_mut() {
+                saved.permissions.retain(|p| !permissions.contains(p));
+            }
             plugin.updated_at = Some(Utc::now().to_rfc3339());
             let out = plugin.localized(&self.locale);
             self.save()?;

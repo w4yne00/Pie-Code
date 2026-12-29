@@ -354,13 +354,9 @@ pub fn relocate(source: &Path, destination: &Path) -> Result<()> {
             if let Some(entries) = value.as_array_mut() {
                 for entry in entries {
                     changed |= relocate_scope(entry, &roots, &projects)?;
-                    if matches!(
-                        entry.get("source").and_then(Value::as_str),
-                        Some("installed" | "marketplace")
-                    ) {
-                        if let Some(path) = entry.get_mut("path") {
-                            changed |= roots.string(path);
-                        }
+                    changed |= relocate_install_path(entry, &roots);
+                    if let Some(saved) = entry.get_mut("installedCopy") {
+                        changed |= relocate_install_path(saved, &roots);
                     }
                 }
             }
@@ -368,6 +364,13 @@ pub fn relocate(source: &Path, destination: &Path) -> Result<()> {
         })?;
     }
     Ok(())
+}
+
+fn relocate_install_path(entry: &mut Value, roots: &Roots) -> bool {
+    matches!(
+        entry.get("source").and_then(Value::as_str),
+        Some("installed" | "marketplace")
+    ) && entry.get_mut("path").is_some_and(|path| roots.string(path))
 }
 
 // Use the exact database spellings. An external parent can continue to cover

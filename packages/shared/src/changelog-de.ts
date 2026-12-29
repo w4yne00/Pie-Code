@@ -4,6 +4,7 @@ export const deEntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
     highlights: [
+      "Beim Upgrade bleiben selbst installierte Plugins erhalten. Sie können nach einem Neustart zur mitgelieferten Version wechseln. Der Dateimanager fragt für neue Dateizugriffe und externe Links getrennt um Erlaubnis.",
       "In neuen Sitzungen lassen sich Dateiversionen je Anfrage ansehen und speichern, auch nach Abschluss von Hintergrundaufgaben.",
       "Prüfen Sie den Speicherbedarf vor dem Löschen des Verlaufs. Originale und exportierte Kopien bleiben erhalten.",
     ],

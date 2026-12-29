@@ -4,6 +4,7 @@ export const ptBREntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
     highlights: [
+      "A atualização mantém os plugins instalados. Você pode escolher a versão integrada para a próxima inicialização. O gerenciador de arquivos solicita separadamente as novas permissões de leitura de arquivos e de abertura de links externos.",
       "Em novas sessões, visualize e salve versões por solicitação, inclusive as de tarefas em segundo plano.",
       "Confira o espaço usado antes de limpar o histórico. Os originais e as cópias exportadas serão mantidos.",
     ],

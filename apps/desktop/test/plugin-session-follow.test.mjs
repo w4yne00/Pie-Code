@@ -648,3 +648,49 @@ test("artifact queries fail closed across project moves, host restarts and plugi
   pending.resolve({ items: [] });
   await assert.rejects(unloaded, { code: "PLUGIN_UNLOADED" });
 });
+
+test("upgraded bundled File Manager asks for missing workspace read independently", async t => {
+  const id = "pi.file-manager";
+  const permissions = ["ui.view", "fs.read", "shell.openExternal"];
+  const dir = writeViewPlugin({ id, permissions, views: [CHANGES_VIEW], main: "module.exports = {}" });
+  const requests = [];
+  const opened = [];
+  let allowRead = false;
+  let workspace = dir;
+  let move = false;
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry, spawnProcess: forkPluginProcess,
+    getWorkspacePath: () => workspace,
+    fileManagerConsent: {
+      isBundled: path => path === dir,
+      confirm: async key => {
+        requests.push(key);
+        if (move) workspace = dirname(dir);
+        return key === "fs.read" && allowRead;
+      },
+    },
+    openExternal: async url => opened.push(url),
+  });
+  t.after(() => runtime.unload(id));
+  const list = () => runtime.invokePanelBridge(id, "fs.list", { path: "" });
+  await runtime.loadFromPath(dir, ["ui.view"]);
+  await assert.rejects(list(), { code: "PERMISSION_DENIED" });
+  assert.deepEqual(requests, ["fs.read"]);
+  allowRead = true;
+  await runtime.loadFromPath(dir, ["ui.view"]);
+  await list();
+  await assert.rejects(runtime.invokePanelBridge(id, "shell.openExternal", { url: "http://10.0.0.1" }),
+    { code: "PERMISSION_DENIED" });
+  await list();
+  assert.deepEqual(opened, []);
+  assert.deepEqual(requests, ["fs.read", "fs.read", "shell.openExternal"]);
+  await runtime.loadFromPath(dir, ["ui.view", "fs.read"]);
+  await list();
+  assert.equal(requests.length, 3);
+  move = true;
+  await runtime.loadFromPath(dir, ["ui.view"]);
+  await assert.rejects(list(), { code: "WORKSPACE_CHANGED" });
+  allowRead = false;
+  await assert.rejects(list(), { code: "PERMISSION_DENIED" });
+  assert.equal(requests.length, 5);
+});
