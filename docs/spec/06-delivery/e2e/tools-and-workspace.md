@@ -743,6 +743,60 @@ outside the worktree survive, while the orphaned worktree is reclaimed.
 - **Status**: Unit-covered (`work-panel.test.mjs`, `packaging-footprint.test.mjs`);
   full UI scenario Draft
 
+## E2E-059-intranet: Browser element reference qualification (Pie #127)
+
+**0.25.2 decision: retain Browser 1.0.0 and defer element references and
+opener-preserving login windows.** The Pie 0.25.0 baseline at
+`91de8ee30` and [upstream v0.25.2](https://github.com/vastsa/PI-Desktop/tree/b24bb2ab77b6e69bc15be2bae28c7218ed73fe8e/apps/desktop/resources/plugins/pi.browser)
+share the manifest and tool Git blobs (`6177577ed`, `19f596334`).
+The chrome differs (`fcb7f10d4` in Pie, `672ea2180` upstream). Pie lacks
+the upstream Select an element control and the [host-to-Composer file
+delivery path](https://github.com/vastsa/PI-Desktop/blob/b24bb2ab77b6e69bc15be2bae28c7218ed73fe8e/docs/adr/browser-element-pick-to-composer.md).
+A version match cannot qualify these features. Keep Pie's
+[deployment policy](../../../adr/browser-deployment-origins.md) and shared
+guest partition. No upstream code or permission change is included.
+
+**Reproduction.** Run from the candidate root with an existing Electron
+installation (set `E2E_DEPENDENCY_ROOT` to its absolute checkout path if
+shared). Both probes write `result.json` in the printed temporary directory.
+
+- `BROWSER_REQUIRE_PICKER=1 node scripts/e2e-browser-intranet.mjs` checks
+  entry availability only. Expected red on this baseline: no picker button.
+- `node scripts/e2e-browser-intranet.mjs` checks the deferred baseline and
+  isolation. A new control requires requalification. Also run
+  `node scripts/e2e-browser-local-file-access.mjs` for redirects,
+  subresources and TLS rejection.
+
+**Offline observations (macOS ARM64, hidden Electron, disposable profile,
+three loopback origins).** The real bundled chrome received state from a
+test bridge. In the production BrowserHost/BrowserPane guest, selecting
+the Chinese order label with the DOM Selection API and clicking the button
+changed its page text. The chrome invoked appearance, state, bounds and
+visibility only. No selected label appeared in those arguments. The absent
+picker prevented checking a Composer card, file bytes or an outgoing turn.
+The probe never opens a provider or runs the full workbench.
+
+The approved login popup request reached the intercepted URL handoff for A
+without creating a child. The denied popup produced no handoff. Actual
+routing to a preview or external browser depends on settings. The approved
+second origin loaded, the third origin's navigation was cancelled and its
+server saw zero requests. A and B retained independent DOM changes.
+Closing A destroyed its guest, both explicit and implicit reads failed,
+and B stayed usable. These checks do not establish separate cookie stores,
+SSO completion or isolation of pending attachments.
+
+**Before inclusion.** On the installed offline Kylin V10 SP1 (2403) ARM64
+DEB record base, candidate, package SHA-256 and network trace with a positive
+control. Use synthetic intranet credentials and a controlled model sink.
+Pick a nested element beside unrelated text, password and hidden fields,
+with URL query and fragment markers. Check the HTML card and scratch bytes,
+no turn before Send, one intended attachment on Send, no sensitive markers
+or sibling content, and removal before Send. Repeat with approved and denied
+frame origins, redirects and login popups. Verify opener ownership and
+cleanup. Switch sessions, navigate and close during selection and during
+file delivery. Reject stale results and check both drafts and scratch
+directories. Keep this gate open until those results are available.
+
 ## E2E-059: Embedded browser preview isolation and overlays
 
 - **Preconditions**: A local dev server is running; a URL or BrowserPreview artifact exists; HTML fixtures exist both inside and outside the workspace.
