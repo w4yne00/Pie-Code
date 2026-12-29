@@ -94,6 +94,14 @@ try {
       assert.equal(row.nextBuiltin, undefined);
       assert.equal(row.alternateVersion, builtin ? "1.0.0" : "2.0.0");
       assert.equal(row.installedCopy, undefined);
+      if (builtin && !next) {
+        await fixture(pkg, "3.0.0", ["ui.view", "fs.read"]);
+        await assert.rejects(host.call("plugins.installFromPath", {
+          path: pkg, grantedPermissions: ["ui.view"],
+        }), /PLUGIN_PERMISSION_DENIED/);
+        assert.equal((await current()).source, "builtin");
+        // The next boot loads the actual installed bytes and verifies v1 settings.
+      }
       await assert.rejects(host.call("plugins.selectCopy", { id, builtin: "true" }));
       await host.call("plugins.selectCopy", { id, builtin: !builtin });
       assert.equal((await current()).nextBuiltin, !builtin);
@@ -102,7 +110,7 @@ try {
       assert.equal((await current()).version, row.version);
     });
   }
-  console.log("PASS installed copy, upgrade, switches, restart, settings, scope and grants");
+  console.log("PASS installed copy, upgrade, rejected reinstall, switches, restart, settings, scope and grants");
 } finally {
   await rm(root, { recursive: true, force: true });
 }

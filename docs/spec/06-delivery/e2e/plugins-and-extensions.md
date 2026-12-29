@@ -1382,8 +1382,18 @@ release. Verify that the current original is unchanged.
 - **Expected**: The installed copy survives a newer bundle. Only the selected
   source runs after restart. The catalog offers strictly newer releases only.
 - **Offline coverage**: `node scripts/e2e-plugin-copy-choice.mjs` exercises real
-  host restarts and plugin settings. Desktop tests `market-browse-render` and
-  `plugin-session-follow` cover row rendering and simulated consent.
+  host restarts and plugin settings. `plugin-copy-choice-user-path.test.mjs`
+  clicks the actual installed row in hidden Electron with a controlled IPC
+  endpoint, including retry, cancellation and late catalog results.
+  `bundled-remote-file-manager.test.mjs` runs the shipped plugin child against
+  temporary files. Denied reads must never reach it. Allow links while reads
+  are denied, then reverse the decisions and check preview bytes and preferences.
+  `plugin-session-follow.test.mjs` exercises the SDK and session gates.
+- **Deferred to #118**: On offline Kylin ARM64 record the DEB hash, overlay an
+  actual previous profile, check settings, scope, switches and the compatibility
+  notice, click both directions across restarts, and exercise native read and
+  link prompts separately. Verify offline traffic and restore the old DEB and
+  matching backup. Local fixtures cannot establish these installed results.
 - **Specs linked**: `07-plugins/07-plugin-marketplace.md`, ADR 0104, ADR 0241
 - **Acceptance**: G (plugins), Quality
 - **Milestone**: M6+

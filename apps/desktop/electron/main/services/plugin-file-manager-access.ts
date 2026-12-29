@@ -35,6 +35,16 @@ export function fileManagerAccess(
   };
 }
 
+// The bundled plugin handles these messages itself, outside the SDK fs API.
+// Default new file operations to gated. Metadata and byte-only previews
+// need no workspace access, and links have their own destination and grant.
+export function fileManagerReadsWorkspace(channel: string): boolean {
+  return channel.startsWith("fm.") && ![
+    "fm.hello", "fm.workspace", "fm.prefs.get", "fm.prefs.set",
+    "fm.editors", "fm.office.preview", "fm.link.open",
+  ].includes(channel);
+}
+
 /** The OS browser owns DNS, so Main cannot pin a hostname after checking it. */
 export function isFileManagerDestination(url: string): boolean {
   const parsed = new URL(url);

@@ -2891,3 +2891,72 @@ fn detail_carries_readme_safety_notes_and_publisher() {
     );
     assert_eq!(detail.summary.publisher_id.as_deref(), Some("tioit-wang"));
 }
+
+#[test]
+fn reinstall_preserves_dormant_copy_on_failure_and_backs_it_up_on_success() {
+    let data = tempdir().unwrap();
+    let mut mgr = PluginManager::new(data.path(), MarketChannel::Official, None);
+    let id = "pi.saved";
+    let ship = data.path().join("ship");
+    let pkg = data.path().join("package");
+    let manifest = |version: &str| {
+        json!({
+            "schemaVersion": 1, "id":id, "name":"Saved", "version":version,
+            "main":"main.js", "permissions":["ui.view"]
+        })
+    };
+    write_plugin(&pkg, manifest("1.0.0"), &[("marker", "original")]);
+    mgr.install_from_path(pkg.to_str().unwrap(), InstallOptions::default())
+        .unwrap();
+    write_plugin(&ship.join(id), manifest("2.0.0"), &[("marker", "bundle")]);
+    mgr.sync_builtin(Some(&ship)).unwrap();
+    mgr.select_copy(id, true).unwrap();
+    mgr.sync_builtin(Some(&ship)).unwrap();
+    let marker = mgr.installed_dir(id).join("marker");
+    let older = data
+        .path()
+        .join("plugins/cache/backup")
+        .join(id)
+        .join("1.0.0");
+    fs::create_dir_all(&older).unwrap();
+    fs::write(older.join("marker"), "earlier backup").unwrap();
+    write_plugin(&pkg, manifest("3.0.0"), &[("marker", "new")]);
+    let denied = InstallOptions {
+        granted_permissions: Some(vec![]),
+        ..Default::default()
+    };
+    assert!(mgr
+        .install_from_path(pkg.to_str().unwrap(), denied)
+        .is_err());
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "original");
+    let registry = mgr.registry_path();
+    let saved = registry.with_extension("saved");
+    fs::rename(&registry, &saved).unwrap();
+    fs::create_dir(&registry).unwrap();
+    assert!(mgr
+        .install_from_path(pkg.to_str().unwrap(), InstallOptions::default())
+        .is_err());
+    assert_eq!(mgr.get(id).unwrap().source, "builtin");
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "original");
+    fs::remove_dir(&registry).unwrap();
+    fs::rename(saved, registry).unwrap();
+    mgr.install_from_path(pkg.to_str().unwrap(), InstallOptions::default())
+        .unwrap();
+    assert_eq!(fs::read_to_string(marker).unwrap(), "new");
+    assert_eq!(
+        fs::read_to_string(older.join("marker")).unwrap(),
+        "earlier backup"
+    );
+    assert!(
+        fs::read_dir(data.path().join("plugins/cache/backup").join(id))
+            .unwrap()
+            .flatten()
+            .any(|entry| fs::read_to_string(entry.path().join("marker"))
+                .as_deref()
+                .ok()
+                == Some("original"))
+    );
+    mgr.reload_from_disk().unwrap();
+    mgr.sync_builtin(Some(&ship)).unwrap();
+    assert_eq!(mgr.get(id).unwrap().version, "3.0.0");
+}

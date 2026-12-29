@@ -60,10 +60,14 @@ to the chosen grants/options. Marketplace downloads reuse this installer.
 
 An existing id with a different version is reported as an upgrade; local
 installation does not itself require that version to be newer. Marketplace
-selection performs version comparison separately. Existing-version code is
-copied to `plugins/cache/backup/<id>/<version>` before replacement. Backup
-creation is not a promise of transactional rollback after every later I/O or
-runtime-load failure; do not advertise guaranteed automatic rollback.
+selection performs version comparison separately. Validate grants and the
+filtered package before moving managed code. During replacement move the
+managed directory, including a dormant installed copy, into
+`plugins/cache/backup/<id>/<version>`. Use a unique copy name if that path is
+occupied or the version has no usable name. Keep existing backups intact.
+On a failed swap or registry write restore the old directory and registry
+row. Surface rollback errors. This does not guarantee recovery across process
+termination, additional I/O failures or a later runtime-load failure.
 
 Upgrades retain the plugin id and private data. Added permissions require
 review; automatic update must not silently expand them. Refer to

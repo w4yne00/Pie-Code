@@ -132,7 +132,7 @@ import {
 } from "./plugin-renderer-extension";
 import { DevPluginWatcher, type DevPluginWatcherDeps } from "./plugin-watcher";
 import { parseAllowedExternalUrl } from "./safe-open-external";
-import { fileManagerAccess, isFileManagerDestination, type FileManagerPermission } from "./services/plugin-file-manager-access";
+import { fileManagerAccess, fileManagerReadsWorkspace, isFileManagerDestination, type FileManagerPermission } from "./services/plugin-file-manager-access";
 import type { PluginAppearance } from "../shared/plugin-panel-chrome";
 import type { McpControlController, McpControlInvokeInput } from "./mcp-control";
 import {
@@ -2645,8 +2645,10 @@ export class PluginRuntime {
         PLUGIN_PANEL_TIMEOUT_MS,
       );
     }
-    const readConsent = this.requestWorkspaceRead(loaded, channel);
+    const customRead = loaded.requestAccess && fileManagerReadsWorkspace(channel);
+    const readConsent = this.requestWorkspaceRead(loaded, channel, customRead);
     if (readConsent) await readConsent;
+    if (customRead) this.assertPermission(loaded, "fs.read");
     const api = this.hostApi(loaded);
     switch (channel) {
       case "ui.showToast":
@@ -5147,11 +5149,11 @@ export class PluginRuntime {
     }
   }
 
-  private requestWorkspaceRead(loaded: LoadedPlugin, channel: string) {
+  private requestWorkspaceRead(loaded: LoadedPlugin, channel: string, customRead = false) {
     if (!loaded.requestAccess || loaded.permissions.has("fs.read") ||
-        !["fs.readText", "fs.stat", "fs.readRange", "fs.registerDropped", "fs.readPreview",
+        (!customRead && !["fs.readText", "fs.stat", "fs.readRange", "fs.registerDropped", "fs.readPreview",
           "fs.openDefault", "fs.openInBrowser", "fs.reveal", "fs.glob", "fs.list",
-          "fs.requestDirectory"].includes(channel)) return;
+          "fs.requestDirectory"].includes(channel))) return;
     const rule = loaded.fsPolicy.read ?? { root: "workspace", scope: [] };
     const root = this.fsRoot(loaded, rule);
     return this.requestFileManagerAccess(loaded, "fs.read", () => {

@@ -387,13 +387,23 @@ impl PluginManager {
     }
 
     pub(crate) fn upsert_summary(&mut self, summary: PluginSummary) -> Result<PluginSummary> {
-        self.runtime.retain(|p| p.id != summary.id);
+        let previous = self
+            .runtime
+            .iter()
+            .position(|p| p.id == summary.id)
+            .map(|index| (index, self.runtime.remove(index)));
         // The row is stored as the author wrote it and localized on the way
         // out, so every reader of this summary gets the same treatment as
         // `list()` and `get()`.
         let response = summary.localized(&self.locale);
         self.runtime.push(summary);
-        self.save()?;
+        if let Err(error) = self.save() {
+            self.runtime.pop();
+            if let Some((index, row)) = previous {
+                self.runtime.insert(index, row);
+            }
+            return Err(error);
+        }
         Ok(response)
     }
 

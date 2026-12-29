@@ -12,7 +12,10 @@ The active row retains its old shape with optional fields. A bundled row can
 hold a dormant installed record which stays inside Host Core. Project scope,
 enablement and settings follow the ID. A different filesystem policy cannot
 inherit file grants during a switch. Revocations also apply to the dormant
-copy. Temporary File Manager consent belongs to the loaded plugin.
+copy. Temporary File Manager consent belongs to the loaded plugin. The
+bundled view uses custom messages for local files, so Main checks workspace
+read consent before dispatch as well as at the SDK boundary. This leaves the
+vendored plugin unchanged and keeps unrelated plugins on their existing API.
 
 This costs a restart and shared settings can still have incompatible meanings
 between releases. Switch back through Installed to recover the previous code.

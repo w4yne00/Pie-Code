@@ -799,7 +799,7 @@ export function usePluginsPage() {
       if (!rowBusy.begin(id)) return;
       try {
         await api.selectPluginCopy(id, builtin);
-        await refreshPlugins();
+        await refreshPlugins({ afterMutation: true });
       } finally {
         rowBusy.end(id);
       }

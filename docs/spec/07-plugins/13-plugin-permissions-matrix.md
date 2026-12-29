@@ -73,10 +73,16 @@ grant for <permission>`). Auto-update skips any update that adds permissions (§
 Pie bundled File Manager asks independently for session file metadata,
 historical bytes and approved external links on first use per load. An existing
 workspace read grant remains valid within its scope. A missing declared
-`fs.read` needs its own approval before host-mediated reads. Denial blocks
-that capability for the load. Consent never changes the saved grant list or
-bypasses the root, path, session or destination checks. This gateway does
-not mediate the plugin's own local Node filesystem operations (ADR 0241).
+`fs.read` needs its own approval before SDK reads and before Main forwards
+workspace operations from the floating or docked File Manager to the plugin
+process. This covers `fm.list`, `fm.read`, search, SQLite, Git and watchers.
+New `fm.*` operations default to this gate. Startup metadata, preferences,
+editor discovery, previews of already supplied Office bytes and the separately
+gated `fm.link.open` remain independent.
+
+Denial prevents dispatch for the load. Consent never changes the saved grant
+list or bypasses root, path, session or destination checks. The dispatch gate
+does not sandbox arbitrary Node filesystem calls (ADR 0241).
 
 ## 2A. A permission is the switch; the manifest carries the range
 
