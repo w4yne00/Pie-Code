@@ -2818,7 +2818,11 @@ export class PluginRuntime {
               ...(context?.fileManagerWorkspace !== undefined ? { workspace: context.fileManagerWorkspace } : {}),
             },
           },
-          PLUGIN_PANEL_TIMEOUT_MS,
+          // These calls can await a 90s completion. Let the plugin report
+          // the classified failure before the outer panel deadline expires.
+          pluginId === "pi.official-enhancements" &&
+            ["enhancements.testModel", "enhancements.enhance", "memory.save"].includes(channel)
+            ? PLUGIN_TOOL_TIMEOUT_MS : PLUGIN_PANEL_TIMEOUT_MS,
         );
     }
   }

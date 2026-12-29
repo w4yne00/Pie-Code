@@ -324,6 +324,39 @@ function tokens(text) {
   return [...found].slice(0, 64);
 }
 
+function overview(entries, context, settings) {
+  const visible = visibleEntries(entries, context).filter(isActive);
+  const sections = [];
+  for (const scope of SCOPES) {
+    if (!settings[`${scope}Enabled`]) continue;
+    const ordered = visible.filter((entry) => entry.scope === scope).sort((left, right) =>
+      Number(right.source === "manual") - Number(left.source === "manual")
+      || right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id));
+    const facts = [];
+    const topics = new Set();
+    let remaining = scope === "user" ? 680 : 1360;
+    let indexBytes = 380;
+    for (const entry of ordered) {
+      const fact = `- ${entry.title ? `${entry.title}: ` : ""}${entry.content}`;
+      const size = Buffer.byteLength(fact) + 1;
+      if (size <= remaining) {
+        facts.push(fact);
+        remaining -= size;
+      } else {
+        const topic = entry.title || Array.from(entry.content.split("\n", 1)[0]).slice(0, 48).join("");
+        const bytes = Buffer.byteLength(topic) + 2;
+        if (topic && !topics.has(topic) && bytes <= indexBytes) {
+          topics.add(topic);
+          indexBytes -= bytes;
+        }
+      }
+    }
+    if (topics.size) facts.push(`More topics (recall): ${[...topics].join(", ")}`);
+    if (facts.length) sections.push([`${scope} memory:`, ...facts].join("\n"));
+  }
+  return sections.join("\n");
+}
+
 function recall(entries, context, settings, args) {
   const scope = args.scope ?? "all";
   if (scope !== "all") {
@@ -371,5 +404,5 @@ function recall(entries, context, settings, args) {
 module.exports = {
   SCOPES, LIMITS, LIMIT_KEYS, MIN_LIMITS, DEFAULT_LIMITS, DEFAULTS, fail, fields, settingsPatch, settingsFrom,
   limitsFrom, limitsFor, maxStoredEntries, contentText, scopeOwner, visibleEntries, publicEntry, sameContext,
-  isActive, validateDocument, recall, normalizeProjectPath, projectOwner,
+  isActive, validateDocument, overview, recall, normalizeProjectPath, projectOwner,
 };

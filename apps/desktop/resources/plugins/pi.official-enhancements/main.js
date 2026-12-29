@@ -138,12 +138,10 @@ async function compactMemoryLevel({ scope, targetTotalLength, maxEntries, entrie
     throw Object.assign(new Error("Nothing to compact."), { code: "MEMORY_COMPACTION_INVALID" });
   }
   const models = await listModels();
-  // The model the memory page pins, then the plugin's usual chain: the
-  // conversation's own model, the one the last session used, whatever is enabled.
-  // A pinned model that is disabled or gone falls through instead of failing.
+  // A missing pin must never redirect memory to another model.
   const resolved = await resolveCompletionModel(models, modelKey ?? "");
   if (!resolved.modelKey) {
-    throw Object.assign(new Error("No model is available to compact memory."), { code: "MEMORY_COMPACTION_FAILED" });
+    throw await intranetModelError("MEMORY_COMPACTION_FAILED");
   }
   await beforeRequest();
   if (!takeCompletionSlot("memory", MEMORY_COMPACTIONS_PER_MINUTE)) {
@@ -151,7 +149,7 @@ async function compactMemoryLevel({ scope, targetTotalLength, maxEntries, entrie
   }
   let result;
   try {
-    result = await pi.agent.complete({
+    result = await completeIntranet({
       modelKey: resolved.modelKey,
       // Compaction is mechanical rewriting: it must not spend a reasoning budget
       // the user's own work may need a moment later.
@@ -498,7 +496,7 @@ function stripWrapping(text) {
 /**
  * The model one capability runs on.
  *
- * In order: the model the user pinned for this capability, the model the call
+ * An explicit pin is exclusive. Without a pin, try the model the call
  * itself named (`liveKey`, e.g. the Composer's own model), the model the open
  * conversation answers with, the model the last conversation selected, and
  * finally whatever is enabled so a fresh profile still works. There is no
@@ -514,32 +512,9 @@ async function resolveCompletionModel(models, configuredKey, liveKey = "", sessi
   const sessionModelKey = sessionSnapshot ? asString(sessionSnapshot.modelKey, "") : await readSessionModelKey();
   rememberSessionModel(sessionModelKey, available);
   const requested = asString(configuredKey, "");
-  if (requested && has(requested)) {
-    return { modelKey: requested, source: "specified", fellBack: false, sessionModelKey };
-  }
-  const live = asString(liveKey, "");
-  if (live && has(live)) {
-    return { modelKey: live, source: "session", fellBack: Boolean(requested), sessionModelKey };
-  }
-  if (has(sessionModelKey)) {
-    return {
-      modelKey: sessionModelKey,
-      source: "session",
-      fellBack: Boolean(requested),
-      sessionModelKey,
-    };
-  }
-  const recent = asString(sessionSnapshot ? sessionSnapshot.recentModelKey : cachedSettings?.recentModelKey, "");
-  if (recent && has(recent)) {
-    return { modelKey: recent, source: "recent", fellBack: Boolean(requested), sessionModelKey };
-  }
-  const fallback = available[0];
-  return {
-    modelKey: fallback?.key ?? "",
-    source: fallback ? "available" : "none",
-    fellBack: Boolean(requested),
-    sessionModelKey,
-  };
+  if (requested) return { modelKey: has(requested) ? requested : "" };
+  const recent = sessionSnapshot ? sessionSnapshot.recentModelKey : cachedSettings?.recentModelKey;
+  return { modelKey: [liveKey, sessionModelKey, recent].find(has) ?? available[0]?.key ?? "" };
 }
 
 /**
@@ -795,7 +770,7 @@ async function generateTurnSuggestion(payload, replaceRequestId) {
     return { shown: false, reason: "rate-limited" };
   }
   const model = models.find((entry) => entry.key === resolved.modelKey);
-  const result = await pi.agent.complete({
+  const result = await completeIntranet({
     modelKey: resolved.modelKey,
     system: suggestionInstruction(settings.predictionPrompt, count),
     thinkingLevel: pickThinkingLevel(settings.predictionThinkingLevel, model),
@@ -859,6 +834,28 @@ async function onRegenerate(payload) {
  * Prompt enhancement
  * ------------------------------------------------------------------ */
 
+async function intranetModelError(code = "ENHANCEMENT_NO_MODEL") {
+  const { locale } = await pluginAppearance();
+  return Object.assign(new Error(isChinese(locale)
+    ? "没有可用的内网模型。请检查模型设置和内网连接。"
+    : "No intranet model is available. Check model settings and the intranet connection."), { code });
+}
+
+function isUnavailable(error) {
+  return ["INTRANET_MODEL_REQUIRED", "NETWORK_ERROR", "TIMEOUT", "HOST_UNAVAILABLE"].includes(error?.code);
+}
+
+async function completeIntranet(request) {
+  try {
+    return await pi.agent.complete(request);
+  } catch (error) {
+    if (isUnavailable(error)) {
+      throw await intranetModelError(error.code);
+    }
+    throw error;
+  }
+}
+
 async function enhancementDisabledError() {
   const { locale } = await pluginAppearance();
   return Object.assign(new Error(isChinese(locale)
@@ -880,17 +877,16 @@ async function enhanceText(text, modelKeyFromHost) {
 
   const models = await listModels();
   if (!isCurrent("promptEnhancementEnabled", revision)) throw await enhancementDisabledError();
-  // The pinned model, then the model the Composer named, then the session's own
-  // — the same chain the panel's picker describes.
+  // An explicit pin takes precedence over the Composer and session models.
   const resolved = await resolveCompletionModel(models, settings.enhancementModelKey, modelKeyFromHost);
   if (!isCurrent("promptEnhancementEnabled", revision)) throw await enhancementDisabledError();
   const modelKey = resolved.modelKey;
   if (!modelKey) {
-    throw Object.assign(new Error("no model is available"), { code: "ENHANCEMENT_NO_MODEL" });
+    throw await intranetModelError();
   }
 
   const model = models.find((entry) => entry.key === modelKey);
-  const result = await pi.agent.complete({
+  const result = await completeIntranet({
     modelKey,
     system: settings.enhancementPrompt,
     thinkingLevel: pickThinkingLevel(settings.enhancementThinkingLevel, model),
@@ -997,7 +993,7 @@ async function generateSessionTitle(payload) {
       return { updated: false, reason: "rate-limited" };
     }
     const model = models.find((entry) => entry.key === resolved.modelKey);
-    const result = await pi.agent.complete({
+    const result = await completeIntranet({
       modelKey: resolved.modelKey,
       system: settings.titlePrompt,
       thinkingLevel: pickThinkingLevel(settings.titleThinkingLevel, model),
@@ -1167,11 +1163,11 @@ const PANEL_CHANNELS = {
     if (!isCurrent("promptEnhancementEnabled", revision)) throw await enhancementDisabledError();
     const modelKey = resolved.modelKey;
     if (!modelKey) {
-      throw Object.assign(new Error("no model is available"), { code: "ENHANCEMENT_NO_MODEL" });
+      throw await intranetModelError();
     }
     const model = models.find((entry) => entry.key === modelKey);
     const started = Date.now();
-    const result = await pi.agent.complete({
+    const result = await completeIntranet({
       modelKey,
       system: "Reply with the single word: ok",
       thinkingLevel: pickThinkingLevel(
@@ -1202,7 +1198,8 @@ async function onPanelInvoke(channel, payload) {
   } catch (error) {
     return {
       ok: false,
-      code: error?.code ?? "ENHANCEMENTS_FAILED",
+      code: channel === "enhancements.testModel" && isUnavailable(error)
+        ? "ENHANCEMENT_NO_MODEL" : error?.code ?? "ENHANCEMENTS_FAILED",
       message: String(error?.message ?? error),
     };
   }
@@ -1335,4 +1332,13 @@ module.exports = {
   onUnload,
   onPanelInvoke,
   onComposerTransform,
+  async onModelContext({ sessionId, modelKey }, { signal }) {
+    const service = memoryService;
+    if (!registered || !memoryToolAvailable || !service || !modelKey || signal.aborted) return;
+    if (!(await service.settings()).aiReadEnabled || signal.aborted) return;
+    // Only the exact conversation model may receive an overview. Never fall back.
+    if (!(await listModels()).some((model) => model?.key === modelKey) || signal.aborted) return;
+    const text = await service.overview({ sessionId, signal });
+    if (text && service === memoryService && registered && memoryToolAvailable && !signal.aborted) return { text };
+  },
 };
