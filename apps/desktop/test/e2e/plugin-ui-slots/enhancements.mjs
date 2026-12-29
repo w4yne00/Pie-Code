@@ -74,10 +74,16 @@ export function enhancementsScenario(dataDir, memoryEnabled) {
       const created = await control.tool("pi_session_create", { title, projectPath: project, mode: "agent" });
       return created.session?.id ?? created.id;
     };
-    // The renderer also selects the newly created session asynchronously.
-    const other = await create("Other session");
     const first = await create("Enhancements");
-    const select = (sessionId) => renderer.run((id) => window.__PI_DESKTOP__.selectSession(id), sessionId);
+    const select = async (sessionId) => {
+      await renderer.run((id) => window.__PI_DESKTOP__.selectSession(id), sessionId);
+      // Selection is published to plugins from a renderer effect after commit.
+      await renderer.until((id) => !document.querySelector(".app-shell.is-booting") &&
+        [...document.querySelectorAll("[data-sidebar-session-row]")].some((row) =>
+          row.dataset.sidebarSessionRow === id &&
+          (row.getAttribute("aria-current") === "page" || row.classList.contains("active"))),
+      sessionId, "selected session row");
+    };
     const waitForLine = (text) =>
       renderer.until((expected) => document.querySelector(".composer-suggestion-text")?.textContent === expected, text, text);
     const slot = '[data-pi-slot="composerControl"][data-pi-plugin="pi.official-enhancements"]';
@@ -131,6 +137,8 @@ export function enhancementsScenario(dataDir, memoryEnabled) {
     await waitForLine("Review 1");
     await renderer.click(`${slot} button[aria-keyshortcuts="ArrowDown"]`);
     await waitForLine("Test 1");
+    // Creating a session can also select it. Keep that event out of the first turn.
+    const other = await create("Other session");
     await select(other);
     await renderer.until(() => !document.querySelector(".composer-suggestion-text"), null, "no cross-session line");
     await select(first);
