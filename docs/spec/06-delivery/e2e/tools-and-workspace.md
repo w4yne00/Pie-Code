@@ -745,6 +745,27 @@ outside the worktree survive, while the orphaned worktree is reclaimed.
 
 ## E2E-059-intranet: Browser element reference qualification (Pie #127)
 
+- **Preconditions**: Use a disposable profile, bundled Browser 1.0.0, two
+  sessions, two approved loopback origins and one denied origin. Keep the
+  upstream control separate from Pie.
+- **Steps**:
+  1. Open the sample order in A, check for the picker and inspect the
+     toolbar calls after selecting text and clicking the order.
+  2. Exercise approved and denied login links and cross-origin navigation.
+     Switch to B, return to A, close A and read both targets again.
+  3. Compare the separate upstream pick, cancellation and submission
+     controls below. Record each inclusion decision and outstanding gate.
+- **Expected**: The probe reports the missing picker. Pie routes only the
+  approved login URL to A and blocks the denied origin. Closing A invalidates its
+  page while B remains usable. A detected picker requires fresh delivery
+  and isolation checks before inclusion.
+- **Specs linked**: [Browser API](../../07-plugins/03-plugin-api.md),
+  [offline upgrade](../kylin-arm64-upgrade-0252.md).
+- **Acceptance criterion**: C (sessions and streaming chat), E (tools and permissions).
+- **Milestone**: M6+ (Pie 0.25.2).
+- **Status**: Partially automated. Pie loopback probes cover entry and
+  isolation. Installed Kylin acceptance remains open under #118.
+
 **0.25.2 decision: retain Browser 1.0.0 and defer element references and
 opener-preserving login windows.** The Pie 0.25.0 baseline at
 `91de8ee30` and [upstream v0.25.2](https://github.com/vastsa/PI-Desktop/tree/b24bb2ab77b6e69bc15be2bae28c7218ed73fe8e/apps/desktop/resources/plugins/pi.browser)
@@ -822,12 +843,15 @@ implementation was installed in Pie.
    The harness extracted the request and foreground agent content/attachment
    expressions from `queue-slice.ts` and `agent-ipc.ts` and supplied draft
    state and an API adapter. A loopback HTTP receiver observed no request
-   before submit and one per submission. In both projections each session
-   sent the instruction plus one `@<session scratch HTML path>` and an empty
-   `attachments` array. Removing the chip left only the instruction. HTML
-   and ordinary values were absent from these requests. A subsequent file
-   read can still expose them. This exercises construction only. The editor,
-   full store, sidecar, provider and later tool reads were outside the run.
+   before submit and one per submission. For the first two requests, one
+   per session, both projections contained the instruction, one
+   `@<session scratch HTML path>` and an empty `attachments` array. The third
+   request used a simulated draft with the reference already removed.
+   Only the instruction remained. The test did not exercise deletion in
+   the editor. All three requests omitted the HTML and ordinary input values.
+   A subsequent file read can still expose them. This exercises construction
+   only. The editor, full store, sidecar, provider and later tool reads
+   were outside the run.
 
 Control evidence SHA-256 (exact run, including generated paths and ports):
 
@@ -848,9 +872,15 @@ Keep each deferred capability out until its gate passes.
 | Origin and lifecycle isolation | Retain Pie navigation policy. Defer picker-specific qualification. | Exercise approved and denied frames, redirects and navigation during selection. Switch and close before and after file grant. Inspect both drafts and scratch directories for stale results. |
 
 For #118 use the same inspected offline Kylin V10 SP1 (2403) ARM64 DEB on
-clean and disposable upgraded profiles. Record base and candidate SHAs,
-DEB SHA-256, environment, network trace with a positive control, results
-and rollback evidence. Neither macOS run qualifies the installed release.
+clean and disposable upgraded profiles. Follow the
+[0.25.0 inventory](../kylin-arm64-upgrade-0252.md#prepare-while-still-on-0-25-0)
+and [overlay checks](../kylin-arm64-upgrade-0252.md#overlay-and-interruption).
+After upgrade and restart, verify that user-installed plugin copies,
+versions, settings and existing project grants and denials are preserved.
+Check that any additional permission requires separate consent.
+Record base and candidate SHAs, DEB SHA-256, environment, network trace
+with a positive control, results and rollback evidence. Neither macOS run
+qualifies the installed release.
 
 ## E2E-059: Embedded browser preview isolation and overlays
 
