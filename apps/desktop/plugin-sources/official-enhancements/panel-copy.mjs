@@ -25,4 +25,29 @@ for (const [before, after] of changes) {
   if (parts.length !== 2) throw new Error("Review panel copy before updating: " + before);
   updated = parts.join(encode(after));
 }
+
+// React selects show the first option when the stored key has no match.
+// Keep the missing key visible without adding it to the eligible models.
+function replaceOnce(before, after) {
+  if (updated.split(after).length === 2) return;
+  const parts = updated.split(before);
+  if (parts.length !== 2) throw new Error("Review panel selector before updating: " + before);
+  updated = parts.join(after);
+}
+for (const [model, hint, label] of [
+  ["Compaction model", "Enable an intranet model in Settings and check the connection.", "Unavailable"],
+  ["压缩模型", "请在设置中启用内网模型并检查连接。", "不可用"],
+]) {
+  for (const field of ["compactionModel:" + encode(model), "noModels:" + encode(hint)]) {
+    replaceOnce(field, field + ",modelUnavailable:" + encode(label));
+  }
+}
+replaceOnce("disabled:u||!t.length,onChange:v=>f({modelKey:",
+  "disabled:u||(!t.length&&!o),onChange:v=>f({modelKey:");
+replaceOnce('value:""},i),t.map(v=>y.default.createElement("option"',
+  'value:""},i),o&&!p?y.default.createElement("option",{value:o,disabled:true},l.modelUnavailable," · ",o):null,t.map(v=>y.default.createElement("option"');
+replaceOnce("disabled:j||!Wa.length,value:F.compactionModelKey",
+  "disabled:j||(!Wa.length&&!F.compactionModelKey),value:F.compactionModelKey");
+replaceOnce("o.compactionModelFollow),Wa.map(",
+  'o.compactionModelFollow),F.compactionModelKey&&!Wa.some(E=>E.key===F.compactionModelKey)?b.default.createElement("option",{value:F.compactionModelKey,disabled:true},o.modelUnavailable," · ",F.compactionModelKey):null,Wa.map(');
 if (original !== updated) await writeFile(panel, updated);

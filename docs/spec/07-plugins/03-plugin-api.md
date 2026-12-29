@@ -1703,7 +1703,9 @@ withdrawn grant, disabled recall, timeout or different result drops the
 overview for the remainder of this turn, even if the user switches back.
 Other plugins retain their existing frozen contributions across model changes.
 An explicit model selection for any enhancement is exclusive. An unavailable
-selection blocks that operation. Without a pin the existing selection order
+selection blocks that operation. The panel shows the unavailable key for
+titles, suggestions, prompt enhancement and memory compaction. Users can
+replace it or clear it even with no models enabled. Without a pin the existing selection order
 applies. Manual enhancement and model tests give localized intranet guidance.
 Only this plugin's model test, draft enhancement and memory save channels
 allow 110 seconds for the 90-second completion and error handling.

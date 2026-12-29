@@ -11,6 +11,8 @@
 - Allow a bounded memory overview for the configured intranet conversation
   model after granting model context access and enabling AI recall. Existing
   settings and proposals are retained. AI writes remain independently controlled.
+- Show unavailable model keys in all four selectors. Users can choose
+  another model or clear the selection even when the list is empty.
 - Explain how to check intranet model availability in English and Chinese.
   Stop using a turn's overview after a model change or revoked access.
   Never substitute another model for a missing explicit selection.

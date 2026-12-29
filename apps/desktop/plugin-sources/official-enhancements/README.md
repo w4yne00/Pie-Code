@@ -59,5 +59,7 @@ proposal review, storage and lossless compaction. Retain the Pie title
 normalizer and trusted extension. Do not import upstream session cache keys
 or replace the reviewed panel. After the base panel build, run
 `node apps/desktop/plugin-sources/official-enhancements/panel-copy.mjs`
-from the repository root for the localized recall and intranet hints.
+from the repository root for the localized recall and intranet hints and the
+missing-model options. The script checks the generated selectors against
+the reviewed panel and can be applied again without changing the output.
 Rollback restores the previous bundle with its matching profile backup.

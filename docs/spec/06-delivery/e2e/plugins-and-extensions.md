@@ -3985,6 +3985,10 @@ registry-only installation and credential isolation.
   intranet model only. Disable recall and repeat on a new turn. With AI
   writes off, reject a save and compare memory bytes. Remove the model,
   try enhancement and verify the intranet hint without a draft request.
+  Open the settings panel with B unavailable and A enabled. For suggestions,
+  enhancement, titles and compaction, check that B is marked unavailable.
+  Select follow or A and reopen to verify each saved choice. Remove all
+  models and verify the unavailable pin can still be cleared.
   Verify revoked grants stay revoked after restart and public or redirected
   endpoints cannot receive enhancements. Turn off prompt enhancement during
   model resolution and verify no completion starts. The default instruction
@@ -3994,6 +3998,7 @@ registry-only installation and credential isolation.
   recall and slot journey, repeat with `--memory-off` to verify exclusion),
   `apps/desktop/test/bundled-official-enhancements.test.mjs`
   (process lifecycle and compaction),
+  `scripts/e2e-enhancements-panel.cjs` (hidden Electron with built preload),
   `node --test scripts/e2e-official-enhancements.mjs` (bundled upgrade,
   two loopback receivers, same-turn switch, retry, revocation, missing pins
   and a refused model connection),

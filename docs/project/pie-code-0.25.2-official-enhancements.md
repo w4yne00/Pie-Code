@@ -17,6 +17,7 @@ The connection refusal exercises the real retry budget and takes about a minute.
 git rev-parse HEAD origin/main
 node --test apps/desktop/test/plugin-turn-observation-context.test.mjs apps/desktop/test/plugin-complete.test.mjs apps/desktop/test/bundled-official-enhancements.test.mjs apps/desktop/test/official-enhancements-*.test.mjs apps/desktop/test/plugin-panel-invoker.test.mjs apps/desktop/test/plugin-runtime-risk.test.mjs
 node --test scripts/e2e-official-enhancements.mjs
+HOME="$(mktemp -d)" apps/desktop/node_modules/.bin/electron scripts/e2e-enhancements-panel.cjs
 node scripts/e2e-plugin-ui-slots.mjs --enhancements
 node scripts/e2e-plugin-ui-slots.mjs --enhancements --memory-off
 ```
@@ -35,6 +36,7 @@ runs suppress window activation and use a loopback Chat Completions fixture.
 | Bundled upgrade | The upgrade harness extracts 0.14.1 from Git, runs its real plugin process, writes settings and memory, then restarts Rust registration on 0.15.0. It checks builtin source, path, version, settings, prior title revocation, no automatic new grant and persistence after explicit consent. |
 | Title and suggestions | The restored settings direct title generation to receiver A and grouped suggestions to B. The host receives the generated title and candidates. The Electron scenario checks session switching, regeneration and draft-only acceptance. |
 | Rewrite and model test | Both reach B. The Composer gets the rewritten draft. A missing pin with A still available causes no request. Closing B gives a localized intranet hint without redirecting to A. The settings test also checks Chinese copy with an empty model list. |
+| Settings panel | With B missing, the old suggestion selector displayed follow despite the saved B key. Hidden Electron runs the bundled React panel, built preload and plugin handlers with fixture host APIs. All four selectors identify B, save follow or A, and restore the choice on reload. With no models, clearing B still works. |
 | Compaction | The memory marker reaches A only in the requested compaction input. A missing compaction pin refuses the write without sending it to B or A. |
 | Model context | The initial A request and A retry contain the tagged marker. B and the return to A omit it. Revocation, regrant within the turn and recall disablement omit it. Separate tests cover pending capture, unknown keys, changed text, other projects and unchanged third-party snapshot behavior. |
 | Write disabled | The memory test observes real file operations with a positive control. User and project AI creates, updates and deletions are refused at capacity. No proposal, temporary write, replacement, deletion or compaction occurs. Explicit manual management remains available. |
