@@ -4183,7 +4183,15 @@ Electron and real-host lifecycle verification remain manual/CI coverage.
 
 Load the actual bundled plugin in an isolated workspace. Create a file and Unicode directory, rename and move the file; verify disk entries and response metadata. Invalid create/rename names fail before writing, and duplicate destinations are refused. Coverage: apps/desktop/test/file-manager-mutations.test.mjs. Existing Electron directory-location path also passes.
 
-## E2E-KYLIN-log-viewer
+## E2E-KYLIN-log-viewer: Offline package and selected-file qualification
+
+- **Preconditions**: Use disposable clean and upgraded profiles with synthetic logs and a known self-installed fixture.
+- **Steps**: Follow the applicable package checks below.
+- **Expected**: The held build is absent and user state survives. A future approved build reads only authorized files.
+- **Specs linked**: [Log Viewer qualification](../kylin-log-viewer.md)
+- **Acceptance criterion**: G, Quality
+- **Milestone**: M6+
+- **Status**: Partially automated
 
 For the [deferred viewer](../kylin-log-viewer.md), inspect the ARM64 DEB
 with scripts/check-linux-deb.mjs and verify a clean offline installation
