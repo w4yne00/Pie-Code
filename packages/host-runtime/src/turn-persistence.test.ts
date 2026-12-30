@@ -66,4 +66,34 @@ describe("TurnPersistence", () => {
     expect(calls).toBe(2);
     expect(logs).toEqual(["transcript append failed"]);
   });
+
+  it("confirms a steering delivery only when the Host inserts its exact message id", async () => {
+    const logs: string[] = [];
+    const persistence = new TurnPersistence({
+      getHost: () => ({
+        async call<T>(_method: string, params: { message: UiMessage }): Promise<T> {
+          return { insertedUserMessageId: params.message.id === "steer" ? "remapped" : params.message.id } as T;
+        },
+      }),
+      log: (_level, message) => logs.push(message),
+    });
+    const steering = { ...row("steer"), role: "user" as const, steering: true };
+    expect(await persistence.append({ sessionId: "s", message: steering }, { duplicateIsSuccess: false })).toBe(false);
+    expect(logs).toEqual(["transcript append did not insert steering message"]);
+    expect(persistence.hasPendingMessage("s", "steer")).toBe(false);
+  });
+
+  it("does not treat a duplicate steering id as delivery confirmation", async () => {
+    const persistence = new TurnPersistence({
+      getHost: () => ({
+        async call() {
+          throw new Error("UNIQUE constraint failed: messages.id");
+        },
+      }),
+      log: () => undefined,
+    });
+    const steering = { ...row("steer"), role: "user" as const, steering: true };
+    expect(await persistence.append({ sessionId: "s", message: steering }, { duplicateIsSuccess: false })).toBe(false);
+    expect(await persistence.append({ sessionId: "s", message: row("ordinary") })).toBe(true);
+  });
 });

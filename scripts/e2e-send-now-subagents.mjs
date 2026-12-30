@@ -126,10 +126,24 @@ async function finishTurn(id, reason, _errorCode, options = {}) {
 }
 async function ingest(envelope) {
   events.push(envelope);
-  if (envelope.event.type === "message_end" && envelope.event.message.role === "user" && envelope.event.message.steering) {
-    await host.call("session.appendMessage", { sessionId: envelope.sessionId, turnId: envelope.turnId, message: envelope.event.message });
-  }
-  if (!envelope.parentToolCallId && envelope.event.type === "agent_end") {
+  const steering = envelope.event.type === "message_end" &&
+    envelope.event.message.role === "user" && envelope.event.message.steering;
+  if (steering) {
+    bridge?.ingest(envelope);
+    const receipt = await host.call("session.appendMessage", {
+      sessionId: envelope.sessionId, turnId: envelope.turnId, message: envelope.event.message,
+    });
+    if (receipt?.insertedUserMessageId === envelope.event.message.id) {
+      bridge?.ingest({
+        sessionId: envelope.sessionId, turnId: envelope.turnId, ts: Date.now(),
+        event: {
+          type: "user_message_persisted",
+          optimisticMessageId: envelope.event.message.id,
+          message: envelope.event.message,
+        },
+      });
+    }
+  } else if (!envelope.parentToolCallId && envelope.event.type === "agent_end") {
     await finishTurn(envelope.sessionId, "completed", undefined, { turnId: envelope.turnId });
   } else {
     bridge?.ingest(envelope);
@@ -167,12 +181,30 @@ try {
     }
   });
   const sidecar = { call: rpc, setProjectInstructionRoot() {}, clearProjectInstructionRoot() {}, clearVendorAuthBindings() {} };
+  const sidecarRecovery = {
+    promptAdmissions: new Map(),
+    async waitForRestart() {},
+    crashedTurn: () => undefined,
+    pendingCrash: () => undefined,
+    lockNativeStop: () => undefined,
+  };
   registerAgentIpc({
     registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
     getHost: () => host, getSidecar: () => sidecar, getAgentHostBridge: () => bridge,
+    sidecarRecovery,
     logger: { app() {} }, dataDir, activeTurns, activeTurnUsages: new Map(),
+    completionNoticeTurns: new Set(),
+    recordTurnStart() {},
+    observePersistedUserMessage() {},
+    scheduledRunsBySession: new Map(),
     vendorOAuth: { async resolveAuth() { throw new Error("Fixture does not use OAuth"); } },
-    agentExtensions: { cancelPrompts() {} }, cancelSessionTools() {}, persistenceOutbox: { async flush() {} },
+    agentExtensions: { cancelPrompts() {} }, cancelSessionTools() {},
+    persistenceOutbox: {
+      async flush() {},
+      async hasPendingMessage() { return false; },
+      async enqueue() {},
+      async enqueueAndConfirm() {},
+    },
     approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(),
     acquireSessionOperation: coordination.acquireSessionOperation, isTurnDispatchable: coordination.isTurnDispatchable,
     lockAbortReason: coordination.lockAbortReason, finishTurn,
@@ -187,6 +219,14 @@ try {
     emitAgentEvent: (envelope) => bridge?.ingest(envelope), setNotificationViewingSessionId() {},
     async optionalWorkspaceRoot() { return projectPath; },
     composerCommandService: { async buildComposerCommands() { return []; } }, async loadComposerTemplatesCached() { return []; },
+    modeRuns: {
+      async definitionForPrompt() { return undefined; },
+      async canContinue() { return true; },
+      async prepareTurn() { return undefined; },
+      async abandonTurn() {},
+      async replaceGoal() {},
+      async resetGoalInput() {},
+    },
     async finishApprovedExecution() {}, async dispatchApprovedPlan() {}, async dispatchExecutionForProposal() {},
   });
   bridge = createAgentHostBridge({ channels: IPC.invoke, getHost: () => host, invoke,
@@ -200,9 +240,15 @@ try {
   const { createQueueSlice } = await vite.ssrLoadModule("/src/stores/slices/queue-slice.ts");
   globalThis.window = { piDesktop: { invoke: async (channel, ...args) => ({ ok: true, data: await invoke(channel, args) }) } };
   state = { activeSessionId: sessionId, sessions: [{ id: sessionId, source: "desktop" }],
-    queuedPrompts: {}, runningSessions: { [sessionId]: true }, pendingPlans: {}, showToast: assert.fail };
+    deletingSessionIds: new Set(), queuedPrompts: {}, runningSessions: { [sessionId]: true },
+    pendingPlans: {}, showToast: assert.fail };
   slice = createQueueSlice({ get: () => state,
-    set: (patch) => { state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) }; }, promptAttachmentsFromDraft: () => [] });
+    set: (patch) => { state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) }; },
+    runtime: {
+      sessionModeSelections: new Map(), pendingSessionConfigurations: new Map(),
+      sessionTranscriptCache: new Map(),
+    },
+    promptAttachmentsFromDraft: () => [] });
   Object.assign(state, slice);
   await invoke(IPC.invoke.agentPrompt, [{ sessionId, content: "Start two delegates and wait." }]);
   await until(() => held.size === 2 && events.some((entry) => entry.event.type === "status" && entry.event.status.activity?.phase === "waiting-subagents"), "Parent did not reach TaskWait with two live delegates");
@@ -213,6 +259,11 @@ try {
   assert.ok(correction);
   await slice.sendQueuedNow(correction.id);
   await until(() => events.some((entry) => entry.event.type === "message_end" && entry.event.message.content === "Correction handled while delegates are running."), "Send now did not wake the parent's TaskWait");
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const listed = await host.call("session.queueList", { sessionId });
+    if (!listed.entries.some((entry) => entry.content === "Correct the plan now.")) break;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
   assert.equal(activeTurns.get(sessionId), originalTurnId);
   assert.equal(held.size, 2);
   assert.equal(abortedDelegates.size, 0);

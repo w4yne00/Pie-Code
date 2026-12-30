@@ -8,6 +8,8 @@ export type QueuedPrompt = {
   content: string;
   draft: ComposerDraftSnapshot;
   createdAt: number;
+  /** Restored promoted row whose delivery is unconfirmed; needs review or removal. */
+  deliveryUncertain?: boolean;
   /**
    * Set once the row was promoted with Send now. Promoted rows form the head
    * of the queue in ascending priority (click) order; they start next and stay

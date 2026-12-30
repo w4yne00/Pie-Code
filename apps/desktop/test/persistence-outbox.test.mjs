@@ -100,6 +100,93 @@ function mockHost(handler) {
   };
 }
 
+test("a steering append confirms only after the Host inserts its exact message id", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-outbox-steering-"));
+  const settled = [];
+  let settledSignal;
+  const settledPromise = new Promise((resolve) => { settledSignal = resolve; });
+  const outbox = new PersistenceOutbox(dir, silent, {
+    onSteeringAppendSettled: (sessionId) => {
+      settled.push(sessionId);
+      settledSignal();
+    },
+  });
+  let releaseAppend;
+  const appendStarted = new Promise((resolve) => { releaseAppend = resolve; });
+  let entered;
+  const enteredAppend = new Promise((resolve) => { entered = resolve; });
+  const host = mockHost(async (_method, params) => {
+    entered();
+    await appendStarted;
+    return { ok: true, insertedUserMessageId: params.message.id };
+  });
+  const entry = {
+    key: "message:s1:steer-1",
+    sessionId: "s1",
+    message: { id: "steer-1", role: "user", content: "send now", steering: true },
+  };
+  const confirmation = outbox.enqueueAndConfirm(entry, () => host);
+  await enteredAppend;
+  let resolved = false;
+  void confirmation.then(() => { resolved = true; });
+  assert.equal(await outbox.hasPendingMessage("s1", "steer-1"), true);
+  assert.equal(await outbox.hasPendingAppend("s1", "steer-1"), true);
+  assert.equal(resolved, false, "delivery confirmation must wait for the Host append");
+
+  releaseAppend();
+  await confirmation;
+  assert.equal(resolved, true);
+  await settledPromise;
+  assert.equal(await outbox.hasPendingMessage("s1", "steer-1"), false);
+  assert.deepEqual(settled, ["s1"]);
+});
+
+test("a remapped steering message receipt rejects confirmation and settles for reconciliation", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-outbox-remap-"));
+  const settled = [];
+  let settledSignal;
+  const settledPromise = new Promise((resolve) => { settledSignal = resolve; });
+  const logs = [];
+  const outbox = new PersistenceOutbox(dir, (level, message, data) => {
+    logs.push({ level, message, data });
+  }, {
+    onSteeringAppendSettled: (sessionId) => {
+      settled.push(sessionId);
+      settledSignal();
+    },
+  });
+  const host = mockHost(async () => ({ ok: true, insertedUserMessageId: "remapped-id" }));
+  const entry = {
+    key: "message:s1:steer-2",
+    sessionId: "s1",
+    message: { id: "steer-2", role: "user", content: "send now", steering: true },
+  };
+  await assert.rejects(
+    outbox.enqueueAndConfirm(entry, () => host),
+    /UNIQUE constraint failed: messages\.id/,
+  );
+  await settledPromise;
+  assert.deepEqual(settled, ["s1"], "the Host must reconcile the uncertain delivery");
+  assert.equal(await outbox.hasPendingMessage("s1", "steer-2"), false);
+  assert.ok(logs.some((entryLog) => entryLog.message.includes("steering append not confirmed")));
+});
+
+test("dropping a session rejects a pending steering confirmation", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-outbox-drop-steering-"));
+  const outbox = new PersistenceOutbox(dir, silent);
+  const gate = new Promise(() => {});
+  const host = mockHost(async () => gate);
+  const entry = {
+    key: "message:s1:steer-3",
+    sessionId: "s1",
+    message: { id: "steer-3", role: "user", content: "send now", steering: true },
+  };
+  const confirmation = outbox.enqueueAndConfirm(entry, () => host);
+  await Promise.resolve();
+  await outbox.dropSession("s1");
+  await assert.rejects(confirmation, /session deleted before transcript append/);
+});
+
 test("duplicate message id does not stall later outbox entries (D444)", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-outbox-"));
   const logs = [];

@@ -1350,7 +1350,16 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (`⌥/Alt+Enter`): verify the first row is promoted, press it again to promote
   the second, then repeat with only a saving row present. 14) Repeat with a
   draft in the composer and confirm the shortcut steers the draft and leaves
-  both rows waiting.
+  both rows waiting. 15) Queue two rows, choose Send now on one, withhold its
+  transcript append confirmation, and restart the Host. Reopen A and verify the
+  promoted row shows "Check before resending" and the queue stays paused; attach
+  after the server-minted steering message id appears in the transcript and
+  observe reconciliation, then remove an unresolved row and observe the
+  remaining row continue. 16) Repeat Send now during a turn that has already
+  ended and observe the refusal clear to a boundary delivery. 17) Occupy
+  the minted message id before steering. Reattach and restart with that id in
+  the transcript. Verify the input stays uncertain and removable without
+  replay, then remove it and confirm the remaining queue resumes.
 - **Expected**: The single submit slot contains exactly one button in every
   state: disabled Send while idle and empty, enabled Send while running with
   content (which queues the prompt), and Stop while running with an empty
@@ -1379,7 +1388,12 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   the rejected composer draft; retry can queue normally. With an empty composer
   the steering shortcut promotes the first waiting row exactly as its Send now
   action does, skipping rows that are saving or already promoted; with a draft
-  present it steers the draft and leaves the queue untouched.
+  present it steers the draft and leaves the queue untouched. A Send now row
+  stays visible in both queues until its transcript append is confirmed. After
+  a restart with an unconfirmed append, the row restores as "Check before
+  resending", keeps the queue paused across attach, and a matching transcript
+  message reconciles it; explicit removal resumes remaining rows, and a refused
+  steering attempt clears the marker so the row runs at the boundary.
 - **Specs linked**: `03-runtime/01-ipc-protocol.md` (§5.6),
   `04-ux/08-component-spec.md` (§11),
   `04-ux/09-interaction-patterns.md` (§3.4), ADR 0118, ADR 0213, ADR 0265
@@ -1389,7 +1403,39 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   Agent Host integration covered (`queued-turn-finalization.test.mjs`);
   promotion, reorder, and edit contracts covered at source level
   (`composer-send-state.test.mjs`); the empty-composer send-now shortcut is
-  covered by `composer-queued-send-now-shortcut.test.mjs`; full UI scenario Draft
+  covered by `composer-queued-send-now-shortcut.test.mjs`; durable promotion,
+  restart reconciliation, uncertain-row removal and pending-append attachment
+  are covered by `send-now-durability.test.mjs`, `queue-recovery.test.mjs`,
+  `persistence-outbox.test.mjs`, host-core `turn_queue` tests and the headless
+  `e2e-send-now-subagents.mjs` run; full UI scenario Draft
+
+## E2E-QUEUE-immediate-send-resend-answer-versions: Immediate send, resend and answer versions
+
+- **Preconditions**: Provider configured; an idle conversation contains a completed
+  turn whose assistant answer was regenerated at least once, plus a second
+  running turn with at least one completed tool batch.
+- **Steps**: 1) Send two prompts consecutively from the composer without waiting,
+  then queue a follow-up while the turn runs and choose Send now. 2) Edit and
+  resend a completed user prompt, then regenerate the reply again. 3) Open the
+  root user bubble's answer version pager and switch to the previously archived
+  answer and back. 4) Stop the running turn and inspect the queue and draft.
+- **Expected**: Ordinary sends, Send now and edit-resend reach the Host without
+  an added wait window. Send now delivers immediately into the running turn in
+  click order while its row stays visible until transcript persistence confirms
+  it. Edit-resend and regenerate preserve the earlier answers, which remain
+  selectable through the `current / total` pager in place. Stopping the running
+  turn keeps queued and draft states accurate without clearing the queue.
+- **Specs linked**: `04-ux/08-component-spec.md` (§11),
+  `04-ux/09-interaction-patterns.md` (§3.4–§3.5),
+  `03-runtime/01-ipc-protocol.md` (§5.6), ADR 0213, ADR 0265,
+  `turn-queue-promoted-delivery` ADR
+- **Acceptance**: C (chat, stream), F (persistence)
+- **Milestone**: M6+
+- **Status**: Covered by `composer-submission` E2E runtime checks,
+  `regenerate-root-projection.test.mjs`, `regenerate-branch-archive.test.mjs`,
+  `transcript-style.test.mjs`, `queue-pending-actions.test.mjs`,
+  `send-now-durability.test.mjs` and `e2e-send-now-subagents.mjs`; full rendered
+  UI journey Draft
 
 ## E2E-QUEUE-promote-orders-delivery-by-click: Two Send now clicks deliver in click order
 
@@ -1397,11 +1443,13 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   least one completed tool batch; three prompts are queued behind it.
   the first queued row. 3) Confirm the promoted block orders third → first, that
   both rows lock their move/edit actions, and that the remaining row is
-  still editable. 4) Observe steering delivery at the next model request.
+  still editable. 4) Withhold the first transcript receipt and observe both
+  inputs at the next model request. Confirm the second append before the first.
 - **Expected**: The first click is delivered first and the second second — the
   click order is the delivery order, not "last click wins" and not the original
   queue order. Both rows appear as user messages in the same active turn;
-  the queue no longer lists either accepted promoted row. Both
+  each row leaves the queue only on its own persistence receipt. Confirming
+  the second row first leaves the first visible without sending it again. Both
   promoted rows show as waiting and cannot be edited or reordered. Removal
   remains available until delivery. Refused steering retains the row for the
   next turn and leaves it cancelable. If cancellation wins admission,

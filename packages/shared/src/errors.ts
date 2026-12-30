@@ -334,3 +334,19 @@ export const ErrorCodes = {
   PLAN_ALREADY_ACTIVE: "PLAN_ALREADY_ACTIVE",
   PLAN_INTERNAL: "PLAN_INTERNAL",
 } as const;
+
+/** Sidecar RPC, Desktop IPC and in-process errors, in order of specificity. */
+function steeringErrorCode(error: unknown): string | undefined {
+  const record = error as { data?: { errorCode?: unknown }; errorCode?: unknown; code?: unknown } | null;
+  const nested = record?.data?.errorCode;
+  if (typeof nested === "string") return nested;
+  if (typeof record?.errorCode === "string") return record.errorCode;
+  return typeof record?.code === "string" ? record.code : undefined;
+}
+
+/** Only a definitive refusal permits automatic delivery at the turn boundary. */
+export function classifySteeringError(error: unknown): "refused" | "conflict" | "unknown" {
+  const code = steeringErrorCode(error);
+  if (code === ErrorCodes.TURN_NOT_FOUND || code === ErrorCodes.AGENT_BUSY) return "refused";
+  return code === ErrorCodes.CONFLICT ? "conflict" : "unknown";
+}

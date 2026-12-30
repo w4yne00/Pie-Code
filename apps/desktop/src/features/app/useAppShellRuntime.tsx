@@ -645,7 +645,7 @@ export function useAppShellRuntime() {
   useEffect(() => {
     if (!activeSessionId) return;
     void useAppStore.getState().refreshQueuedPrompts(activeSessionId);
-  }, [activeSessionId]);
+  }, [activeSessionId, page]);
 
   useEffect(() => {
     const offEvent = api.onAgentEvent(handleAgentEvent);

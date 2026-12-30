@@ -262,6 +262,7 @@ describe("host ports", () => {
             ],
           } as T;
         }
+        if (method === "session.queueSteerAttempt") return { updated: params.id === "q1" } as T;
         if (method === "session.queueRemove") return { removed: true } as T;
         if (method === "session.queueReorder") return { moved: false } as T;
         return {} as T;
@@ -284,6 +285,9 @@ describe("host ports", () => {
       principal: "phone",
       permissionMode: "auto",
     });
+    await store.markSteering!("q1", null);
+    expect(calls.at(-1)).toEqual({ method: "session.queueSteerAttempt", params: { id: "q1", attempted: null } });
+    await expect(store.markSteering!("missing", true)).rejects.toThrow("Steering queue entry is missing");
     expect(await store.remove("q1")).toBe(true);
     expect(await store.reorder!("q1", "up")).toBe(false);
     expect(

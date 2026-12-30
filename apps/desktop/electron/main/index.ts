@@ -223,6 +223,12 @@ installMainProcessErrorHandlers({
 
 const persistenceOutbox = new PersistenceOutbox(dataDir, (level, message, data) => {
   logger.app("persistence", level, message, { data });
+}, {
+  onSteeringAppendSettled: (sessionId) => {
+    void mainState.agentHostBridge?.retryPendingQueueAttachment(sessionId).catch((error: unknown) => {
+      logger.app("runtime", "warn", "queue reconciliation after transcript append failed", { data: String(error) });
+    });
+  },
 });
 const steeringReplies = new Set<string>();
 const scheduledRuntime = createScheduledRuntime({
@@ -1160,6 +1166,8 @@ registerApplicationStartup({
     (runtimeState.hostRestartFatal && !runtimeState.host) ||
     isSessionBusy(sessionId) ||
     sidecarRuntime.deferQueueUntilSidecarReady(sessionId),
+  hasPendingTranscriptMessage: (sessionId, messageId) =>
+    persistenceOutbox.hasPendingAppend(sessionId, messageId),
   getHost,
   getMainWindow,
   sendToRenderer,

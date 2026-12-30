@@ -110,6 +110,9 @@ export function buildHost(
     async get(sessionId) {
       return sessions.get(sessionId) ?? null;
     },
+    async containsMessage() {
+      return false;
+    },
     async history() {
       return { items: [], hasMore: false };
     },

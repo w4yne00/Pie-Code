@@ -11,6 +11,7 @@ const transcript = await import("../src/lib/session-transcript.ts");
 const safety = await import("../src/lib/remote-session-safety.ts");
 const permissions = await import("../src/lib/pending-permissions.ts");
 const smartStop = await import("../src/lib/composer-smart-stop.ts");
+const transcriptAction = await import("../src/stores/runtime/transcript-action.ts");
 function load(relative, imports, globals = {}) {
   const source = fs.readFileSync(new URL(relative, import.meta.url), "utf8");
   const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } });
@@ -24,7 +25,7 @@ function load(relative, imports, globals = {}) {
 const row = (id, role) => ({ id, role, content: id, status: "complete" });
 const previous = [row("u1", "user"), row("t1", "tool"), row("a1", "assistant"), row("u2", "user"), row("a2", "assistant")];
 function harness(overrides = {}) {
-  let state = { activeSessionId: "s", isRunning: false, messages: [...previous], sessions: [{ id: "s", source: "desktop" }], deletingSessionIds: new Set(), sessionHistory: {}, retainedTranscripts: {}, pendingPermissions: {}, runningSessions: {}, ...overrides.state };
+  let state = { activeSessionId: "s", isRunning: false, messages: [...previous], sessions: [{ id: "s", source: "desktop" }], deletingSessionIds: new Set(), sessionHistory: {}, retainedTranscripts: {}, pendingPermissions: {}, pendingPlans: {}, runningSessions: {}, ...overrides.state };
   const calls = [];
   const api = {
     deleteSessionMessage: async (input) => { calls.push(["delete", input]); return { ok: true, deleted: true, deletedCount: 3 }; },
@@ -38,9 +39,16 @@ function harness(overrides = {}) {
     "../../lib/remote-session-safety": safety, "@pi-desktop/shared": {},
     "../../lib/composer-smart-stop": smartStop, "../../lib/pending-permissions": permissions,
     "../../lib/session-transcript": transcript, "../../lib/workspace-review": {},
-    "../../lib/context-usage": { settleStoppedAssistantMetrics: (message) => message }, "../runtime/transcript-action": {},
+    "../../lib/context-usage": { settleStoppedAssistantMetrics: (message) => message }, "../runtime/transcript-action": transcriptAction,
   });
-  const actions = createTranscriptSlice({ get: () => state, set: (update) => { state = { ...state, ...(typeof update === "function" ? update(state) : update) }; }, runtime, flushPendingSessionConfiguration: async () => {} });
+  const actions = createTranscriptSlice({
+    get: () => state,
+    set: (update) => { state = { ...state, ...(typeof update === "function" ? update(state) : update) }; },
+    runtime,
+    promptAttachmentsFromMessage: (attachments) => attachments ?? [],
+    viewingSessionIdForPrompt: () => "s",
+    flushPendingSessionConfiguration: async () => {},
+  });
   return { actions, calls, runtime, state: () => state, update: (next) => { state = { ...state, ...next }; } };
 }
 test("delete uses only the durable id and removes the entire user turn", async () => {
@@ -55,6 +63,38 @@ test("failed delete rolls back and exposes the durable error", async () => {
 test("activation requests canonical prefix with no historical messages", async () => {
   const h = harness(); await h.actions.activateMessageRevision("u2", 1);
   assert.deepEqual(h.calls, [["activate", { sessionId: "s", rootUserId: "u2", revisionIndex: 1, requireCanonicalPrefix: true }]]);
+});
+test("resend truncates at the chosen prompt and answer versions remain selectable", async () => {
+  let sent;
+  const archived = [
+    ...previous.slice(0, 3),
+    row("u2", "user"),
+    { ...row("a2", "assistant"), content: "archived answer" },
+  ];
+  const h = harness({
+    api: {
+      prompt: async (request) => { sent = request; return { accepted: true, turnId: "turn-new" }; },
+      activateSessionRevision: async ({ revisionIndex }) => ({
+        messages: revisionIndex === 1 ? archived : previous,
+      }),
+    },
+  });
+  assert.equal(await h.actions.editUserMessage("u2", "edited second prompt"), true);
+  assert.equal(sent.content, "edited second prompt");
+  assert.equal(sent.truncateFromMessageId, "u2");
+  assert.equal(h.state().isRunning, true);
+  const optimistic = h.state().messages.at(-1);
+  assert.equal(optimistic.role, "user");
+  assert.notEqual(optimistic.id, "u2");
+  assert.deepEqual(h.state().messages.slice(0, -1).map((message) => message.id), ["u1", "t1", "a1"]);
+
+  h.update({ isRunning: false, messages: previous });
+  await h.actions.activateMessageRevision("u2", 1);
+  assert.deepEqual(h.state().messages.map((message) => message.id), ["u1", "t1", "a1", "u2", "a2"]);
+  assert.equal(h.state().messages.at(-1).content, "archived answer");
+  await h.actions.activateMessageRevision("u2", 2);
+  assert.deepEqual(h.state().messages.map((message) => message.id), previous.map((message) => message.id));
+  assert.equal(h.state().messages.at(-1).content, "a2");
 });
 for (const outcome of ["success", "exception", "reply_started"]) {
   test(`smart stop preserves durable state and drafts on ${outcome}`, async () => {

@@ -102,6 +102,7 @@ export function createQueueSlice({
       content: entry.content,
       draft: queuedDrafts.get(entry.id) ?? queuedDraftFromHost(entry.content, entry.attachments ?? []),
       createdAt: Date.parse(entry.createdAt) || Date.now(),
+      ...(entry.deliveryUncertain ? { deliveryUncertain: true } : {}),
       // The Host owns ordering and priority: entries arrive in delivery order.
       ...(entry.priority === undefined ? {} : { priority: entry.priority }),
     };
@@ -324,10 +325,12 @@ export function createQueueSlice({
     },
 
     refreshQueuedPrompts: async (sessionId) => {
+      const activeSession = get();
+      const attach = activeSession.page === "chat" && sessionId === activeSession.activeSessionId;
       const request = {};
       queueRefreshes.set(sessionId, request);
       try {
-        const { entries } = await api.listQueuedPrompts(sessionId);
+        const { entries } = await api.listQueuedPrompts(sessionId, attach);
         if (queueRefreshes.get(sessionId) !== request) return;
         applyQueueEntries(sessionId, entries);
       } catch {

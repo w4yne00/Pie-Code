@@ -52,6 +52,9 @@ function fixture() {
       enqueue: async (entry) => {
         enqueued.push(entry);
       },
+      enqueueAndConfirm: async (entry) => {
+        enqueued.push(entry);
+      },
       flush: async () => undefined,
     },
     addActiveTurnUsage() {},

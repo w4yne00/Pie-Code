@@ -28,6 +28,12 @@ type QuarantinedAppend = MessageAppend & {
 type PendingQuarantine = QuarantinedAppend & { pendingQuarantineId: string };
 type SessionCleanup = "deleted" | "replacement";
 
+type AppendWaiter = {
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+};
+
 type OutboxLogger = (level: "warn" | "error", message: string, data?: unknown) => void;
 
 type OutboxOptions = {
@@ -36,6 +42,8 @@ type OutboxOptions = {
   sleep?: (ms: number) => Promise<void>;
   /** Quarantined appends retained on disk, oldest discarded first. */
   maxDeadLetters?: number;
+  /** Called after a steering append settles so the Host can reconcile the queue. */
+  onSteeringAppendSettled?: (sessionId: string) => void;
 };
 
 const MAX_ENTRIES = 1024;
@@ -66,6 +74,8 @@ export class PersistenceOutbox {
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly maxDeadLetters: number;
+  private readonly onSteeringAppendSettled?: (sessionId: string) => void;
+  private readonly appendWaiters = new Map<string, AppendWaiter>();
   private entries: MessageAppend[] = [];
   private finalAttempt: { entry: MessageAppend; recovery: PendingQuarantine } | null = null;
   private pendingQuarantines: PendingQuarantine[] = [];
@@ -92,6 +102,7 @@ export class PersistenceOutbox {
     this.now = options.now ?? Date.now;
     this.sleep = options.sleep ?? ((ms) => delay(ms, undefined, { ref: false }));
     this.maxDeadLetters = options.maxDeadLetters ?? MAX_DEAD_LETTERS;
+    this.onSteeringAppendSettled = options.onSteeringAppendSettled;
     this.loaded = this.load();
     // Observe startup failures immediately while preserving rejection for every caller.
     void this.loaded.catch((error: unknown) => {
@@ -126,6 +137,37 @@ export class PersistenceOutbox {
     void this.flush(getHost).catch((error: unknown) => {
       this.logger("error", "session persistence background flush failed", String(error));
     });
+  }
+
+  async enqueueAndConfirm(
+    entry: MessageAppend,
+    getHost: () => HostProcess | null,
+  ): Promise<void> {
+    const waiter = this.appendWaiters.get(entry.key) ?? this.createAppendWaiter(entry.key);
+    try {
+      await this.enqueue(entry, getHost);
+    } catch (error) {
+      this.rejectAppend(entry.key, error);
+      throw error;
+    }
+    return waiter.promise;
+  }
+
+  async hasPendingMessage(sessionId: string, messageId: string): Promise<boolean> {
+    await this.loaded;
+    const key = `message:${sessionId}:${messageId}`;
+    return this.entries.some((entry) => entry.key === key) ||
+      this.pendingQuarantines.some((entry) => entry.key === key) ||
+      this.finalAttempt?.entry.key === key ||
+      (this.deadLetters ?? []).some((entry) => entry.key === key);
+  }
+
+  async hasPendingAppend(sessionId: string, messageId: string): Promise<boolean> {
+    await this.loaded;
+    const key = `message:${sessionId}:${messageId}`;
+    return this.entries.some((entry) => entry.key === key) ||
+      this.pendingQuarantines.some((entry) => entry.key === key) ||
+      this.finalAttempt?.entry.key === key;
   }
 
   private replaceQueuedSnapshot(entry: MessageAppend): boolean {
@@ -177,11 +219,20 @@ export class PersistenceOutbox {
   }
 
   private async clearSessionRecords(sessionId: string, cleanup: SessionCleanup): Promise<void> {
+    const removedKeys = [
+      ...this.entries,
+      ...this.pendingQuarantines,
+      ...(this.finalAttempt ? [this.finalAttempt.entry] : []),
+      ...(this.deadLetters ?? []),
+    ].filter((entry) => entry.sessionId === sessionId).map((entry) => entry.key);
     await this.removeQueuedSession(sessionId, cleanup);
     await this.persistDeadLetters((entries) => {
       const retained = entries.filter((entry) => entry.sessionId !== sessionId);
       return retained.length === entries.length ? entries : retained;
     });
+    for (const key of removedKeys) {
+      this.rejectAppend(key, new Error("session deleted before transcript append"));
+    }
   }
 
   private removeQueuedSession(sessionId: string, cleanup: SessionCleanup = "deleted"): Promise<void> {
@@ -286,11 +337,21 @@ export class PersistenceOutbox {
         };
       }
       try {
-        await currentHost.call(current.usage ? "session.recordUsage" : "session.appendMessage", {
-          sessionId: current.sessionId,
-          ...(current.usage ? { usage: current.usage } : { message: current.message }),
-          turnId: current.turnId,
-        });
+        const receipt = await currentHost.call<{ insertedUserMessageId?: string | null }>(
+          current.usage ? "session.recordUsage" : "session.appendMessage",
+          {
+            sessionId: current.sessionId,
+            ...(current.usage ? { usage: current.usage } : { message: current.message }),
+            turnId: current.turnId,
+          },
+        );
+        // A steering delivery owns its server-minted message id. A null or
+        // remapped receipt means this append did not insert that row.
+        if (isSteeringAppend(current) &&
+            receipt?.insertedUserMessageId !== (current.message as { id?: string } | undefined)?.id) {
+          throw new Error("UNIQUE constraint failed: messages.id");
+        }
+        this.resolveAppend(current.key);
       } catch (error) {
         const finalAttempt = this.finalAttempt;
         this.finalAttempt = null;
@@ -309,16 +370,26 @@ export class PersistenceOutbox {
           return;
         }
         // A duplicate message id means the host already has the row; drop it
-        // and keep draining (D318/#560).
+        // and keep draining (D318/#560). Steering deliveries cannot treat that
+        // as their own confirmation, so their waiter is rejected instead.
         if (isDuplicateMessageIdError(error)) {
-          this.logger("warn", "session persistence flush skipped duplicate message id", {
-            key: current.key,
-            data: String(error),
-          });
+          if (isSteeringAppend(current)) {
+            this.rejectAppend(current.key, error);
+            this.logger("warn", "session persistence steering append not confirmed", {
+              key: current.key,
+              data: String(error),
+            });
+          } else {
+            this.logger("warn", "session persistence flush skipped duplicate message id", {
+              key: current.key,
+              data: String(error),
+            });
+          }
         } else if (isPoisonMessageError(error)) {
           // The host will reject this row forever (provenance / permission
           // on this message). Drop only this entry and keep draining so one
           // poisoned head cannot starve later transcript rows (D597).
+          this.rejectAppend(current.key, error);
           this.logger("warn", "session persistence flush dropped poisoned message", {
             key: current.key,
             data: String(error),
@@ -328,6 +399,7 @@ export class PersistenceOutbox {
           // sidecar crash that restarted before the outbox could drain.
           // The host will never accept a child row whose parent is gone,
           // so drop it and keep draining (#996).
+          this.rejectAppend(current.key, error);
           this.logger("warn", "session persistence flush dropped orphaned message", {
             key: current.key,
             data: String(error),
@@ -364,6 +436,10 @@ export class PersistenceOutbox {
       this.headRetry = null;
       this.finalAttempt = null;
       await this.persistQueue();
+      if (isSteeringAppend(current)) {
+        // A duplicate is settled too; the Host must reconcile by message id.
+        this.onSteeringAppendSettled?.(current.sessionId);
+      }
     }
   }
 
@@ -390,6 +466,7 @@ export class PersistenceOutbox {
     this.pendingQuarantines.push(pending);
     // Commit the transfer to the source before archiving or delivering later appends.
     await this.persistQueue();
+    this.rejectAppend(entry.key, new Error(reason));
     return pending;
   }
 
@@ -434,6 +511,7 @@ export class PersistenceOutbox {
       file: this.deadLetterPath,
       data: entry.reason,
     });
+    if (isSteeringAppend(entry)) this.onSteeringAppendSettled?.(entry.sessionId);
     return true;
   }
 
@@ -613,6 +691,35 @@ export class PersistenceOutbox {
     this.persistChain = write.catch(() => undefined);
     await write;
   }
+
+  private createAppendWaiter(key: string): AppendWaiter {
+    let resolve!: () => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<void>((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    const waiter = { promise, resolve, reject };
+    // The returned promise still carries the failure; this only prevents an
+    // unhandled rejection before a caller attaches its handler.
+    void promise.catch(() => {});
+    this.appendWaiters.set(key, waiter);
+    return waiter;
+  }
+
+  private resolveAppend(key: string): void {
+    const waiter = this.appendWaiters.get(key);
+    if (!waiter) return;
+    this.appendWaiters.delete(key);
+    waiter.resolve();
+  }
+
+  private rejectAppend(key: string, error: unknown): void {
+    const waiter = this.appendWaiters.get(key);
+    if (!waiter) return;
+    this.appendWaiters.delete(key);
+    waiter.reject(error);
+  }
 }
 
 function isQuarantinedAppend(entry: MessageAppend): entry is QuarantinedAppend {
@@ -628,6 +735,11 @@ function isPendingQuarantine(entry: MessageAppend): entry is PendingQuarantine {
 
 function isDuplicateMessageIdError(error: unknown): boolean {
   return /UNIQUE constraint failed: messages\.id/i.test(String(error));
+}
+
+function isSteeringAppend(entry: MessageAppend): boolean {
+  const message = entry.message as { role?: unknown; steering?: unknown } | undefined;
+  return message?.role === "user" && message.steering === true;
 }
 
 /**

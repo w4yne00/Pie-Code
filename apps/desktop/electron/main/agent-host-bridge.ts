@@ -65,6 +65,7 @@ export type AgentHostBridgeOptions = {
   /** Runtime-side busy state the event stream cannot see (active turn map,
    * manual compaction). */
   isSessionBusy?: (sessionId: string) => boolean;
+  hasPendingTranscriptMessage?: (sessionId: string, messageId: string) => Promise<boolean>;
   /** Renderer fan-out for queue changes (`agent/event/queueChanged`). */
   onQueueChange?: (event: AgentQueueChangedEvent) => void;
   log: (level: "info" | "warn", message: string, data?: Record<string, unknown>) => void;
@@ -76,6 +77,11 @@ export const DESKTOP_PRINCIPAL: Principal = {
   roles: ["owner"],
   pairedDevice: true,
 };
+
+/** In-process marker for queue delivery retries; renderer IPC cannot supply it. */
+export const TRUSTED_STEERING_DELIVERY: unique symbol = Symbol("pi-desktop.trustedSteeringDelivery");
+/** Set when `agent.steer` failed after the sidecar may already have accepted it. */
+export const STEERING_OUTCOME_UNKNOWN: unique symbol = Symbol("pi-desktop.steeringOutcomeUnknown");
 
 /**
  * Electron Main's adapter around the headless Agent Host module (rollout R1,
@@ -186,17 +192,16 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
      * Alt+Enter uses, so admission, attachments, and persistence are unchanged.
      */
     async steer(request: TurnSteerRequest) {
+      if (request.sessionMessageId !== undefined) return { accepted: false };
       try {
         const result = (await options.invoke(options.channels.agentSteer, [
           {
             sessionId: request.sessionId,
             expectedTurnId: request.turnId,
             content: request.content,
-            ...((request.userMessageId ?? request.sessionMessageId)
-              ? { messageId: request.userMessageId ?? request.sessionMessageId }
-              : {}),
             ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
             ...(request.attachments ? { attachments: request.attachments } : {}),
+            ...(request.deliveryId ? { [TRUSTED_STEERING_DELIVERY]: request.deliveryId } : {}),
           },
         ])) as { accepted?: boolean } | undefined;
         return { accepted: result?.accepted !== false };
@@ -206,6 +211,13 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
           turnId: request.turnId,
           error: String(error),
         });
+        // Only a failure after the steer RPC was sent has an unknown outcome.
+        // Pre-steer refusals (validation, ended turn, context, attachments)
+        // leave the row queued for its turn boundary.
+        if (error && typeof error === "object" &&
+            (error as Record<PropertyKey, unknown>)[STEERING_OUTCOME_UNKNOWN] === true) {
+          throw error;
+        }
         return { accepted: false };
       }
     },
@@ -281,6 +293,8 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     sessions,
     approvals,
     queueStore,
+    hasPendingTranscriptMessage: options.hasPendingTranscriptMessage,
+    log: (level, message, data) => options.log(level, message, data),
     onQueueChange: (sessionId, entries) => {
       options.onQueueChange?.({ sessionId, entries: entries.map(toQueueSummary) });
     },
@@ -358,6 +372,15 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
 
   return {
     agentHost,
+    attach: (sessionId: string) => forIpc(() => agentHost.attach(DESKTOP_PRINCIPAL, {
+      sessionId,
+      role: "owner",
+      includeSnapshot: false,
+    })),
+    failPromotedDeliveryPersistence: (sessionId: string, deliveryId: string) =>
+      agentHost.failPromotedDeliveryPersistence(sessionId, deliveryId),
+    retryPendingQueueAttachment: (sessionId: string) =>
+      forIpc(() => agentHost.retryPendingQueueAttachment(sessionId)),
     /**
      * Start a Host-requested mode run turn through the same admission as user
      * turns. It never queues: a busy session or queued user input wins, and
@@ -613,6 +636,7 @@ function toQueueSummary(entry: QueueEntryView): QueuedTurnSummary {
     content: entry.content,
     ...(entry.sessionMessageId ? { sessionMessageId: entry.sessionMessageId } : {}),
     ...(entry.userMessageId ? { userMessageId: entry.userMessageId } : {}),
+    ...(entry.deliveryUncertain ? { deliveryUncertain: true } : {}),
     ...(entry.voiceOrigin ? { voiceOrigin: entry.voiceOrigin } : {}),
     ...(entry.attachments ? { attachments: entry.attachments } : {}),
     position: entry.turn.queuePosition ?? 0,

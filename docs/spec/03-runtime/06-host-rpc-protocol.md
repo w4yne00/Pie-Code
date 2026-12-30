@@ -544,14 +544,32 @@ to later refresh and inference; the vendor picker does not collect them.
   new turn to its message id. A collaboration turn cannot be started from
   caller-supplied replacement text.
 - `session.queuePush` / `session.queueList` / `session.queueRemove` /
-  `session.queuePrioritize` / `session.queueReorder` — the Host-owned turn queue
-  (D386 / ADR 0213 / ADR 0265, schema v18); push is idempotent per principal and
+  `session.queuePrioritize` / `session.queueReorder` /
+  `session.queueSteerAttempt` — the Host-owned turn queue
+  (D386 / ADR 0213 / ADR 0265, schema v36); push is idempotent per principal and
   key, bounded at eight entries per session. `queuePrioritize` appends an entry
   to the end of its session's priority block (`priority = MAX + 1`) and refuses
-  an already promoted entry with `CONFLICT`; `queueReorder` swaps one
-  non-promoted entry with its adjacent non-promoted neighbour and reports
-  `{ moved }`. Listing and delivery order is `priority ASC` for promoted entries
-  followed by `position ASC` for the rest
+  an already promoted entry with `CONFLICT`; it returns the entry with a
+  server-minted UUID `steeringMessageId`, assigns a missing `userMessageId`
+  from the row id, and starts `steer_attempted = 0`. `queueSteerAttempt`
+  records whether that promoted row actually entered steering so a refused
+  attempt restores as an ordinary boundary delivery and a started attempt
+  restores conservatively. The required `attempted` parameter accepts a
+  boolean or explicit JSON `null`. Null records an occupied delivery id,
+  preserving the minted id and omitting `steerAttempted` on read. Such a
+  row requires manual removal even when its id appears in the transcript.
+  Missing or non-boolean, non-null values return `INVALID_PARAMS`.
+  `queueReorder` swaps one non-promoted entry with its adjacent non-promoted
+  neighbour and reports `{ moved }`. Listing and delivery order is
+  `priority ASC` for promoted entries followed by `position ASC` for the rest.
+  Queue entries include `steerAttempted` and `steeringMessageId`; a Row
+  restored before schema v36 has neither and reconciliation treats it as
+  uncertain.
+- `session.containsMessage` — exact transcript membership lookup
+  `{ id, messageId } -> { contains }` without loading a history page, used to
+  reconcile a promoted delivery against its server-minted steering message id.
+  A backed-up queue append still pending in the Desktop outbox also holds the
+  row until the append settles.
 - `session.endTurn` — atomically moves a running turn to its terminal state and
   conditionally returns the newly created notification for `completed`/`error`;
   returns no notification when `createNotification=false`, for `aborted`, or

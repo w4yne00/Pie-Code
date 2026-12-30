@@ -7,6 +7,7 @@ export const esEntries: ChangelogEntry[] = [
       "Las actualizaciones conservan los complementos instalados. Puedes elegir la versión incluida para el próximo reinicio. El gestor de archivos pide permisos separados para leer archivos y abrir enlaces externos.",
       "En sesiones nuevas, previsualiza y guarda versiones por solicitud, incluidas las de tareas en segundo plano.",
       "Consulta el espacio usado antes de borrar el historial. Se conservan los originales y las copias exportadas.",
+      "Los mensajes en cola sobreviven al cambio de sesión y a los reinicios, y Enviar ahora mantiene la fila hasta que la respuesta se guarda de forma segura; se conservan el envío inmediato y las versiones de respuesta.",
     ],
   },
   {
