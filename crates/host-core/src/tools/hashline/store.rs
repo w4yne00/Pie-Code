@@ -8,7 +8,7 @@ use std::time::Instant;
 const MAX_PATHS_PER_SESSION: usize = 64;
 const MAX_VERSIONS_PER_PATH: usize = 4;
 const MAX_RETAINED_BYTES: usize = 8 * 1024 * 1024;
-const MAX_SINGLE_FILE_BYTES: usize = 2 * 1024 * 1024;
+pub(super) const MAX_SINGLE_FILE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_NAMED_REGISTERS: usize = 16;
 
 #[derive(Debug, Clone)]
@@ -126,6 +126,23 @@ impl HashlineStore {
         tag: &str,
         seen_lines: Option<BTreeSet<u32>>,
     ) -> String {
+        self.record_text(
+            session_id,
+            canonical_path,
+            (file.text.len() <= MAX_SINGLE_FILE_BYTES).then_some(file.text.as_str()),
+            tag,
+            seen_lines,
+        )
+    }
+
+    pub(super) fn record_text(
+        &self,
+        session_id: &str,
+        canonical_path: &str,
+        text: Option<&str>,
+        tag: &str,
+        seen_lines: Option<BTreeSet<u32>>,
+    ) -> String {
         let Ok(mut map) = self.inner.lock() else {
             return tag.to_string();
         };
@@ -134,7 +151,7 @@ impl HashlineStore {
             .or_insert_with(SessionData::new);
         session.touch_path(canonical_path);
 
-        let retain = file.text.len() <= MAX_SINGLE_FILE_BYTES;
+        let retain = text.is_some();
         let history = session
             .paths
             .entry(canonical_path.to_string())
@@ -145,7 +162,7 @@ impl HashlineStore {
         if let Some(existing) = history
             .versions
             .iter_mut()
-            .find(|snap| snap.tag == tag && snap.text == file.text)
+            .find(|snap| snap.tag == tag && text == Some(snap.text.as_str()))
         {
             existing.recorded_at = Instant::now();
             match (&mut existing.seen_lines, seen_lines) {
@@ -158,11 +175,7 @@ impl HashlineStore {
             return tag.to_string();
         }
 
-        let stored_text = if retain {
-            file.text.clone()
-        } else {
-            String::new()
-        };
+        let stored_text = text.unwrap_or_default().to_owned();
         if retain {
             session.retained_bytes = session.retained_bytes.saturating_add(stored_text.len());
         }

@@ -31,7 +31,7 @@ copy could never be fuller than the excerpt it exists to back.
 | Read window | 2000 lines default (max 4000), `offset`/`limit`; `totalLines` always reported | paginate; `truncated` only when this window was cut |
 | Grep matches (`headLimit`) | 200 default | stop with `truncated: true` |
 | Glob entries (`limit`) | 100 default, 1000 max | stop with `truncated: true` |
-| Bash capture retention (`CAPTURE_MAX_BYTES` / `CAPTURE_MAX_LINES`) | 512 KB, 200000 lines | stop retaining; report omitted bytes and lines |
+| Bash capture retention (`CAPTURE_MAX_BYTES` / `CAPTURE_MAX_LINES`) | 512 KB, 200000 lines | retain the stdout head and stderr tail, report omitted bytes and lines |
 | spilled full output (`SPILL_MAX_BYTES`) | 512 KB | stop retaining; marker still names the file |
 | Bash output stream | per-stream sequence | preserve stdout/stderr separation |
 | Bash timeout | 60s default; 1–21,600s override | kill process tree + error |
@@ -65,14 +65,17 @@ Implemented markers (host-core `truncate_to`), appended for a head cut and
 prepended for a tail cut:
 
 ```text
-[truncated: kept the first 4000 of 51234 lines; limit 4000 lines / 96KB. Full output saved to <path> — Grep it, or Read it with offset/limit.]
+[truncated: kept the first 4000 of 51234 lines; limit 4000 lines / 96KB. Captured output saved to <path> — Grep it, or Read it with offset/limit.]
 [truncated: kept the last 1200 of 51234 lines; limit 4000 lines / 96KB. Narrow the request to see more.]
-[truncated: no complete line fits the 96KB limit; kept 98304 bytes of a single 4200000-byte line. Full output saved to <path> — Grep it, or Read it with offset/limit.]
+[truncated: no complete line fits the 96KB limit; kept 98304 bytes of a single 4200000-byte line. Captured output saved to <path> — Grep it, or Read it with offset/limit.]
 ```
 
 A marker always states which end survived, how much was kept out of the total,
 the limit that applied, and where to get the rest. The spill sentence appears
-only when a full copy was actually written.
+only when the captured copy was written. If stderr exceeded the capture
+ceiling, its omission notice precedes the result marker. The spill contains
+the retained suffix, which may start inside a line at a UTF-8 character
+boundary. The final diagnostic stays at the end of the result.
 
 Read/Glob/Grep do not embed a marker in their payload: the window metadata
 (`offset`, `lineCount`, `totalLines`, `truncated`) plus a `notice` string carry

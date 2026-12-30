@@ -424,9 +424,15 @@ being fetched on every subsequent poll.
   6. Read the binary file.
   7. Run a shell command that prints far past the shell budget on stdout, then
      one that fails after printing progress noise on stderr, and open the spill
-     file named in each marker.
+     file named in each marker. Repeat the failing command with more than
+     512 KiB of noise and separately with 200,000 newlines, then a unique
+     final diagnostic and a nonzero exit.
   8. Ask a question that needs several tool batches, and watch the transcript
      between batches.
+  9. On the same Kylin ARM64 machine, compare baseline and candidate peak
+     host-core RSS separately for Read and Grep on the same large file.
+     Place a token past character 16,384 within the 128 KiB matching limit,
+     then repeat it on the next short line. Check both line numbers and tags.
 - **Expected**:
   - Every description carries its parameters and the real limit numbers.
   - No single tool result exceeds its budget: 128 KB for Read/Glob/Grep, 96 KB
@@ -447,7 +453,11 @@ being fetched on every subsequent poll.
     model; Grep skips it silently.
   - Bash stdout keeps its head, stderr keeps its tail, both markers name which
     end survived and the spill path, and each spill file opens with the fuller
-    output.
+    output. Beyond either capture limit, the stderr omission notice remains
+    visible and the result and spill end with the unique diagnostic.
+  - Read and Grep agree on the tag and line numbers. Only the fully displayed
+    line grants edit access. Record both RSS comparisons and investigate
+    any increase before acceptance.
   - The agent answers in the language the user wrote in, precedes each tool
     batch with a sentence about what it is doing, never leaves more than one
     batch without new visible text, and ends with a self-contained result.

@@ -151,6 +151,12 @@ distinction is deliberate and must not be collapsed.
 | Retained text per session | 8 MiB | LRU path eviction until under the ceiling |
 | Single-file retention | 2 MiB | file is hashed and tagged but its text is not retained; recovery is unavailable for it |
 
+Read and Grep compute the whole-file tag in blocks, including text outside
+the displayed window. Once normalized text exceeds the single-file limit,
+the scanner drops its snapshot buffer and continues hashing. Even a line
+larger than the snapshot limit has a bounded display prefix. Its continuation
+does not advance the line number or grant edit access to the clipped line.
+
 The store lives in host-core process memory under the existing session state
 lock. It is dropped when the session is deleted, when the workspace is switched,
 and at process exit. It is never persisted: a tag from a previous run is
