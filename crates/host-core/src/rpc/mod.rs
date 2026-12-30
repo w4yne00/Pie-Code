@@ -845,8 +845,9 @@ fn drop_session_side_data(st: &mut AppState, id: &str) {
     st.continuation_roots
         .retain(|(session, _), _| session != id);
     crate::session_artifacts::remove_session(&st.data_dir, id);
-    st.background_tasks
-        .cancel_continuations(Some(id), None, None);
+    if let Err(error) = st.cancel_continuations(Some(id), None, None) {
+        tracing::error!(%error, "failed to withdraw deleted session continuations");
+    }
     st.background_tasks.stop_session_running(id);
     scratch::remove_session_dir(&st.data_dir, id);
     visualizations::remove_session_dir(&st.data_dir, id);
@@ -2637,7 +2638,8 @@ pub(crate) async fn handle_request(
                 .and_then(Value::as_bool)
                 != Some(true)
             {
-                st.background_tasks.cancel_continuations(None, None, None);
+                st.cancel_continuations(None, None, None)
+                    .map_err(|e| rpc_err(1000, e, "INTERNAL"))?;
             }
             // Keep the marketplace channel in memory aligned with settings.
             // Legacy source values are ignored, so this remains the official

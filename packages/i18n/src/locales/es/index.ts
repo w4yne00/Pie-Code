@@ -870,7 +870,7 @@ export const es = {
   backgroundTasks: {
     continuationpending: "Continuar al finalizar",
     continuationReady: "Esperando para continuar",
-    continuationIdleExit: "Salió en reposo; se reanuda",
+    continuationIdleExit: "Sesión inactiva, lista para reanudarse",
     continuationstarted: "Continuación iniciada",
     continuationconsumed: "Resultado recibido",
     continuationcancelled: "Continuación cancelada",

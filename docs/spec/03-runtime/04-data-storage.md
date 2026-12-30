@@ -2364,3 +2364,12 @@ upgrade chain first. Reopening schema 33 does not repeat the repair or replace
 the backup. Mode snapshots, permissions, and staged-run contracts are unchanged.
 Older Host binaries reject schema 33; retain the compatible backup rather than
 deleting application data or manually lowering the version marker.
+
+## Pending background results (schema v37)
+
+The v36 upgrade backs up the database and adds an empty
+`pending_background_results` table. Only opted-in jobs register a row.
+The job ID identifies its session, source turn and original request. Settlement
+stores command, shell, elapsed time, terminal state and bounded output rings.
+Session deletion cascades. Claim, normal consumption, disabling and cancellation
+remove the row. Startup drops incomplete rows and restores only settled results.

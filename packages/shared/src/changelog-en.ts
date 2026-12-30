@@ -9,7 +9,7 @@ export const enEntries: ChangelogEntry[] = [
       "Find, preview and save earlier file versions by turn in new sessions, even after background work finishes.",
       "Review storage use before clearing file history. Originals and exported copies are kept.",
       "Queued messages survive session switches and restarts, and Send now keeps its row until the reply is safely stored; immediate sending and answer versions are preserved.",
-      "Background results stay with their session after a runtime interruption, appear once, and a clean idle exit is labeled as an exit rather than a failure.",
+      "Background results stay with their session after a runtime interruption, appear once, and a clean exit is labeled as an exit rather than a failure.",
     ],
   },
   {

@@ -107,6 +107,7 @@ function restoreFixture() {
     startHost: async () => {},
     startSidecar: async () => {},
     drainApprovedPlanExecutions: async () => {},
+    wakeBackgroundContinuations: () => order.push("continuations:ready"),
     applyNetworkProxyFromAppSettings: async () => {},
     plugins,
     setCurrentWorkspacePath: () => {},
@@ -132,6 +133,7 @@ test("startup plugin restore notifies the renderer after every enabled plugin lo
   secondLoad.resolve();
   await boot;
 
+  assert.equal(order.at(-1), "continuations:ready");
   assert.deepEqual(events, [{
     channel: "pluginChanged",
     payload: { reason: "restore" },

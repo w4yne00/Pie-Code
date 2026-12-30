@@ -869,7 +869,7 @@ export const ptBR = {
   backgroundTasks: {
     continuationpending: "Continuar ao concluir",
     continuationReady: "Aguardando para continuar",
-    continuationIdleExit: "Encerrou ocioso; retomando",
+    continuationIdleExit: "Sessão ociosa, pronta para retomar",
     continuationstarted: "Continuação iniciada",
     continuationconsumed: "Resultado recebido",
     continuationcancelled: "Continuação cancelada",

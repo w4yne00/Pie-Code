@@ -1120,8 +1120,9 @@ abandoned on input or cancellation, and no global AppState lock is held during
 the wait. Terminal notification follows output draining. Explicit stop reuses
 the supervisor's process-tree cleanup and reports its actual settled outcome
 or a still-running snapshot with stopRequested. The model's reads and desktop
-reads do not consume each other's logs. Retention and Host restart still bound
-how long a finished ID can be queried.
+reads do not consume each other's logs. A settled, pending opt-in result
+survives Host restart in its original session until claimed or withdrawn.
+Other job history and running processes remain local to the Host lifetime.
 
 On macOS, if exit cleanup is denied after the Host successfully signalled the
 group and reaped the child, it briefly checks whether the process group still

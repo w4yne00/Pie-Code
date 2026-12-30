@@ -904,6 +904,7 @@ runtimeLifecycle = createRuntimeLifecycle({
   startHost,
   startSidecar,
   drainApprovedPlanExecutions,
+  wakeBackgroundContinuations: backgroundContinuations.wake,
   applyNetworkProxyFromAppSettings,
   plugins,
   setCurrentWorkspacePath,

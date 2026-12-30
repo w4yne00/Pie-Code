@@ -1,5 +1,4 @@
-//! Host-lifetime continuation intents. Pending results remain in the original
-//! job registry, bounded independently from ordinary finished-job history.
+//! Continuation intents pin bounded job results until delivery or withdrawal.
 use super::*;
 use crate::state::AppState;
 use rusqlite::OptionalExtension;
@@ -102,31 +101,63 @@ pub fn authorize_registration(
     Ok(())
 }
 
-impl BackgroundTaskRegistry {
+impl AppState {
+    pub(crate) fn finish_continuation(
+        &mut self,
+        id: &str,
+        state: ContinuationState,
+    ) -> Result<(), String> {
+        let entry = self
+            .background_tasks
+            .continuations
+            .get_mut(id)
+            .ok_or("missing continuation")?;
+        recovery::withdraw(&self.db, id)?;
+        entry.state = state;
+        bump_change_counter();
+        Ok(())
+    }
+
     pub fn cancel_continuations(
         &mut self,
         session_id: Option<&str>,
         source_turn: Option<&str>,
         id: Option<&str>,
-    ) {
-        let mut changed = false;
-        for (job_id, entry) in &mut self.continuations {
+    ) -> Result<(), String> {
+        let mut ids = Vec::new();
+        for (job_id, entry) in &self.background_tasks.continuations {
             if entry.state != ContinuationState::Pending
                 || id.is_some_and(|id| id != job_id)
                 || source_turn.is_some_and(|turn| turn != entry.source_turn_id)
                 || session_id.is_some_and(|session| {
-                    self.tasks
+                    self.background_tasks
+                        .tasks
                         .get(job_id)
                         .is_none_or(|task| task.session_id != session)
                 })
             {
                 continue;
             }
-            entry.state = ContinuationState::Cancelled;
-            changed = true;
+            ids.push(job_id.clone());
         }
-        if changed {
-            bump_change_counter();
+        if ids.is_empty() {
+            return Ok(());
         }
+        let tx = self
+            .db
+            .conn()
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        for job_id in &ids {
+            recovery::withdraw(&self.db, job_id)?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        for id in ids {
+            if let Some(entry) = self.background_tasks.continuations.get_mut(&id) {
+                entry.state = ContinuationState::Cancelled;
+            }
+        }
+        bump_change_counter();
+        Ok(())
     }
 }

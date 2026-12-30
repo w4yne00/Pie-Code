@@ -9,7 +9,7 @@ export const frEntries: ChangelogEntry[] = [
       "Dans les nouvelles sessions, prévisualisez et enregistrez les versions par demande, y compris les résultats des tâches en arrière-plan.",
       "Consultez l’espace utilisé avant d’effacer l’historique. Les originaux et les copies exportées sont conservés.",
       "Les messages en file d’attente survivent au changement de session et aux redémarrages, et Envoyer maintenant conserve la ligne jusqu’à l’enregistrement sûr de la réponse ; l’envoi immédiat et les versions de réponse sont préservés.",
-      "Les résultats d’arrière-plan restent dans leur session après une interruption du runtime et n’apparaissent qu’une fois. Une sortie normale au repos est indiquée comme une sortie, pas comme un échec.",
+      "Les résultats d’arrière-plan restent dans leur session après une interruption du runtime et n’apparaissent qu’une fois. Une sortie normale est indiquée comme une sortie, pas comme un échec.",
     ],
   },
   {

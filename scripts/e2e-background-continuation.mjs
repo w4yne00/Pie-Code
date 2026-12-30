@@ -128,8 +128,8 @@ try {
   // Actual settings writes revoke pending intent without touching its process.
   await writeFile(join(workspace, "waiting.cjs"), "setInterval(() => {}, 1000)");
   const source = await beginTurn(host, owner.id);
-  const execute = (call, command) => host.call("tools.execute", {
-    sessionId: owner.id, turnId: source, toolCallId: call, toolName: "Bash", mode: "agent", runInBackground: true,
+  const execute = (call, command, turnId = source) => host.call("tools.execute", {
+    sessionId: owner.id, turnId, toolCallId: call, toolName: "Bash", mode: "agent", runInBackground: true,
     expectedCommandShellId: commandShell.id, expectedCommandShellDialect: commandShell.dialect,
     args: { command, runInBackground: true, notifyOnExit: true },
   });
@@ -145,7 +145,35 @@ try {
   await host.call("backgroundJobs.stop", { sessionId: owner.id, id: pendingJob.id, timeoutMs: 1000 });
   await endTurn(host, source);
   assert.deepEqual((await host.call("backgroundContinuations.list", {})).tasks, []);
-  console.log(JSON.stringify({ ok: true, rounds: round, continuationTurns: starts.length, checks: ["original turn ended before process exit", "no follow-up user message", "same job and final error output", "Main identity + AgentHost admission", "tool result rather than user instruction", "single continuation", "default off", "disable revokes without killing process", "disabled launch rejected before registration"] }, null, 2));
+  // Hold admission so the completed result crosses a real Host restart.
+  clearInterval(wakeTimer);
+  coordinator.dispose();
+  coordinator = undefined;
+  await host.call("settings.set", { backgroundJobContinuationEnabled: true });
+  const original = await beginTurn(host, owner.id);
+  const finished = await execute("restart-result", "node -p 153", original);
+  assert.equal(finished.ok, true);
+  const id = finished.content.job.id;
+  const limit = Date.now() + 20_000;
+  let snapshot;
+  do {
+    snapshot = await host.call("backgroundJobs.wait", { sessionId: owner.id, id, timeoutMs: 1000 });
+  } while (snapshot.state === "running" && Date.now() < limit);
+  assert.equal(snapshot.state, "exited");
+  await endTurn(host, original);
+  await host.restart();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { tasks } = await host.call("backgroundContinuations.list", {});
+    assert.deepEqual(tasks.map(task => [task.sessionId, task.id]), [[owner.id, id]]);
+  }
+  const turnId = await beginTurn(host, owner.id);
+  const claim = () => host.call("backgroundContinuations.claim", { sessionId: owner.id, id, turnId });
+  assert.equal((await claim()).stdout.trim(), "153");
+  await assert.rejects(claim, error => error.errorCode === "PERMISSION_DENIED");
+  await endTurn(host, turnId);
+  await host.restart();
+  assert.deepEqual((await host.call("backgroundContinuations.list", {})).tasks, []);
+  console.log(JSON.stringify({ ok: true, rounds: round, continuationTurns: starts.length, checks: ["original turn ended before process exit", "no follow-up user message", "same job and final error output", "Main identity + AgentHost admission", "tool result rather than user instruction", "single continuation", "default off", "disable revokes without killing process", "disabled launch rejected before registration", "settled result survives restart and is claimed once"] }, null, 2));
 } finally {
   clearInterval(wakeTimer); coordinator?.dispose(); await runtime?.dispose(); await host.stop(); await new Promise(resolve => provider.close(resolve));
 }

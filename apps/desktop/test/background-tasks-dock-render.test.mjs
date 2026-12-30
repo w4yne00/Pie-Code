@@ -252,7 +252,7 @@ test("task actions distinguish stopping, dismissing, and cancelling continuation
         assert.equal(/>Cancel continuation<\/button>/.test(html), continuation === "pending", context);
         if (state !== "running" && continuation === "pending") {
           if (state === "exited") {
-            assert.match(html, /Exited while idle/, context);
+            assert.match(html, /Session idle; ready to resume/, context);
             assert.doesNotMatch(html, /Waiting to resume/, context);
           } else {
             assert.match(html, /Waiting to resume/, context);
@@ -268,6 +268,9 @@ test("a finished continuation waits for an idle session only while that session 
     const row = { ...task("busy-exit", "exited", 0), continuation: "pending" };
     const html = render({ tasks: [row], sessionTasks: [row], sessionRunning: true });
     assert.match(html, /Waiting to resume/);
-    assert.doesNotMatch(html, /Exited while idle/);
+    assert.doesNotMatch(html, /Session idle; ready to resume/);
+    const idle = render({ tasks: [row], sessionTasks: [row], sessionRunning: false });
+    assert.match(idle, /Session idle; ready to resume/);
+    assert.doesNotMatch(idle, /Exited while idle|Waiting to resume/);
   });
 });
