@@ -6,6 +6,8 @@ import type { RuntimeProviderConfig } from "./provider-binding.js";
 
 type Request = {
   model: string;
+  max_tokens?: number;
+  max_completion_tokens?: number;
   messages: Array<{ role: string; content: string | Array<{ text?: string }> | null }>;
   tools?: unknown[];
 };
@@ -158,6 +160,28 @@ it("resumes the active goal from the checkpoint before applying input sent durin
   }
 });
 
+it("bounds a summary request and continues subsequent prompts without repeated compaction", async () => {
+  const f = fixture((_request, summary, turn) => summary
+    ? completion("The fixture was read and is ready to report.")
+    : turn === 1 ? completion({ id: "read-for-summary", name: "Read" }, 17_000) : completion("Reported."),
+  { contextWindow: 32_000, systemPrompt: "System." });
+
+  try {
+    await f.runtime.prompt("Read and report the fixture.", "goal", "turn-1");
+    await f.runtime.prompt("Continue the report.", "followup", "turn-2");
+
+    expect(f.timeline).toEqual(["turn", "summary", "checkpoint", "turn", "turn"]);
+    const maxTokens = f.requests[1]?.max_tokens ?? f.requests[1]?.max_completion_tokens;
+    expect(maxTokens).toBeGreaterThan(0);
+    expect(maxTokens).toBeLessThanOrEqual(8_192);
+    expect(f.checkpoints).toHaveLength(1);
+    expect(f.checkpoints[0]?.summary).toContain("The fixture was read and is ready to report.");
+    expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it("continues after a failed summary with the recent tool result instead of its stale request usage", async () => {
   const goal = "Read the fixture and use its existing result.";
   const latestInput = "Keep the result in the report.";
@@ -199,7 +223,7 @@ it("shrinks a failed summary's recent window if the full request would not fit",
   const f = fixture((_request, summary, turn) => {
     if (summary) return Response.json({ error: { message: "Fixture summary is unavailable." } }, { status: 400 });
     return turn === 1 ? completion({ id: "large-read", name: "Read" }, 17_000) : completion("Recovered.");
-  }, { contextWindow: 32_000, toolResult: largeResult, systemPrompt: "Instruction ".repeat(3_200) });
+  }, { contextWindow: 32_000, history: [], toolResult: largeResult, systemPrompt: "Instruction ".repeat(3_200) });
 
   try {
     await f.runtime.prompt(goal);
@@ -465,16 +489,16 @@ it("does not charge the next request for steering that belongs to a later batch"
   }
 });
 
-it("fails explicitly when the fallback cannot retain any of the active goal", async () => {
+it("fails before dispatch when the system prompt leaves no room for the active goal", async () => {
   const f = fixture((_request, summary, turn) => {
     if (summary) return Response.json({ error: { message: "Fixture summary is unavailable." } }, { status: 400 });
     return turn === 1 ? completion({ id: "read-before-no-room", name: "Read" }, 17_000) : completion("Recovered.");
-  }, { contextWindow: 32_000, systemPrompt: "Instruction ".repeat(3_238) });
+  }, { contextWindow: 32_000, history: [], systemPrompt: "Instruction ".repeat(3_238) });
 
   try {
     await f.runtime.prompt("Verify the report against the updated fixture. ".repeat(10));
 
-    expect(f.timeline).toEqual(["turn", "summary"]);
+    expect(f.timeline).toEqual([]);
     expect(f.checkpoints).toEqual([]);
     expect(f.events.map(({ event }) => event)).toContainEqual(expect.objectContaining({
       type: "error", error: expect.objectContaining({ code: "CONTEXT_COMPACTION_FAILED" }),

@@ -240,7 +240,7 @@ try {
         [released],
         "the idle session is released and the one with a running turn is kept",
       );
-      assert.match(stderr, new RegExp(`\\[runtime\\] released idle ${released} after \\d+s`));
+      await waitFor(() => new RegExp(`\\[runtime\\] released idle ${released} after \\d+s`).test(stderr), "idle release log");
       assert.equal(await runtimeCount(), 1);
       unblock();
       await busy.finish();
@@ -270,6 +270,17 @@ try {
       const usage = await host.call("session.usageCost", { sessionId: released });
       assert.equal(usage.turnCount, 2);
       assert.equal(usage.requestCount, 3);
+      assert.deepEqual(
+        rows.filter((row) => row.role === "assistant").map((row) => row.usage?.totalTokens),
+        [15, 15, 15],
+        "each metered request remains visible after reopening",
+      );
+      const timeline = await host.call("plugin.usage.listTurns", { pluginId: "fixture", sessionId: released });
+      assert.deepEqual(
+        timeline.turns.map((turn) => [turn.inputTokens, turn.outputTokens]),
+        [[20, 10], [10, 5]],
+        "the tool continuation and reopened turn each retain their exact totals",
+      );
       console.log("PASS: the released session's next turn extends its earlier request, so prompt caching still applies");
 
       const waiting = (await createSession(host, workspace, "Waiting for approval")).id;

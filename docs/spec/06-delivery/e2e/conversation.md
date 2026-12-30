@@ -4000,10 +4000,15 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   7. In the isolated overflow fixture, pause compaction after the first provider
      response exceeds the context window. Inspect the rendered assistant turn,
      then let the retry complete.
+  8. Update the skill catalog between requests so its pending system update
+     crosses the automatic trigger. Repeat with an update too large to fit.
+     Follow a successful checkpoint with another small prompt.
 - **Expected**: Automatic session compaction starts at
    `floor(hardLimit * 0.9)` for prompt, approved-plan, and in-run turn
    preflights; the estimate includes serialized messages, the active system
    prompt, and tool schemas. A request is never issued at or above `hardLimit`.
+   Pending system updates count before they are persisted; the oversized update
+   cannot reach the provider, and a small follow-up does not compact again.
    A failed soft-trigger summary may proceed only while below the hard budget,
    and hard-limit failure remains fail-closed. A completed-turn checkpoint has
    an empty retained tail; the next request contains its summary plus task C

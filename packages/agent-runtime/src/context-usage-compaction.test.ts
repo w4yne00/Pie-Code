@@ -101,6 +101,32 @@ async function fixture(history: UiMessage[] = [], usage: WireUsage = highUsage, 
 }
 
 describe("reported context occupancy and compaction", () => {
+  it("counts a pending system update before deciding to compact", async () => {
+    const f = await fixture([], { input_tokens: 70_000, output_tokens: 10, total_tokens: 70_010 });
+    await f.runtime.prompt("Start the task.", "user-1", "turn-1");
+    f.runtime.setPluginSkills([{ id: "fixture/large", name: "Large instructions", description: "x".repeat(40_000) }]);
+
+    await f.runtime.prompt("Continue the task.", "user-2", "turn-2");
+
+    expect(f.timeline).toEqual(["request:1", "checkpoint", "request:2"]);
+    expect(f.events.some(({ event }) => event.type === "compaction_end" && event.ok)).toBe(true);
+    expect(JSON.stringify(f.requests[1].input)).toContain("Continue the task.");
+    expect(JSON.stringify(f.requests[1].input)).toContain("Large instructions");
+    await f.runtime.prompt("Continue once more.", "user-3", "turn-3");
+    expect(f.timeline).toEqual(["request:1", "checkpoint", "request:2", "request:3"]);
+  });
+
+  it("does not send a request when a pending system update cannot fit after compaction", async () => {
+    const f = await fixture([], { input_tokens: 70_000, output_tokens: 10, total_tokens: 70_010 });
+    await f.runtime.prompt("Start the task.", "user-1", "turn-1");
+    f.runtime.setPluginSkills([{ id: "fixture/large", name: "Large instructions", description: "x".repeat(400_000) }]);
+
+    await f.runtime.prompt("Continue the task.", "user-2", "turn-2");
+
+    expect(f.requests).toHaveLength(1);
+    expect(f.events.some(({ event }) => event.type === "error")).toBe(true);
+  });
+
   it("compacts before a new request when cached input is absent from the reported total", async () => {
     const f = await fixture();
     await f.runtime.prompt("Start the task.", "user-1", "turn-1");

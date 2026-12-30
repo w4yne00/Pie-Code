@@ -546,6 +546,9 @@ assistant turn in the same run — including between a completed tool batch and
 the follow-up model request. A new user prompt is checked before its first
 provider request through `automaticCompactionNeeded` in `prompt()`, including
 the pending user message.
+Preflight also includes system updates created in the live runtime but not yet
+written to the transcript, so neither the automatic trigger nor the hard guard
+can omit instructions or tool declarations that the next request will carry.
 
 For every pi loop turn:
 

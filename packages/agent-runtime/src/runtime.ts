@@ -7383,7 +7383,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private automaticCompactionNeeded(pendingPrompt?: AgentMessage | AgentMessage[]): boolean {
-    const budget = this.nextRequestBudget(this.liveSessionContext().messages, pendingPrompt);
+    const budget = this.nextRequestBudget(this.preflightContextMessages(), pendingPrompt);
     return (
       this.compactionEnabled &&
       budget.tokens >= automaticCompactionThresholdFor(budget)
@@ -7391,8 +7391,16 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private automaticCompactionWouldExceedHardLimit(pendingPrompt?: AgentMessage | AgentMessage[]): boolean {
-    const budget = this.nextRequestBudget(this.liveSessionContext().messages, pendingPrompt);
+    const budget = this.nextRequestBudget(this.preflightContextMessages(), pendingPrompt);
     return budget.tokens >= budget.hardLimit;
+  }
+
+  private preflightContextMessages(): AgentMessage[] {
+    const messages = this.liveSessionContext().messages;
+    return rebuildSystemTranscript(
+      this.agent.state.messages.filter((message) => message.role !== "system" || !this.systemJournal.isPersisted(message)),
+      messages,
+    );
   }
 
   private retainedUserMessageBudget(budget: ContextBudget): number {
