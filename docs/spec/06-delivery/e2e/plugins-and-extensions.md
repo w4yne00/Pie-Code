@@ -4357,3 +4357,21 @@ filter across chunk and page boundaries and follow appended matches.
 Verify denial for unselected siblings, unregistered drops and revoked
 access on restore and follow. Disable and restart. Record package digest,
 visible results and process-tree egress with a positive control.
+
+## E2E-KYLIN-scratch-calc
+
+Follow the [qualification procedure](../kylin-scratch-calc.md) for #129.
+Inspect the dedicated ARM64 DEB with `--with-offline-office`. Require the
+reviewed opt-in calculator with notices and reject Log Viewer even under
+another directory name. Verify generic ARM64 and x64 DEBs exclude both,
+even if the plugin is disabled and its directory is renamed.
+On upgrade, preserve an installed copy, source selection and settings.
+
+Start offline on a clean Kylin ARM64 profile. Confirm the command is absent
+until enabled. Enable the plugin, open Scratch Calculator, enter `6 * 7`
+with a note, press Enter and confirm `42`. Switch to a second authorized
+project. Reopen the panel and verify the same local draft. Return and
+fully restart Pie Code. Verify expression, result and note survive.
+Disable with the panel open and confirm it closes. After restart confirm
+neither command nor panel is available. Re-enable and check the draft.
+Record the package digest and check for egress with a positive control.

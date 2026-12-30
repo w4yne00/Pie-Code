@@ -226,7 +226,12 @@ scenario uses the Skill's XML extraction route; optional pandoc-based
 conversion, legacy formats, PDF rendering, and tracked-change acceptance
 are outside this Word qualification.
 
+For 0.25.2, stage the [reviewed Scratch Calculator archive](kylin-scratch-calc.md)
+outside the checkout on the build host. The dedicated build requires Python 3
+and the pinned archive. A clean profile starts with the calculator disabled.
+
 ```sh
+export PIE_SCRATCH_CALC_ARCHIVE=/absolute/path/to/pi.scratch-calc-0.3.4.piplug
 export PI_CODE_OFFICE_RUNTIME_DIR=/absolute/path/to/staged/office-runtime
 pnpm --filter @pi-desktop/desktop run dist:kylin
 version=$(node -p 'require("./apps/desktop/package.json").version')
