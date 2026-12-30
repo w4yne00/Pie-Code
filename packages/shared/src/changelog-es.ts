@@ -9,6 +9,7 @@ export const esEntries: ChangelogEntry[] = [
       "En sesiones nuevas, previsualiza y guarda versiones por solicitud, incluidas las de tareas en segundo plano.",
       "Consulta el espacio usado antes de borrar el historial. Se conservan los originales y las copias exportadas.",
       "Los mensajes en cola sobreviven al cambio de sesión y a los reinicios, y Enviar ahora mantiene la fila hasta que la respuesta se guarda de forma segura; se conservan el envío inmediato y las versiones de respuesta.",
+      "Los resultados en segundo plano siguen en su sesión tras una interrupción del runtime y aparecen una sola vez. Una salida limpia se muestra como salida, no como fallo.",
     ],
   },
   {

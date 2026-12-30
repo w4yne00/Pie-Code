@@ -170,6 +170,7 @@ impl AppState {
         let mcp_servers = McpServerRegistry::new(data_dir);
         let user_skills = UserSkillRegistry::new(data_dir);
         let user_subagents = UserSubagentRegistry::new(data_dir);
+        let background_tasks = crate::background_tasks::BackgroundTaskRegistry::recover(&db)?;
         Ok(Self {
             data_dir: data_dir.to_path_buf(),
             db,
@@ -183,7 +184,7 @@ impl AppState {
             user_subagents,
             config_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             config_sync_in_progress: Arc::new(AtomicBool::new(false)),
-            background_tasks: crate::background_tasks::BackgroundTaskRegistry::default(),
+            background_tasks,
             started_at: Instant::now(),
             handshook: false,
             shutting_down: false,

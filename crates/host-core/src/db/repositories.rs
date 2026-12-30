@@ -151,6 +151,7 @@ impl Database {
                 super::mode_run_elapsed_migration::initialize(&tx)?;
                 super::completion_report_migration::initialize(&tx)?;
                 super::session_artifacts_migration::initialize(&tx)?;
+                super::continuation_migration::initialize(&tx)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
                 tx.commit()?;
             }
@@ -226,7 +227,7 @@ impl Database {
             30 => {}
             31 => {}
             32 => {}
-            33..=35 => {}
+            33..=36 => {}
             legacy @ 1..=6 => {
                 let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                 drop(conn);
@@ -323,6 +324,9 @@ impl Database {
         }
         if conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 35 {
             super::turn_steering_migration::migrate(&conn, path)?;
+        }
+        if conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 36 {
+            super::continuation_migration::migrate(&conn, path)?;
         }
         let db = Self { conn, data_dir };
         db.boot_maintenance()?;

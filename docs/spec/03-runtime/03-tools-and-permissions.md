@@ -689,6 +689,12 @@ Host execution baseline:
   reported as its own condition so the two causes stay distinguishable. A spawn
   is refused when the session no longer exists, so a task can never start in a
   session that would not be able to show it.
+- A `notifyOnExit` intent stays with that session while the task or its source
+  turn is still running. After the task settles, the result is delivered once
+  even if the source turn was aborted or failed. Stopping the process reports
+  `stopped` and does not cancel the intent; cancelling the continuation does
+  not stop the process. A clean exit is `exited` with code 0, not a failure.
+  More than 64 pending intents is refused and does not start another process.
 - Background output is drained before a terminal state is published, including
   output queued when the process exits or is stopped. UTF-8 characters split
   across pipe reads remain intact. Shutdown signals do not acquire output locks.
@@ -1114,8 +1120,9 @@ abandoned on input or cancellation, and no global AppState lock is held during
 the wait. Terminal notification follows output draining. Explicit stop reuses
 the supervisor's process-tree cleanup and reports its actual settled outcome
 or a still-running snapshot with stopRequested. The model's reads and desktop
-reads do not consume each other's logs. Retention and Host restart still bound
-how long a finished ID can be queried.
+reads do not consume each other's logs. A settled, pending opt-in result
+survives Host restart in its original session until claimed or withdrawn.
+Other job history and running processes remain local to the Host lifetime.
 
 On macOS, if exit cleanup is denied after the Host successfully signalled the
 group and reaped the child, it briefly checks whether the process group still

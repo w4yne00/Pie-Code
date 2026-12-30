@@ -538,6 +538,23 @@ test("a direct follow-up cannot open a turn while the interrupted transcript is 
   assert.deepEqual(f.writes, ["hello", "follow-up"]);
 });
 
+test("a restarted Host checks restored results after reconnecting the sidecar", async () => {
+  const events = [];
+  const runtimeState = { sidecar: { setHost: () => events.push("connected") } };
+  const runtime = createRuntimeLifecycle({
+    runtimeState,
+    logger: { app() {} },
+    sendToRenderer() {},
+    async startHost() { runtimeState.host = { async call() {} }; },
+    isQuitting: () => false,
+    getDisplayLocale: () => "en",
+    wakeBackgroundContinuations: () => events.push("check"),
+    async drainApprovedPlanExecutions() {},
+  });
+  await runtime.superviseRestart("host");
+  assert.deepEqual(events, ["connected", "check"]);
+});
+
 test("a configured replacement is ready while approved-plan dispatch waits for the session", async () => {
   const coordination = createSessionCoordination({ activeTurns: new Map() });
   const releasePromptLock = await coordination.acquireSessionOperation("target");

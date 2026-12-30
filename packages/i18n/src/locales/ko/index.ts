@@ -879,6 +879,7 @@ export const ko = {
   backgroundTasks: {
     continuationpending: "완료 후 계속",
     continuationReady: "대화 재개 대기 중",
+    continuationIdleExit: "세션 유휴 상태, 재개 준비 완료",
     continuationstarted: "재개 시작됨",
     continuationconsumed: "결과 수신됨",
     continuationcancelled: "재개 취소됨",

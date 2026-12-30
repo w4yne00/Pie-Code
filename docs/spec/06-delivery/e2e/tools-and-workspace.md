@@ -11,10 +11,17 @@
    In two new sessions sharing a directory, overwrite matching Word, Excel
    and PDF filenames across rounds. After restart verify the selected
    versions and compare preview and exported bytes with each original.
-3. Run `node scripts/e2e-background-continuation.mjs`. Switch projects
+3. With continuation enabled, stop separate jobs via `backgroundJobs.stop`
+   and `backgroundTasks.stop`. Verify one stopped result per job. Let another
+   job exit successfully while busy, then go idle and check the current
+   session label. Restart Host before claim, list twice and claim once.
+   After a second restart verify the same result cannot be claimed again.
+   Run `node scripts/e2e-background-continuation.mjs`. Switch projects
    and turns before completion. Check both the late file and the follow-up
    edit belong to the first request exactly once. Host tests cover saturated
-   continuation capacity, repeated consumption and export.
+   continuation capacity, an aborted source turn and a duplicate claim
+   delivering one result, a manual stop reported as stopped, a clean exit
+   code of 0, repeated consumption and export.
 4. Archive and restore. Inspect count and size in session history and
    dismiss both cleanup and deletion. Reopen a version. Confirm cleanup,
    then repeat for deletion. Preserve the project, exports and other session.

@@ -845,6 +845,9 @@ fn drop_session_side_data(st: &mut AppState, id: &str) {
     st.continuation_roots
         .retain(|(session, _), _| session != id);
     crate::session_artifacts::remove_session(&st.data_dir, id);
+    if let Err(error) = st.cancel_continuations(Some(id), None, None) {
+        tracing::error!(%error, "failed to withdraw deleted session continuations");
+    }
     st.background_tasks.stop_session_running(id);
     scratch::remove_session_dir(&st.data_dir, id);
     visualizations::remove_session_dir(&st.data_dir, id);
@@ -2635,7 +2638,8 @@ pub(crate) async fn handle_request(
                 .and_then(Value::as_bool)
                 != Some(true)
             {
-                st.background_tasks.cancel_continuations(None, None, None);
+                st.cancel_continuations(None, None, None)
+                    .map_err(|e| rpc_err(1000, e, "INTERNAL"))?;
             }
             // Keep the marketplace channel in memory aligned with settings.
             // Legacy source values are ignored, so this remains the official
@@ -4227,12 +4231,12 @@ pub(crate) async fn handle_request(
                 .get("id")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let mut st = state.lock().await;
-            st.background_tasks
-                .cancel_continuations(None, None, Some(id));
+            let st = state.lock().await;
             // Signalling is enough: the supervisor kills the tree, records the
             // terminal state, and bumps the change counter, which fans out the
             // `backgroundTasks.changed` notification for this same task.
+            // Continuation stays pending so the stopped result can be delivered
+            // once; cancelling continuation is a separate control.
             let found = background_tasks::stop_task(&st.background_tasks, id)
                 .await
                 .map_err(|message| rpc_err(1000, message, "INTERNAL"))?;

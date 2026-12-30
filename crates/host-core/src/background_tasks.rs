@@ -17,9 +17,10 @@ use std::time::{Duration, Instant};
 
 pub(crate) mod continuations;
 pub(crate) mod jobs;
+mod recovery;
 
 use crate::tools;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use tokio::sync::{watch, Mutex};
 
@@ -37,7 +38,7 @@ pub(crate) const MAX_RUNNING_TASKS_TOTAL: usize = 64;
 /// Bounded set of finished tasks kept so the UI can show what just exited.
 const FINISHED_TASK_HISTORY: usize = 16;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BackgroundTaskState {
     Running,
@@ -48,7 +49,7 @@ pub enum BackgroundTaskState {
 
 /// Shared between the registry entry and the detached supervisor task. The
 /// supervisor writes output and the terminal state; RPC handlers read.
-#[derive(Debug)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct TaskShared {
     pub(crate) artifact_failed: bool,
     state: BackgroundTaskState,
@@ -304,22 +305,20 @@ pub(crate) async fn spawn_background_task_with_continuation(
             ),
         ));
     }
-    let task = register_spawned_task(
-        &mut st.background_tasks,
-        session_id,
-        command,
-        command_shell_id,
-        runner,
-        on_changed,
-    );
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut store = None;
     if let Some(turn_id) = source_turn {
         let request_id = st
             .continuation_roots
             .get(&(session_id.to_owned(), turn_id.to_owned()))
             .cloned()
             .unwrap_or_else(|| turn_id.to_owned());
+        store = Some(
+            recovery::register(&st.db, &id, session_id, turn_id, &request_id)
+                .map_err(|e| ("INTERNAL".to_owned(), e.to_string()))?,
+        );
         st.background_tasks.continuations.insert(
-            task.id.clone(),
+            id.clone(),
             continuations::Continuation {
                 source_turn_id: turn_id.to_owned(),
                 request_id,
@@ -327,6 +326,15 @@ pub(crate) async fn spawn_background_task_with_continuation(
             },
         );
     }
+    let task = register_spawned_task(
+        &mut st.background_tasks,
+        session_id,
+        command,
+        command_shell_id,
+        runner,
+        on_changed,
+        (id, store),
+    );
     // A start is a state change too. Without this bump the renderer would only
     // learn about the task once it finished, so the running-tasks bar would stay
     // empty for exactly as long as the process was alive.
@@ -341,10 +349,11 @@ fn register_spawned_task(
     command_shell_id: &str,
     runner: tools::SpawnedToolRunner,
     on_changed: Arc<dyn Fn() + Send + Sync>,
+    (id, store): (String, Option<std::path::PathBuf>),
 ) -> BackgroundTask {
     let (stop, stop_rx) = watch::channel(false);
     let task = BackgroundTask {
-        id: uuid::Uuid::new_v4().to_string(),
+        id,
         session_id: session_id.to_string(),
         command: command.to_string(),
         command_shell_id: command_shell_id.to_string(),
@@ -365,7 +374,7 @@ fn register_spawned_task(
     registry.order.push(task.id.clone());
     registry.tasks.insert(task.id.clone(), task.clone());
     registry.prune_finished();
-    tokio::spawn(supervise(task.clone(), runner, stop_rx, on_changed));
+    tokio::spawn(supervise(task.clone(), runner, stop_rx, on_changed, store));
     task
 }
 
@@ -377,6 +386,7 @@ async fn supervise(
     mut runner: tools::SpawnedToolRunner,
     mut stop_rx: watch::Receiver<bool>,
     on_changed: Arc<dyn Fn() + Send + Sync>,
+    store: Option<std::path::PathBuf>,
 ) {
     let stdout_pipe = runner.stdout.take();
     let stderr_pipe = runner.stderr.take();
@@ -490,7 +500,13 @@ async fn supervise(
         shared.truncated |= stdout_dropped || stderr_dropped;
         shared.state = state;
         shared.exit_code = exit_code;
-        task.settled.send_replace(Some(task.started_at.elapsed()));
+        let elapsed = task.started_at.elapsed();
+        if let Some(path) = store {
+            if let Err(error) = recovery::save(path, &task, &shared, elapsed).await {
+                tracing::error!(%error, "failed to persist pending background result");
+            }
+        }
+        task.settled.send_replace(Some(elapsed));
     }
     on_changed();
 }
@@ -674,6 +690,7 @@ pub(crate) mod tests {
             shell,
             runner,
             Arc::new(move || notify.notify_one()),
+            (uuid::Uuid::new_v4().to_string(), None),
         );
         // On this current-thread runtime the stop is queued before the
         // supervisor first polls the already-finished child.
@@ -710,6 +727,7 @@ pub(crate) mod tests {
             shell,
             runner,
             Arc::new(move || notify.notify_one()),
+            (uuid::Uuid::new_v4().to_string(), None),
         );
         let output_lock = task.shared.lock().await;
         stop_all_running_sync(&registry);

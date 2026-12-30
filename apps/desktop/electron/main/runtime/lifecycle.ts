@@ -30,6 +30,7 @@ export type RuntimeLifecycleDependencies = {
   startHost: () => Promise<void>;
   startSidecar: () => Promise<void>;
   drainApprovedPlanExecutions: () => Promise<void>;
+  wakeBackgroundContinuations?: () => void;
   applyNetworkProxyFromAppSettings: (settings: unknown) => Promise<unknown>;
   plugins: PluginRuntime;
   setCurrentWorkspacePath: (path: string | null) => void;
@@ -54,6 +55,7 @@ export function createRuntimeLifecycle({
   startHost,
   startSidecar,
   drainApprovedPlanExecutions,
+  wakeBackgroundContinuations,
   applyNetworkProxyFromAppSettings,
   plugins,
   setCurrentWorkspacePath,
@@ -120,6 +122,7 @@ export function createRuntimeLifecycle({
       sidecar: startSidecar,
     },
     afterRestart: (kind) => {
+      wakeBackgroundContinuations?.();
       if (kind === "host") return drainApprovedPlanExecutions();
       // A prompt holding a session operation may be waiting for this restart;
       // approved-plan dispatch needs that same operation, not vice versa.
@@ -318,6 +321,8 @@ export function createRuntimeLifecycle({
         data: String(error),
       }),
     );
+    // Restored results predate the Host change subscription.
+    wakeBackgroundContinuations?.();
   };
 
   return { superviseRestart, bootHostStatus, runtimeArch, bootBackends };

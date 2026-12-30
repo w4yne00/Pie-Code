@@ -879,6 +879,7 @@ export const tr = {
   backgroundTasks: {
     continuationpending: "Bitince devam et",
     continuationReady: "Devam etmek için bekliyor",
+    continuationIdleExit: "Oturum boşta, sürdürmeye hazır",
     continuationstarted: "Devam başlatıldı",
     continuationconsumed: "Sonuç alındı",
     continuationcancelled: "Devam iptal edildi",

@@ -25,17 +25,21 @@ pub(super) async fn handle(
         if request.id.is_none() && request.session_id.is_none() {
             return Err(rpc_err(1002, "id or sessionId required", "INVALID_PARAMS"));
         }
-        st.background_tasks.cancel_continuations(
+        st.cancel_continuations(
             request.session_id.as_deref(),
             request.turn_id.as_deref(),
             request.id.as_deref(),
-        );
+        )
+        .map_err(|e| rpc_err(1000, e, "INTERNAL"))?;
         return Ok(json!({"ok": true}));
     }
     if !continuations::enabled(&st).map_err(|e| rpc_err(1000, e, "INTERNAL"))? {
-        st.background_tasks.cancel_continuations(None, None, None);
+        st.cancel_continuations(None, None, None)
+            .map_err(|e| rpc_err(1000, e, "INTERNAL"))?;
     }
-    // Source cancellation is durable and wins even if Main missed its event.
+    // Explicit cancellation and a disabled setting win. A source turn that
+    // stops, errors, or is interrupted does not: its settled result is still
+    // delivered once, and a manual process stop is reported as stopped.
     let mut pending: Vec<_> = st
         .background_tasks
         .continuations
@@ -56,6 +60,7 @@ pub(super) async fn handle(
             .map(|task| task.started_at)
     });
     let mut ready = Vec::new();
+    let mut waiting = Vec::new();
     for (id, source_turn, request_id) in pending {
         let Some(task) = st.background_tasks.tasks.get(&id).cloned() else {
             continue;
@@ -67,24 +72,30 @@ pub(super) async fn handle(
         if policy != Some(sessions::ToolPolicy::Agent)
             || !continuations::agent_session(&st, &task.session_id)
                 .map_err(|e| rpc_err(1000, e, "INTERNAL"))?
-            || source_status
-                .as_deref()
-                .is_none_or(|status| status == "aborted" || status == "error")
-            || *task.stop.borrow()
+            || source_status.is_none()
         {
-            st.background_tasks
-                .cancel_continuations(None, None, Some(&id));
+            st.cancel_continuations(None, None, Some(&id))
+                .map_err(|e| rpc_err(1000, e, "INTERNAL"))?;
             continue;
         }
-        if source_status.as_deref() == Some("completed") && task.settled.borrow().is_some() {
-            ready.push(json!({
-                "id": id, "sessionId": task.session_id,
-                "sourceTurnId": source_turn, "requestId": request_id,
-            }));
+        let identity = json!({
+            "id": id,
+            "sessionId": task.session_id,
+            "sourceTurnId": source_turn,
+            "requestId": request_id,
+        });
+        if source_status.as_deref() == Some("running") || task.settled.borrow().is_none() {
+            waiting.push(identity);
+            continue;
         }
+        let snapshot = jobs::snapshot(&task, false).await;
+        let mut item = identity;
+        item["state"] = snapshot["state"].clone();
+        item["exitCode"] = snapshot["exitCode"].clone();
+        ready.push(item);
     }
     if method == "backgroundContinuations.list" {
-        return Ok(json!({"tasks": ready}));
+        return Ok(json!({"tasks": ready, "pending": waiting}));
     }
     let session_id = request
         .session_id
@@ -104,9 +115,8 @@ pub(super) async fn handle(
     match method {
         "backgroundContinuations.consume" => {
             if task.settled.borrow().is_some() && current == Some(ContinuationState::Pending) {
-                st.background_tasks.continuations.get_mut(id).unwrap().state =
-                    ContinuationState::Consumed;
-                background_tasks::bump_change_counter();
+                st.finish_continuation(id, ContinuationState::Consumed)
+                    .map_err(|e| rpc_err(1000, e, "INTERNAL"))?;
             }
             Ok(json!({"ok": true}))
         }
@@ -130,9 +140,8 @@ pub(super) async fn handle(
             }
             // One-shot claim immediately before sidecar dispatch. Ambiguous
             // failures are never automatically retried into duplicate turns.
-            st.background_tasks.continuations.get_mut(id).unwrap().state =
-                ContinuationState::Started;
-            background_tasks::bump_change_counter();
+            st.finish_continuation(id, ContinuationState::Started)
+                .map_err(|e| rpc_err(1000, e, "INTERNAL"))?;
             Ok(jobs::snapshot(&task, true).await)
         }
         "backgroundContinuations.fail" => {
@@ -140,9 +149,8 @@ pub(super) async fn handle(
                 current,
                 Some(ContinuationState::Pending | ContinuationState::Started)
             ) {
-                st.background_tasks.continuations.get_mut(id).unwrap().state =
-                    ContinuationState::Failed;
-                background_tasks::bump_change_counter();
+                st.finish_continuation(id, ContinuationState::Failed)
+                    .map_err(|e| rpc_err(1000, e, "INTERNAL"))?;
             }
             Ok(json!({"ok": true}))
         }
@@ -153,6 +161,7 @@ pub(super) async fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::background_tasks;
     async fn fixture(enabled: bool) -> (tempfile::TempDir, Arc<Mutex<AppState>>, String, String) {
         let dir = tempfile::tempdir().unwrap();
         let st = AppState::open(dir.path()).unwrap();
@@ -177,6 +186,16 @@ mod tests {
         } else {
             "printf final-output; printf final-error >&2; exit 7"
         };
+        spawn_command(state, dir, session, turn, command).await
+    }
+
+    async fn spawn_command(
+        state: &Mutex<AppState>,
+        dir: &Path,
+        session: &str,
+        turn: &str,
+        command: &str,
+    ) -> Result<String, (String, String)> {
         let shell = tools::shell::default_shell_id();
         let config = background_tasks::tests::resolve_runner_config(shell, command, dir, None)?;
         background_tasks::spawn_background_task_with_continuation(
@@ -206,6 +225,64 @@ mod tests {
     async fn end(state: &Mutex<AppState>, turn: &str, reason: &str) {
         sessions::end_turn(&state.lock().await.db, turn, reason, None, None, false).unwrap();
     }
+    async fn claim_once(state: &Arc<Mutex<AppState>>, session: &str, id: &str) -> Value {
+        let next = sessions::begin_turn(&state.lock().await.db, session, None, None).unwrap();
+        let args = json!({"sessionId":session,"id":id,"turnId":next});
+        let result = handle(state.clone(), "backgroundContinuations.claim", args.clone())
+            .await
+            .unwrap();
+        assert!(handle(state.clone(), "backgroundContinuations.claim", args)
+            .await
+            .is_err());
+        result
+    }
+
+    #[tokio::test]
+    async fn restart_recovers_only_unclaimed_results_in_the_original_session() {
+        let (dir, state, session, turn) = fixture(true).await;
+        let id = spawn(&state, dir.path(), &session, &turn).await.unwrap();
+        settle(&state, &session, &id).await;
+        let running = "unfinished";
+        state
+            .lock()
+            .await
+            .db
+            .conn()
+            .execute(
+                "INSERT INTO pending_background_results(id,session_id,source_turn_id,request_id)
+             VALUES (?1,?2,?3,?3)",
+                rusqlite::params![running, session, turn],
+            )
+            .unwrap();
+        // A crash can leave the source turn running in the database.
+        drop(state);
+        let state = Arc::new(Mutex::new(AppState::open(dir.path()).unwrap()));
+        assert!(!state
+            .lock()
+            .await
+            .background_tasks
+            .tasks
+            .contains_key(running));
+        for _ in 0..2 {
+            let list = handle(state.clone(), "backgroundContinuations.list", json!({}))
+                .await
+                .unwrap();
+            assert_eq!(list["tasks"][0]["id"], id);
+            assert_eq!(list["tasks"][0]["sessionId"], session);
+        }
+        let result = claim_once(&state, &session, &id).await;
+        assert_eq!(result["stdout"], "final-output");
+        assert_eq!(result["exitCode"], 7);
+        drop(state);
+        let state = Arc::new(Mutex::new(AppState::open(dir.path()).unwrap()));
+        assert_eq!(
+            handle(state, "backgroundContinuations.list", json!({}))
+                .await
+                .unwrap()["tasks"],
+            json!([])
+        );
+    }
+
     #[tokio::test]
     async fn disabled_registration_is_rejected() {
         let (dir, state, session, turn) = fixture(false).await;
@@ -223,12 +300,12 @@ mod tests {
         let (dir, state, session, turn) = fixture(true).await;
         let id = spawn(&state, dir.path(), &session, &turn).await.unwrap();
         settle(&state, &session, &id).await;
-        assert_eq!(
-            handle(state.clone(), "backgroundContinuations.list", json!({}))
-                .await
-                .unwrap()["tasks"],
-            json!([])
-        );
+        let waiting = handle(state.clone(), "backgroundContinuations.list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(waiting["tasks"], json!([]));
+        assert_eq!(waiting["pending"][0]["sessionId"], session);
+        assert_eq!(waiting["pending"][0]["id"], id);
         end(&state, &turn, "completed").await;
         assert_eq!(
             handle(state.clone(), "backgroundContinuations.list", json!({}))
@@ -239,21 +316,14 @@ mod tests {
                 .len(),
             1
         );
-        let next = sessions::begin_turn(&state.lock().await.db, &session, None, None).unwrap();
-        let args = json!({"sessionId":session,"id":id,"turnId":next});
-        let result = handle(state.clone(), "backgroundContinuations.claim", args.clone())
-            .await
-            .unwrap();
+        let result = claim_once(&state, &session, &id).await;
         assert_eq!(result["stdout"], "final-output");
-        assert_eq!(result["stderr"], "final-error");
+        assert!(result["stderr"].as_str().unwrap().contains("final-error"));
         assert_eq!(result["exitCode"], 7);
-        assert!(handle(state.clone(), "backgroundContinuations.claim", args)
-            .await
-            .is_err());
     }
     #[tokio::test]
-    async fn consumed_cancelled_disabled_and_aborted_jobs_never_resume() {
-        for scenario in ["consumed", "cancelled", "disabled", "aborted"] {
+    async fn consumed_cancelled_and_disabled_never_resume() {
+        for scenario in ["consumed", "cancelled", "disabled"] {
             let (dir, state, session, turn) = fixture(true).await;
             let id = spawn(&state, dir.path(), &session, &turn).await.unwrap();
             settle(&state, &session, &id).await;
@@ -281,16 +351,7 @@ mod tests {
                     .set_setting("app", &json!({"backgroundJobContinuationEnabled":false}))
                     .unwrap();
             }
-            end(
-                &state,
-                &turn,
-                if scenario == "aborted" {
-                    "aborted"
-                } else {
-                    "completed"
-                },
-            )
-            .await;
+            end(&state, &turn, "completed").await;
             assert_eq!(
                 handle(state.clone(), "backgroundContinuations.list", json!({}))
                     .await
@@ -301,7 +362,122 @@ mod tests {
             // Revocation never discards the original result.
             let task = jobs::find(&state.lock().await.background_tasks, &session, &id).unwrap();
             assert_eq!(jobs::snapshot(&task, true).await["exitCode"], 7);
+            drop(state);
+            let reopened = Arc::new(Mutex::new(AppState::open(dir.path()).unwrap()));
+            assert!(
+                reopened
+                    .lock()
+                    .await
+                    .background_tasks
+                    .continuations
+                    .is_empty(),
+                "{scenario}"
+            );
         }
+    }
+    #[tokio::test]
+    async fn an_aborted_source_turn_delivers_the_settled_result_once() {
+        let (dir, state, session, turn) = fixture(true).await;
+        let id = spawn(&state, dir.path(), &session, &turn).await.unwrap();
+        end(&state, &turn, "aborted").await;
+        settle(&state, &session, &id).await;
+        let listed = handle(state.clone(), "backgroundContinuations.list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(listed["tasks"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["tasks"][0]["sessionId"], session);
+        assert_eq!(listed["tasks"][0]["state"], "failed");
+        assert_eq!(listed["tasks"][0]["exitCode"], 7);
+        let duplicate = handle(state.clone(), "backgroundContinuations.list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(duplicate["tasks"].as_array().unwrap().len(), 1);
+        let result = claim_once(&state, &session, &id).await;
+        assert_eq!(result["exitCode"], 7);
+        assert_eq!(result["state"], "failed");
+        assert_eq!(
+            handle(state.clone(), "backgroundContinuations.list", json!({}))
+                .await
+                .unwrap()["tasks"],
+            json!([])
+        );
+    }
+    #[tokio::test]
+    async fn manual_stop_reports_stopped_instead_of_dropping_the_result() {
+        for method in ["backgroundTasks.stop", "backgroundJobs.stop"] {
+            let (dir, state, session, turn) = fixture(true).await;
+            let command = if cfg!(windows) {
+                "Start-Sleep -Seconds 30"
+            } else {
+                "sleep 30"
+            };
+            let id = spawn_command(&state, dir.path(), &session, &turn, command)
+                .await
+                .unwrap();
+            state.lock().await.handshook = true;
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            let params = if method == "backgroundJobs.stop" {
+                json!({"id": id, "sessionId": session})
+            } else {
+                json!({"id": id})
+            };
+            crate::rpc::handle_request(state.clone(), method, params, tx)
+                .await
+                .unwrap();
+            settle(&state, &session, &id).await;
+            end(&state, &turn, "completed").await;
+            let listed = handle(state.clone(), "backgroundContinuations.list", json!({}))
+                .await
+                .unwrap();
+            assert_eq!(listed["tasks"].as_array().unwrap().len(), 1);
+            assert_eq!(listed["tasks"][0]["state"], "stopped");
+            assert_eq!(
+                state.lock().await.background_tasks.continuations[&id].state,
+                ContinuationState::Pending
+            );
+            let result = claim_once(&state, &session, &id).await;
+            assert_eq!(result["state"], "stopped");
+        }
+    }
+    #[tokio::test]
+    async fn a_clean_exit_is_reported_as_exited_with_code_zero() {
+        let (dir, state, session, turn) = fixture(true).await;
+        let command = "exit 0";
+        let id = spawn_command(&state, dir.path(), &session, &turn, command)
+            .await
+            .unwrap();
+        settle(&state, &session, &id).await;
+        end(&state, &turn, "completed").await;
+        let listed = handle(state.clone(), "backgroundContinuations.list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(listed["tasks"][0]["state"], "exited");
+        assert_eq!(listed["tasks"][0]["exitCode"], 0);
+    }
+    #[tokio::test]
+    async fn the_sixty_fifth_pending_continuation_is_refused_and_not_started() {
+        let (dir, state, session, turn) = fixture(true).await;
+        {
+            let mut st = state.lock().await;
+            for index in 0..64 {
+                st.background_tasks.continuations.insert(
+                    format!("pending-{index}"),
+                    continuations::Continuation {
+                        source_turn_id: turn.clone(),
+                        request_id: turn.clone(),
+                        state: ContinuationState::Pending,
+                    },
+                );
+            }
+        }
+        let error = spawn(&state, dir.path(), &session, &turn)
+            .await
+            .unwrap_err();
+        assert_eq!(error.0, "TOOL_FAILED");
+        assert!(error
+            .1
+            .contains("Too many pending background continuations"));
+        assert!(state.lock().await.background_tasks.tasks.is_empty());
     }
     #[tokio::test]
     async fn another_session_cannot_claim_or_consume_the_result() {

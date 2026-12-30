@@ -23,7 +23,11 @@ state; Main owns admission through the existing AgentHost and prompt handler.
 A Symbol and WeakMap carry origin, so renderer/plugin JSON cannot forge it.
 
 Pending intents pin their original result, capped at 64 per Host. They become
-ready only after process/output settlement and the source turn completes.
+ready only after process/output settlement and the source turn is no longer
+running. An aborted or failed source turn still delivers that settled result once;
+explicit cancellation is what withdraws it. Stopping the process reports the
+stopped outcome instead of dropping the intent. While the task or its source
+turn is still running, list keeps the owning session visible as pending.
 Active work and user queues retain priority. A claim under Host state locking
 is the start boundary: settings/cancellation/result receipt that precede it win;
 disabling afterward does not interrupt that already-started turn. Dispatch
@@ -48,8 +52,13 @@ Keeping a turn open via TaskWait already works and remains the default. A
 renderer timer cannot own delivery because navigation/reload must not lose it.
 Putting completion text in the durable user queue would invent user authority
 and make cancellation stale; instead Host retains a cancellable intent until
-Main can enter the normal serial admission path. No new scheduler or database
-is introduced. Intents expire with Host lifetime. Remote/native sessions,
+Main can enter the normal serial admission path. Schema v37 stores opt-in intent identity and the bounded terminal output in
+the existing Host database. A new Host restores settled, unclaimed results
+under the original session and checks current policy before dispatch. It
+discards unfinished registrations because it cannot supervise an old process
+or infer a valid exit code. Claim, ordinary receipt and cancellation delete
+the row before acknowledgement. This avoids replay after a crash between
+claim and dispatch at the cost of losing that ambiguous delivery. Remote/native sessions,
 subagent jobs, contract modes and unbounded watcher semantics are not extended.
 
 ## Validation

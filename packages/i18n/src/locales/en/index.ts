@@ -882,6 +882,7 @@ deleteRunningSessionBlocked: "Stop the running session before deleting it.",
   backgroundTasks: {
     continuationpending: "Continue when finished",
     continuationReady: "Waiting to resume",
+    continuationIdleExit: "Session idle; ready to resume",
     continuationstarted: "Continuation started",
     continuationconsumed: "Result received",
     continuationcancelled: "Continuation cancelled",

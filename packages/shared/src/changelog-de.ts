@@ -9,6 +9,7 @@ export const deEntries: ChangelogEntry[] = [
       "In neuen Sitzungen lassen sich Dateiversionen je Anfrage ansehen und speichern, auch nach Abschluss von Hintergrundaufgaben.",
       "Prüfen Sie den Speicherbedarf vor dem Löschen des Verlaufs. Originale und exportierte Kopien bleiben erhalten.",
       "Nachrichten in der Warteschlange überstehen Sitzungswechsel und Neustarts; „Jetzt senden“ behält die Zeile, bis die Antwort sicher gespeichert ist – sofortiges Senden und Antwortversionen bleiben erhalten.",
+      "Ergebnisse von Hintergrundaufgaben bleiben nach einer Laufzeitunterbrechung in ihrer Sitzung und erscheinen nur einmal. Ein normales Beenden gilt als Beenden, nicht als Fehler.",
     ],
   },
   {

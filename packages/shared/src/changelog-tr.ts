@@ -9,6 +9,7 @@ export const trEntries: ChangelogEntry[] = [
       "Yeni oturumlarda arka plan görevlerinin çıktıları dahil dosya sürümlerini istek bazında önizleyip kaydedin.",
       "Geçmişi temizlemeden önce kullanılan alanı inceleyin. Asıl dosyalar ve dışa aktarılan kopyalar korunur.",
       "Kuyruktaki iletiler oturum değişimlerinde ve yeniden başlatmalarda korunur; Şimdi gönder, yanıt güvenle kaydedilene kadar satırı tutar; anında gönderim ve yanıt sürümleri korunur.",
+      "Arka plan sonuçları çalışma zamanı kesilse de oturumunda kalır ve yalnızca bir kez görünür. Normal çıkış, hata değil çıkış olarak gösterilir.",
     ],
   },
   {

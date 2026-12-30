@@ -870,6 +870,7 @@ export const fr = {
   backgroundTasks: {
     continuationpending: "Reprendre à la fin",
     continuationReady: "En attente de reprise",
+    continuationIdleExit: "Session inactive, prête à reprendre",
     continuationstarted: "Reprise démarrée",
     continuationconsumed: "Résultat reçu",
     continuationcancelled: "Reprise annulée",
