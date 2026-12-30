@@ -3,7 +3,7 @@ import {
   estimateMessageTokens as estimateProviderMessageTokens,
   getLastAssistantUsageInfo,
 } from "@earendil-works/pi-ai/utils/estimate";
-import { LocalRequestError } from "@earendil-works/pi-ai";
+import { getCurrentSystemMessage, LocalRequestError } from "@earendil-works/pi-ai";
 import { validateHostedSearchMessages } from "@earendil-works/pi-ai/utils/hosted-search";
 import type { Api, Message, Model } from "@earendil-works/pi-ai";
 import { contextOccupancyTokens } from "@pi-desktop/shared";
@@ -106,4 +106,25 @@ export function estimateContextTokens(
     trailingTokens,
     lastUsageIndex,
   };
+}
+
+/** Estimate a request whose adapter folds system updates into one current state. */
+export function estimateFoldedContextTokens(messages: AgentMessage[], model: Model<Api>): ContextUsageEstimate {
+  const estimate = estimateContextTokens(messages, model);
+  const systemTokens = (items: AgentMessage[]) => {
+    const system = getCurrentSystemMessage(items);
+    return system ? estimateTokens(system, model) : 0;
+  };
+  if (estimate.lastUsageIndex === null) {
+    const tokens = systemTokens(messages) + messages.reduce(
+      (sum, message) => sum + (message.role === "system" ? 0 : estimateTokens(message, model)), 0,
+    );
+    return { tokens, usageTokens: 0, trailingTokens: tokens, lastUsageIndex: null };
+  }
+  const prefix = messages.slice(0, estimate.lastUsageIndex + 1);
+  const tail = messages.slice(estimate.lastUsageIndex + 1);
+  const trailingTokens = Math.max(0, systemTokens(messages) - systemTokens(prefix)) + tail.reduce(
+    (sum, message) => sum + (message.role === "system" ? 0 : estimateTokens(message, model)), 0,
+  );
+  return { ...estimate, trailingTokens, tokens: estimate.usageTokens + trailingTokens };
 }

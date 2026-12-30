@@ -183,9 +183,13 @@ it("bounds a summary request and continues subsequent prompts without repeated c
 });
 
 it("keeps repeated long-session summaries within budget and converges", async () => {
-  const summaryText = "checkpoint " + "x".repeat(12_000);
-  const f = fixture((_request, summary, turn) => summary
-    ? completion(summaryText)
+  const f = fixture((request, summary, turn) => summary
+    ? completion((() => {
+        const prompt = request.messages.map(messageText).join("\n");
+        const previous = prompt.match(/<previous-summary>\n([\s\S]*?)\n<\/previous-summary>/)?.[1];
+        const outputLimit = request.max_tokens ?? request.max_completion_tokens ?? 0;
+        return `${previous ?? "checkpoint " + "x".repeat(12_000)}\nupdated report`.slice(0, outputLimit * 3);
+      })())
     : turn === 1 ? completion({ id: "long-session-read", name: "Read" }, 17_000)
       : completion("Reported.", turn === 2 ? 17_000 : 100),
   { contextWindow: 32_000, systemPrompt: "System." });
@@ -196,12 +200,15 @@ it("keeps repeated long-session summaries within budget and converges", async ()
     expect(f.timeline).toEqual(["turn", "summary", "checkpoint", "turn", "summary", "checkpoint", "turn", "turn"]);
     expect(f.checkpoints).toHaveLength(2);
     expect(f.checkpoints.every((checkpoint) => checkpoint.summary.length < 13_000)).toBe(true);
+    expect(f.checkpoints[1]!.summary).toContain(f.checkpoints[0]!.summary);
+    expect(f.checkpoints[1]!.summary.length).toBeGreaterThan(f.checkpoints[0]!.summary.length);
     for (const [index, step] of f.timeline.entries()) {
       if (step !== "summary") continue;
       const requestIndex = f.timeline.slice(0, index).filter((entry) => entry !== "checkpoint").length;
       const request = f.requests[requestIndex]!;
-      expect(estimateOutputCapInputTokens(request)).toBeLessThan(32_000);
-      expect(request.max_tokens ?? request.max_completion_tokens).toBeLessThanOrEqual(8_192);
+      const outputLimit = request.max_tokens ?? request.max_completion_tokens ?? 0;
+      expect(outputLimit).toBeGreaterThan(0);
+      expect(estimateOutputCapInputTokens(request) + outputLimit).toBeLessThan(32_000);
     }
     expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
   } finally {

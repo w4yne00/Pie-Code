@@ -17,6 +17,7 @@ import { AgentSidecar } from "../packages/host-runtime/dist/agent-sidecar.js";
 import { DEEPSEEK_MODELS } from "../packages/agent-runtime/node_modules/@earendil-works/pi-ai/dist/providers/deepseek.models.js";
 import { modelConfigFromPi } from "../packages/agent-runtime/dist/model-capabilities.js";
 import { PROTOCOL_VERSION } from "../packages/shared/dist/protocol.js";
+import { summarizeMessageUsage } from "../packages/shared/dist/model-statistics.js";
 import { withScenario } from "./e2e/fixture.mjs";
 import { resolveHostBinary } from "./e2e/host.mjs";
 import { createSession } from "./e2e/session.mjs";
@@ -291,6 +292,12 @@ try {
         timeline.turns.reduce(([input, output], turn) => [input + turn.inputTokens, output + turn.outputTokens], [0, 0]),
         [30, 15],
         "session totals include each metered request exactly once",
+      );
+      const sessionUsage = summarizeMessageUsage(rows);
+      assert.deepEqual(
+        [sessionUsage?.inputTokens, sessionUsage?.outputTokens, sessionUsage?.totalTokens],
+        [30, 15, 45],
+        "the production session summary matches the reopened timeline",
       );
       console.log("PASS: the released session's next turn extends its earlier request, so prompt caching still applies");
 

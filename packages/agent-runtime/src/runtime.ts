@@ -55,7 +55,6 @@ import {
 import {
   cleanupSessionResources,
   isContextOverflow,
-  getCurrentSystemMessage,
   getCurrentTools,
   getToolStateChanges,
   toToolDeclaration,
@@ -183,6 +182,7 @@ import { compact } from "./pi-runtime-compaction-summary.js";
 import {
   ESTIMATED_TEXT_CHARS_PER_TOKEN,
   estimateContextTokens,
+  estimateFoldedContextTokens,
   estimateTokens,
 } from "./pi-runtime-estimates.js";
 import { convertToLlm } from "./pi-runtime-messages.js";
@@ -2215,10 +2215,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         // same shape).
         // The target model travels with the estimate: hosted search only
         // costs what this model's adapter will actually replay.
-        this.inFlightContextEstimate = estimateContextTokens(
-          requestInput.messages,
-          m,
-        );
+        this.inFlightContextEstimate = supportsMidConversationSystemMessages(m)
+          ? estimateContextTokens(requestInput.messages, m)
+          : estimateFoldedContextTokens(requestInput.messages, m);
         // A new model request starts a new transport streak: the evidence that
         // justified a rebuild does not carry into the next request (issue #234).
         this.providerFetchFailure = undefined;
@@ -7306,7 +7305,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // once unanchored calibration has learned it, while keeping that overhead as
     // a hard floor before the first usable sample.
     const calibratedMessageTokens = this.contextCalibration.correct(
-      estimateContextTokens(messages, this.model),
+      supportsMidConversationSystemMessages(this.model)
+        ? estimateContextTokens(messages, this.model)
+        : estimateFoldedContextTokens(messages, this.model),
     );
     const requestTokens = estimateOutputCapInputTokens(
       {
@@ -7398,14 +7399,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   private preflightContextMessages(): AgentMessage[] {
     const messages = this.liveSessionContext().messages;
-    let live = this.agent.state.messages.filter((message) => message.role !== "system" || !this.systemJournal.isPersisted(message));
-    if (!supportsMidConversationSystemMessages(this.model)) {
-      const pending = live.filter((message) => message.role === "system");
-      const folded = getCurrentSystemMessage(pending);
-      if (folded) live = [...live.filter((message) => message.role !== "system"), folded];
-    }
     return rebuildSystemTranscript(
-      live,
+      this.agent.state.messages.filter((message) => message.role !== "system" || !this.systemJournal.isPersisted(message)),
       messages,
     );
   }
