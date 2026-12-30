@@ -35,11 +35,9 @@ import {
   isNetSocketUrlAllowedWithGrant,
   isNetUrlAllowedWithGrant,
   matchesBusTopic,
-  matchFsGlob,
   normalizeFsPath,
   parseNetDomains,
   parseSkillFrontmatter,
-  PLUGIN_FS_LIST_MAX_ENTRIES,
   pluginMcpToolKey,
   pluginSkillId,
   pluginThemeId,
@@ -113,6 +111,8 @@ import {
   resolveRealPathWithinRoot,
   resolveWithinRoot,
 } from "@pi-desktop/host-runtime";
+import { watchPluginHost } from "./plugin-host-watchdog";
+import { globPluginFiles, listPluginFiles } from "./plugin-file-scan";
 import { pluginChildEnv } from "./child-process-env";
 import {
   readThemeAssetBytes,
@@ -491,8 +491,8 @@ export type PluginHostServices = {
   onPluginCrash?: (info: {
     pluginId: string;
     name: string;
-    /** Unsigned process exit code, matching the human-readable crash detail. */
-    exitCode: number;
+    /** Unsigned exit code. A watchdog timeout has no process status yet. */
+    exitCode?: number;
     /** Hex form for Windows hard-fault codes, when applicable. */
     exitCodeHex?: string;
   }) => void;
@@ -887,8 +887,6 @@ export const MAX_COMPLETES_PER_WINDOW = 8;
 const COMPLETE_RATE_WINDOW_MS = 60_000;
 export const MAX_COMPLETE_SYSTEM_CHARS = 32 * 1024;
 export const MAX_COMPLETE_MESSAGE_CHARS = 200_000;
-/** Kept from the pre-scope implementation: a listing is not a search index. */
-const MAX_GLOB_MATCHES = 500;
 /** Maximum bytes one plugin range call may cross the broker with. */
 const MAX_FS_READ_RANGE_BYTES = 8 * 1024 * 1024;
 /**
@@ -897,14 +895,13 @@ const MAX_FS_READ_RANGE_BYTES = 8 * 1024 * 1024;
  * string a plugin hands the host.
  */
 const MAX_VIEW_LOCATION_CHARS = 8 * 1024;
-/** Directories `pi.fs.glob` never walks into; they are noise and are denied anyway. */
-const GLOB_SKIP_DIRS = new Set([".git", "node_modules", ".venv", "__pycache__"]);
 /** Entries in one plugin's write ledger; oldest are dropped past this. */
 const MAX_WRITE_LEDGER_ENTRIES = 2000;
 /** Host-owned file inside the plugin's data dir; the plugin API cannot reach it. */
 const WRITE_LEDGER_FILE = "fs-write-ledger.json";
 
 type PendingCall = {
+  initializing: boolean;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -928,6 +925,8 @@ type LoadedPlugin = {
   /** Memory-only grants created by a real panel drop gesture. */
   dropGrants: Map<string, { fullPath: string; requestPath: string }>;
   child?: PluginProcessHandle;
+  initialization: "pending" | "ready" | "failed";
+  watchdog?: ReturnType<typeof watchPluginHost>;
   pending: Map<string, PendingCall>;
   nextCallId: number;
   disposing: boolean;
@@ -1573,8 +1572,6 @@ export class PluginRuntime {
   /** Cached write ledgers, keyed by plugin id. */
   private writeLedgers = new Map<string, Record<string, number>>();
   private nextBusSubscription = 1;
-  /** Plugins being reloaded by the supervisor; their backoff must survive. */
-  private restarting = new Set<string>();
   private loaded = new Map<string, LoadedPlugin>();
   private shuttingDown = false;
   private toasts: Array<{ message: string; level?: string }> = [];
@@ -2223,6 +2220,13 @@ export class PluginRuntime {
     }
   }
 
+  private assertLoadingInstance(loaded: LoadedPlugin): void {
+    const id = loaded.manifest.id;
+    if (loaded.disposing || this.loaded.get(id) !== loaded) {
+      throw apiError("PLUGIN_UNLOADED", `plugin unloaded: ${id}`);
+    }
+  }
+
   private assertLoadAllowed(pendingChild?: PluginProcessHandle): void {
     if (!this.shuttingDown) return;
     // A pending spawn is outside the snapshot owned by disposeAll.
@@ -2240,6 +2244,15 @@ export class PluginRuntime {
     grantedPermissions?: string[],
     options: { development?: boolean } = {},
   ): Promise<PluginManifest> {
+    return this.loadPlugin(pluginPath, grantedPermissions, options);
+  }
+
+  private async loadPlugin(
+    pluginPath: string,
+    grantedPermissions: string[] | undefined,
+    options: { development?: boolean },
+    restart?: RestartRecord,
+  ): Promise<PluginManifest> {
     this.assertLoadAllowed();
     const manifestPath = join(pluginPath, "manifest.json");
     if (!existsSync(manifestPath)) {
@@ -2253,8 +2266,22 @@ export class PluginRuntime {
       throw new Error(`PLUGIN_INVALID: ${validated.error}`);
     }
     const manifest = validated.manifest;
-    await this.unload(manifest.id);
-    this.assertLoadAllowed();
+    // Explicit disable or a new manual load drops the original record.
+    // A pending spawn is not yet in the loaded map for unload to retire.
+    const assertCurrent = (child?: PluginProcessHandle) => {
+      this.assertLoadAllowed(child);
+      if (restart && this.restarts.get(manifest.id) !== restart) {
+        try {
+          child?.kill();
+        } catch {
+          this.services.audit?.({ pluginId: manifest.id, api: "plugin.kill.error", ok: false, ts: Date.now() });
+        }
+        throw apiError("PLUGIN_UNLOADED", "Plugin restart cancelled");
+      }
+    };
+    assertCurrent();
+    await this.unloadInstance(manifest.id, restart);
+    assertCurrent();
 
     const mainPath = resolveInsidePlugin(pluginPath, manifest.main);
     if (!mainPath) {
@@ -2324,9 +2351,18 @@ export class PluginRuntime {
       this.services.hostEntry ??
       join(getModuleDirectory(import.meta.url), "plugin-host-process.js");
     const spawn = this.services.spawnProcess ?? spawnUtilityProcess;
-    this.assertLoadAllowed();
-    const child = await spawn({ pluginId: manifest.id, entry, pluginPath });
-    this.assertLoadAllowed(child);
+    assertCurrent();
+    let child: PluginProcessHandle;
+    try {
+      child = await spawn({ pluginId: manifest.id, entry, pluginPath });
+    } catch {
+      this.services.audit?.({
+        pluginId: manifest.id, api: "plugin.load.error", ok: false,
+        stage: "spawn", errorCode: "PLUGIN_LOAD_FAILED", ts: Date.now(),
+      });
+      throw apiError("PLUGIN_LOAD_FAILED", `Could not start plugin host: ${manifest.id}`);
+    }
+    assertCurrent(child);
 
     const consent = this.services.fileManagerConsent;
     const loaded: LoadedPlugin = {
@@ -2345,6 +2381,7 @@ export class PluginRuntime {
       child,
       pending: new Map(),
       nextCallId: 1,
+      initialization: "pending",
       disposing: false,
     };
     this.loaded.set(manifest.id, loaded);
@@ -2352,7 +2389,7 @@ export class PluginRuntime {
     child.onMessage((message) => this.handleChildMessage(loaded, message));
     child.onExit((code) => this.handleChildExit(loaded, code));
     child.onLog?.((level, message) => {
-      if (!message) return;
+      if (!message || loaded.initialization !== "ready" || loaded.disposing) return;
       this.services.audit?.({
         pluginId: manifest.id,
         api: "plugin.stdio",
@@ -2375,26 +2412,48 @@ export class PluginRuntime {
         PLUGIN_LOAD_TIMEOUT_MS,
       );
     } catch (error) {
-      if (loaded.disposing) throw error;
-      await this.unload(manifest.id);
-      this.services.audit?.({
-        pluginId: manifest.id,
-        api: "plugin.load.error",
-        ok: false,
-        errorCode: (error as PluginApiError).code ?? "PLUGIN_LOAD_FAILED",
-        ts: Date.now(),
-      });
-      throw error;
+      const failure = error as PluginApiError;
+      const code = failure.code === "TIMEOUT" || failure.code === "PLUGIN_INVALID"
+        ? failure.code : "PLUGIN_LOAD_FAILED";
+      // A child can exit after replying but before this continuation runs.
+      // Preserve its classified init failure even if exit already cleaned up.
+      if (failure.code !== "PLUGIN_UNLOADED") {
+        this.services.audit?.({
+          pluginId: manifest.id, api: "plugin.load.error", ok: false,
+          stage: "init", errorCode: code, ts: Date.now(),
+        });
+      }
+      if (!loaded.disposing && this.loaded.get(manifest.id) === loaded) {
+        loaded.initialization = "failed";
+        await this.unloadInstance(manifest.id, restart);
+      } else if (failure.code === "PLUGIN_CRASHED" || failure.code === "PLUGIN_UNLOADED") {
+        throw failure;
+      }
+      if (code === "PLUGIN_INVALID") throw failure;
+      throw apiError(code, `Plugin initialization failed: ${manifest.id} (${code})`);
     }
 
-    if (loaded.disposing || this.loaded.get(manifest.id) !== loaded) {
-      throw apiError("PLUGIN_UNLOADED", `plugin unloaded: ${manifest.id}`);
-    }
+    this.assertLoadingInstance(loaded);
+    loaded.initialization = "ready";
+    loaded.watchdog = watchPluginHost(
+      id => child.postMessage({ t: "ping", id }),
+      () => {
+        if (loaded.disposing || this.loaded.get(manifest.id) !== loaded) return;
+        this.handleChildExit(loaded, null);
+        try {
+          child.kill();
+        } catch {
+          this.services.audit?.({ pluginId: manifest.id, api: "plugin.kill.error", ok: false, ts: Date.now() });
+        }
+      },
+    );
     this.registerSkills(loaded);
     this.registerAgentExtensions(loaded);
     this.registerThemes(loaded);
     await this.registerMcpServers(loaded);
+    this.assertLoadingInstance(loaded);
     await this.startServices(loaded);
+    this.assertLoadingInstance(loaded);
     // After the child's `onLoad`, so the plugin's commands already exist: a
     // declared shortcut whose command was never registered is reported and
     // skipped rather than held against a command that cannot run.
@@ -2416,19 +2475,30 @@ export class PluginRuntime {
 
   /** Deregister contributions, run `onUnload` in the child, then stop it. */
   async unload(pluginId: string): Promise<void> {
+    return this.unloadInstance(pluginId);
+  }
+
+  private async unloadInstance(pluginId: string, restart?: RestartRecord): Promise<void> {
     const loaded = this.loaded.get(pluginId);
     if (loaded) {
       loaded.disposing = true;
+      loaded.watchdog?.stop();
       this.toolInvocations.cancelOwner(loaded, "Plugin unloaded");
-      // An explicit stop ends supervision; a supervisor-driven reload keeps it.
-      if (!this.restarting.has(pluginId)) {
-        this.cancelRestarts(pluginId);
-        this.desktopConsent.revoke(pluginId);
+    }
+    // During backoff the dead instance is already absent from the loaded map.
+    if (!restart) {
+      this.cancelRestarts(pluginId);
+      this.desktopConsent.revoke(pluginId);
+      if (!loaded) {
+        for (const [key, service] of this.serviceStates) {
+          if (service.pluginId === pluginId) this.serviceStates.delete(key);
+        }
       }
+    }
+    if (loaded) {
       await this.stopServices(loaded);
     }
     if (loaded?.child) {
-      loaded.disposing = true;
       try {
         await this.sendToChild(
           loaded,
@@ -2439,8 +2509,11 @@ export class PluginRuntime {
         // A stuck or already-dead child must never block teardown.
       }
       this.rejectPending(loaded, apiError("PLUGIN_UNLOADED", `plugin unloaded: ${pluginId}`));
+      // Detach before kill, which can synchronously deliver the exit callback.
+      const child = loaded.child;
+      loaded.child = undefined;
       try {
-        loaded.child.kill();
+        child?.kill();
       } catch {
         // Already gone.
       }
@@ -2520,9 +2593,10 @@ export class PluginRuntime {
     // stopping must already be covered by the guard in `handleChildExit`.
     for (const loaded of loadedPlugins) {
       loaded.disposing = true;
+      loaded.watchdog?.stop();
       this.toolInvocations.cancelOwner(loaded, "Application shutting down");
-      this.cancelRestarts(loaded.manifest.id);
     }
+    for (const id of this.restarts.keys()) this.cancelRestarts(id);
     this.disposeWatchers();
     // Per-plugin removal would ask the renderer to refresh after host-core stops.
     this.agentExtensions.clear();
@@ -2870,6 +2944,7 @@ export class PluginRuntime {
         cancelChild(error);
       }, timeoutMs);
       loaded.pending.set(id, {
+        initializing: message.t === "init",
         resolve: (value) => { cleanup(); resolvePromise(value); },
         reject: (error) => { cleanup(); rejectPromise(error); },
         timer,
@@ -2885,7 +2960,13 @@ export class PluginRuntime {
 
   private handleChildMessage(loaded: LoadedPlugin, message: any): void {
     if (!message || typeof message !== "object") return;
+    if (message.t === "pong") {
+      loaded.watchdog?.pong(message.id);
+      return;
+    }
     if (message.t === "ping") {
+      if (this.loaded.get(loaded.manifest.id) !== loaded) return;
+      loaded.watchdog?.heartbeat();
       // Parent-liveness keepalive: the host exits if this round-trip stops.
       loaded.child?.postMessage({ t: "pong", id: message.id });
       return;
@@ -2896,10 +2977,18 @@ export class PluginRuntime {
       loaded.pending.delete(message.id);
       clearTimeout(entry.timer);
       if (message.ok) entry.resolve(message.value);
-      else entry.reject(apiError(message.error?.code ?? "UNKNOWN", message.error?.message ?? "plugin call failed"));
+      else if (entry.initializing) {
+        // Classify before an exit can race this reply. Only the fixed host
+        // validation diagnostic may cross the boundary unchanged.
+        const oauth = "OAuth providers require an onProviderOAuth hook";
+        entry.reject(message.error?.code === "PLUGIN_INVALID" && message.error?.message === oauth
+          ? apiError("PLUGIN_INVALID", oauth)
+          : apiError("PLUGIN_LOAD_FAILED", "Plugin initialization failed"));
+      } else entry.reject(apiError(message.error?.code ?? "UNKNOWN", message.error?.message ?? "plugin call failed"));
       return;
     }
     if (message.t === "log") {
+      if (loaded.initialization !== "ready" || loaded.disposing) return;
       this.services.audit?.({
         pluginId: loaded.manifest.id,
         api: "plugin.log",
@@ -2916,10 +3005,12 @@ export class PluginRuntime {
         }
         return this.dispatchHostCall(loaded, String(message.api ?? ""), message.args ?? []);
       })
-        .then((value) =>
-          loaded.child?.postMessage({ t: "res", id: message.id, ok: true, value: value ?? null }),
-        )
-        .catch((error: PluginApiError) =>
+        .then((value) => {
+          if (this.loaded.get(loaded.manifest.id) !== loaded) return;
+          loaded.child?.postMessage({ t: "res", id: message.id, ok: true, value: value ?? null });
+        })
+        .catch((error: PluginApiError) => {
+          if (this.loaded.get(loaded.manifest.id) !== loaded) return;
           loaded.child?.postMessage({
             t: "res",
             id: message.id,
@@ -2928,8 +3019,8 @@ export class PluginRuntime {
               code: pluginCallErrorCode(error),
               message: error?.message ?? String(error),
             },
-          }),
-        );
+          });
+        });
     }
   }
 
@@ -3552,18 +3643,39 @@ export class PluginRuntime {
     }
   }
 
-  private handleChildExit(loaded: LoadedPlugin, code: number): void {
+  private auditHostExit(pluginId: string, code: number | null) {
+    const exitCode = code === null ? undefined : childExitUnsigned(code);
+    const exitCodeHex = code === null ? undefined : childExitHex(code);
+    const status = { exitCode, ...(exitCodeHex ? { exitCodeHex } : {}) };
+    this.services.audit?.({
+      pluginId,
+      api: code === null ? "plugin.stall" : "plugin.crash",
+      ok: false,
+      errorCode: code === null ? "TIMEOUT" : "PLUGIN_CRASHED",
+      ...status,
+      ts: Date.now(),
+    });
+    return status;
+  }
+
+  private handleChildExit(loaded: LoadedPlugin, code: number | null): void {
+    loaded.watchdog?.stop();
     this.toolInvocations.cancelOwner(loaded, "Plugin host process exited");
-    if (loaded.disposing) return;
-    if (this.loaded.get(loaded.manifest.id) !== loaded) return;
     const pluginId = loaded.manifest.id;
+    if (this.loaded.get(pluginId) !== loaded || !loaded.child) return;
+    loaded.child = undefined;
+    if (loaded.disposing) {
+      // Teardown owns cleanup. Release its hook without starting a second
+      // cleanup or restart, but retain a spontaneous exit after failed init.
+      this.rejectPending(loaded, apiError("PLUGIN_UNLOADED", `plugin unloaded: ${pluginId}`));
+      if (loaded.initialization === "failed" && !this.shuttingDown) this.auditHostExit(pluginId, code);
+      return;
+    }
     // The exit code is the diagnosis for a crash report: a Windows hard fault
     // (0xC0000005 and friends) and a plugin's own process.exit(1) are different
     // bugs. Do not copy plugin stdout/stderr into user-visible errors or crash
     // audit records because plugin output may contain workspace data or secrets.
-    const detail = childExitLabel(code);
-    const exitCode = childExitUnsigned(code);
-    const exitCodeHex = childExitHex(code);
+    const detail = code === null ? "heartbeat timeout" : childExitLabel(code);
     this.rejectPending(
       loaded,
       apiError(
@@ -3571,26 +3683,18 @@ export class PluginRuntime {
         `plugin host process exited: ${pluginId} (${detail})`,
       ),
     );
+    loaded.disposing = true;
     this.clearContributions(pluginId);
     this.loaded.delete(pluginId);
     void this.services.closePanel(pluginId);
-    this.services.audit?.({
-      pluginId,
-      api: "plugin.crash",
-      ok: false,
-      errorCode: "PLUGIN_CRASHED",
-      exitCode,
-      ...(exitCodeHex ? { exitCodeHex } : {}),
-      ts: Date.now(),
-    });
+    const status = this.auditHostExit(pluginId, code);
     this.services.showToast(`Plugin stopped unexpectedly: ${loaded.manifest.name}`, "error");
     this.services.onPluginCrash?.({
       pluginId,
       name: loaded.manifest.name,
-      exitCode,
-      ...(exitCodeHex ? { exitCodeHex } : {}),
+      ...status,
     });
-    this.superviseCrash(loaded, code);
+    this.superviseCrash(loaded, detail);
   }
 
   /**
@@ -3598,14 +3702,14 @@ export class PluginRuntime {
    * with exponential backoff, and after `MAX_SERVICE_RESTARTS` leave the plugin
    * down rather than spin forever — the failed state is what the user sees.
    */
-  private superviseCrash(loaded: LoadedPlugin, code: number): void {
+  private superviseCrash(loaded: LoadedPlugin, detail: string): void {
     const pluginId = loaded.manifest.id;
     const declared = this.declaredServices(loaded);
     if (!declared.length) return;
     const record = this.restarts.get(pluginId) ?? { attempts: 0 };
     if (record.healthy) clearTimeout(record.healthy);
     record.healthy = undefined;
-    this.markServices(loaded, "failed", record.attempts, `plugin host process exited (${childExitLabel(code)})`);
+    this.markServices(loaded, "failed", record.attempts, `plugin host process exited (${detail})`);
 
     const restartable =
       loaded.permissions.has("background.service") &&
@@ -3640,17 +3744,18 @@ export class PluginRuntime {
     });
     record.timer = setTimeout(() => {
       record.timer = undefined;
-      void this.restartAfterCrash(loaded, record.attempts);
+      void this.restartAfterCrash(loaded, record);
     }, delayMs);
   }
 
-  private async restartAfterCrash(loaded: LoadedPlugin, attempt: number): Promise<void> {
+  private async restartAfterCrash(loaded: LoadedPlugin, record: RestartRecord): Promise<void> {
     const pluginId = loaded.manifest.id;
+    const attempt = record.attempts;
     // The user may have re-enabled or removed the plugin while we waited.
     if (this.loaded.has(pluginId) || !existsSync(loaded.path)) return;
-    this.restarting.add(pluginId);
     try {
-      await this.loadFromPath(loaded.path, [...loaded.permissions]);
+      await this.loadPlugin(loaded.path, [...loaded.permissions], {}, record);
+      if (this.restarts.get(pluginId) !== record) return;
       this.services.audit?.({
         pluginId,
         api: "plugin.service.restart",
@@ -3659,6 +3764,7 @@ export class PluginRuntime {
         ts: Date.now(),
       });
     } catch (error) {
+      if (this.restarts.get(pluginId) !== record) return;
       this.markServices(loaded, "failed", attempt, (error as Error).message);
       this.services.audit?.({
         pluginId,
@@ -3669,8 +3775,6 @@ export class PluginRuntime {
         message: (error as Error).message,
         ts: Date.now(),
       });
-    } finally {
-      this.restarting.delete(pluginId);
     }
   }
 
@@ -4250,7 +4354,11 @@ export class PluginRuntime {
       settings = {};
     }
 
+    this.assertLoadingInstance(loaded);
+    // Own the transport before connect awaits its handshake. An exit
+    // during discovery must close it along with the other contributions.
     const clients: McpServerClient[] = [];
+    this.mcpClients.set(pluginId, clients);
     for (const raw of declared) {
       if (clients.length >= MAX_MCP_SERVERS_PER_PLUGIN) {
         this.services.audit?.({
@@ -4314,9 +4422,11 @@ export class PluginRuntime {
       try {
         tools = await client.connect();
       } catch {
+        this.assertLoadingInstance(loaded);
         // The client already audited the failure; leave the server toolless.
         continue;
       }
+      this.assertLoadingInstance(loaded);
       for (const tool of tools) {
         const name = pluginMcpToolKey(server.id, tool.name);
         const fullName = pluginToolName(pluginId, name);
@@ -4337,7 +4447,6 @@ export class PluginRuntime {
         });
       }
     }
-    if (clients.length) this.mcpClients.set(pluginId, clients);
   }
 
   private skipMcpServer(
@@ -4411,6 +4520,7 @@ export class PluginRuntime {
           { t: "call", method: "service.start", payload: { id: service.id } },
           SERVICE_START_TIMEOUT_MS,
         );
+        this.assertLoadingInstance(loaded);
         this.setServiceState({
           pluginId,
           serviceId: service.id,
@@ -4426,6 +4536,7 @@ export class PluginRuntime {
           ts: Date.now(),
         });
       } catch (error) {
+        this.assertLoadingInstance(loaded);
         this.setServiceState({
           pluginId,
           serviceId: service.id,
@@ -5430,6 +5541,22 @@ export class PluginRuntime {
     if (this.loaded.get(loaded.manifest.id) !== loaded) throw apiError("PLUGIN_UNLOADED", "The plugin was unloaded during the file request");
     const rule = loaded.fsPolicy.read ?? { root: "workspace", scope: [] };
     if (this.fsRoot(loaded, rule) !== options.workspacePath) throw apiError("WORKSPACE_CHANGED", "The file view's workspace has changed");
+  }
+
+  private localFileScan(loaded: LoadedPlugin, admitted: PluginFsReadOptions) {
+    const root = admitted.workspacePath;
+    assertLocalPluginRoot(root);
+    if (!root) throw apiError("NOT_FOUND", "No workspace is open");
+    return {
+      base: realpathOrSelf(root),
+      barriers: (this.services.protectedPaths?.() ?? []).map(realpathOrSelf),
+      rule: loaded.fsPolicy.read ?? { root: "workspace" as const, scope: [] },
+      check: () => {
+        if (loaded.disposing) throw apiError("PLUGIN_UNLOADED", "Plugin is unloading");
+        this.assertFileWorkspace(loaded, admitted);
+        this.assertPermission(loaded, "fs.read");
+      },
+    };
   }
 
   private captureFileWorkspace(loaded: LoadedPlugin, options?: PluginFsReadOptions): PluginFsReadOptions {
@@ -6491,62 +6618,11 @@ export class PluginRuntime {
           const remote = await this.remoteFsRead(loaded, "list", pathFromRoot, admitted);
           if (remote?.kind === "list") return remote.entries;
           this.assertFileWorkspace(loaded, admitted);
-          this.assertPermission(loaded, "fs.read");
-          const rule = loaded.fsPolicy.read ?? { root: "workspace", scope: [] };
-          const root = admitted.workspacePath;
-          assertLocalPluginRoot(root);
           const rel = normalizeFsPath(String(pathFromRoot ?? ""));
           if (rel.split("/").includes("..")) {
             throw apiError("INVALID_ARGUMENT", "path must stay inside the root");
           }
-          const base = realpathOrSelf(root);
-          const dir = rel ? join(base, rel) : base;
-          if (this.isProtectedPath(dir)) {
-            throw apiError("PERMISSION_DENIED", "path is protected");
-          }
-          let names: string[] = [];
-          try {
-            names = readdirSync(dir);
-          } catch {
-            throw apiError("NOT_FOUND", `cannot list ${rel || "."}`);
-          }
-          const entries: Array<{
-            name: string;
-            path: string;
-            isDirectory: boolean;
-            size?: number;
-            mtimeMs?: number;
-          }> = [];
-          for (const name of names.sort()) {
-            if (entries.length >= PLUGIN_FS_LIST_MAX_ENTRIES) break;
-            const childRel = rel ? `${rel}/${name}` : name;
-            const full = join(dir, name);
-            if (isDeniedFsPath(childRel)) continue;
-            if (this.isProtectedPath(full)) continue;
-            let st: ReturnType<typeof statSync>;
-            try {
-              st = statSync(full);
-            } catch {
-              continue;
-            }
-            if (st.isDirectory()) {
-              if (GLOB_SKIP_DIRS.has(name)) continue;
-              // A directory is offered whenever anything under it could be in
-              // scope, so a narrow scope still yields a navigable tree.
-              entries.push({ name, path: childRel, isDirectory: true });
-              continue;
-            }
-            if (rule.root !== "userSelected" && !isFsPathInScope(childRel, rule.scope)) {
-              continue;
-            }
-            entries.push({
-              name,
-              path: childRel,
-              isDirectory: false,
-              size: st.size,
-              mtimeMs: st.mtimeMs,
-            });
-          }
+          const entries = await listPluginFiles(this.localFileScan(loaded, admitted), rel);
           this.services.audit?.({
             pluginId,
             api: "fs.list",
@@ -6578,52 +6654,8 @@ export class PluginRuntime {
           });
         },
         glob: async (pattern: string) => {
-          this.assertPermission(loaded, "fs.read");
-          const rule = loaded.fsPolicy.read ?? { root: "workspace", scope: [] };
-          const root = this.fsRoot(loaded, rule);
-          assertLocalPluginRoot(root);
-          if (!root) throw apiError("NOT_FOUND", "No workspace is open");
-          const matches: string[] = [];
-          const visit = (dir: string, rel = "") => {
-            if (matches.length >= MAX_GLOB_MATCHES) return;
-            let entries: string[] = [];
-            try {
-              entries = readdirSync(dir);
-            } catch {
-              return;
-            }
-            for (const entry of entries) {
-              if (matches.length >= MAX_GLOB_MATCHES) return;
-              const full = join(dir, entry);
-              const nextRel = rel ? `${rel}/${entry}` : entry;
-              let st: ReturnType<typeof statSync>;
-              try {
-                st = statSync(full);
-              } catch {
-                continue;
-              }
-              if (st.isDirectory()) {
-                // Skipped rather than filtered: walking a node_modules tree to
-                // discard every hit is the slow way to return nothing.
-                if (GLOB_SKIP_DIRS.has(entry)) continue;
-                if (this.isProtectedPath(full)) continue;
-                visit(full, nextRel);
-                continue;
-              }
-              if (!matchFsGlob(nextRel, pattern)) continue;
-              if (isDeniedFsPath(nextRel)) continue;
-              // A name is a read too: what the plugin may not open, it may not
-              // learn the existence of.
-              if (this.isProtectedPath(full)) continue;
-              // A listing is a read: what the plugin may not open, it may not
-              // learn the name of either.
-              if (rule.root !== "userSelected" && !isFsPathInScope(nextRel, rule.scope)) {
-                continue;
-              }
-              matches.push(nextRel);
-            }
-          };
-          visit(realpathOrSelf(root));
+          const admitted = this.captureFileWorkspace(loaded);
+          const matches = await globPluginFiles(this.localFileScan(loaded, admitted), pattern);
           this.services.audit?.({
             pluginId,
             api: "fs.glob",

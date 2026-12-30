@@ -462,9 +462,10 @@ export function createPluginServices({
     // A plugin host process dying is contained: contributions are already
     // deregistered by the runtime, we only have to tell the user and the UI.
     onPluginCrash: ({ pluginId, exitCode, exitCodeHex }) => {
-      logger.app("plugin", "error", "plugin host process crashed", {
+      const stalled = exitCode === undefined;
+      logger.app("plugin", "error", stalled ? "plugin host heartbeat timed out" : "plugin host process crashed", {
         pluginId,
-        code: "PLUGIN_CRASHED",
+        code: stalled ? "TIMEOUT" : "PLUGIN_CRASHED",
         data: {
           exitCode,
           ...(exitCodeHex ? { exitCodeHex } : {}),

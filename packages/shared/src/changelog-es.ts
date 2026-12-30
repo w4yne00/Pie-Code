@@ -4,6 +4,7 @@ export const esEntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
     highlights: [
+      "Los complementos analizan los archivos de forma asíncrona. Si el proceso de un complemento deja de responder, se detiene y puedes volver a activar el complemento.",
       "Las actualizaciones conservan los complementos instalados. Puedes elegir la versión incluida para el próximo reinicio. El gestor de archivos pide permisos separados para leer archivos y abrir enlaces externos.",
       "En sesiones nuevas, previsualiza y guarda versiones por solicitud, incluidas las de tareas en segundo plano.",
       "Consulta el espacio usado antes de borrar el historial. Se conservan los originales y las copias exportadas.",
