@@ -347,6 +347,11 @@ and tools, closes its panel, writes a `plugin.crash` audit entry, and emits a
 toast plus `pluginChanged` to the renderer. Declared resident services may
 trigger supervised restarts with bounded backoff.
 
+If an initialized host stops responding to liveness probes, the broker
+rejects pending calls with `PLUGIN_CRASHED` and applies the same cleanup and
+restart policy. It records `plugin.stall` with `TIMEOUT` and no exit code.
+See [Host liveness and startup diagnostics](05-plugin-lifecycle.md#host-liveness-and-startup-diagnostics).
+
 ## 9. Acceptance
 
 1. The plugin list IPC works

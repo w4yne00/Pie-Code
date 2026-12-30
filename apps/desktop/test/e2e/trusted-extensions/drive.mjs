@@ -1,5 +1,7 @@
 // MCP-control driver for the trusted extensions E2E run.
 import { readFileSync, existsSync, writeFileSync } from "node:fs";
+import { desktopFeatures } from "../../../product-features.ts";
+import { verifyProviderAccess } from "./provider-access.mjs";
 import { connectRenderer } from "./renderer.mjs";
 import { connectRenderer as connectUiRenderer } from "../plugin-ui-slots/clients.mjs";
 import { join } from "node:path";
@@ -168,157 +170,164 @@ const openedModels = await ui.run((label) => {
 check("Model configuration is reachable from Settings navigation", openedModels);
 await ui.until(() => Boolean(document.querySelector("button.model-provider-add")), null, "Add provider action");
 await ui.click("button.model-provider-add");
-await ui.until(
-  (id) => [...document.querySelectorAll("[data-subscription-vendor-id]")].some((entry) => entry.getAttribute("data-subscription-vendor-id") === id),
-  pluginOAuthId,
-  "plugin OAuth provider in the sign-in picker",
-);
-const oauthTile = `[data-subscription-vendor-id="${pluginOAuthId}"]`;
-await ui.click(oauthTile);
-const loginSurface = await ui.until(
-  () => {
-    const dialog = document.querySelector(".oauth-dialog");
-    return Boolean(dialog?.textContent?.includes("E2E-OAUTH-42") && dialog.querySelector('input[type="password"]'));
-  },
-  null,
-  "plugin OAuth device-code and secret prompt",
-);
-check("Host renders the plugin's device code and secure prompt", loginSurface);
-const loginCopy = await ui.run(() => document.querySelector(".oauth-dialog")?.textContent ?? "");
-check("Host dialog shows fixture code and prompt label", loginCopy.includes("E2E-OAUTH-42") && loginCopy.includes("Approve E2E OAuth fixture"));
-await ui.type("e2e-approved");
-await ui.click('.oauth-answer button[type="submit"]');
-await ui.until(
-  (id) => {
-    const row = document.querySelector(`[data-provider-id="${id}"]`);
-    return Boolean(row?.textContent?.includes("e2e-oauth@example.test"));
-  },
-  pluginOAuthId,
-  "signed-in OAuth account row",
-);
-const oauthRowText = await ui.run((id) => document.querySelector(`[data-provider-id="${id}"]`)?.textContent ?? "", pluginOAuthId);
-check("signed-in provider row shows the non-secret account label", oauthRowText.includes("e2e-oauth@example.test"));
-const rendererLeaksCredential = await ui.run(() =>
-  document.body.innerText.includes("expired-plugin-access") || document.body.innerText.includes("plugin-refresh"),
-);
-check("renderer does not display access or refresh tokens", rendererLeaksCredential === false);
+await verifyProviderAccess({
+  onlineServices: desktopFeatures.onlineServices,
+  ui, pluginOAuthId, check, runOnline: runOnlineOAuth,
+});
 
-const initialSession = await tool("pi_session_get", { id: sessionId });
-const initialProviderId = initialSession?.session?.providerId;
-const initialModelId = initialSession?.session?.modelId;
-if (typeof initialProviderId !== "string" || typeof initialModelId !== "string") {
-  throw new Error("E2E session did not have an initial model binding");
+async function runOnlineOAuth() {
+  await ui.until(
+    (id) => [...document.querySelectorAll("[data-subscription-vendor-id]")].some((entry) => entry.getAttribute("data-subscription-vendor-id") === id),
+    pluginOAuthId,
+    "plugin OAuth provider in the sign-in picker",
+  );
+  const oauthTile = `[data-subscription-vendor-id="${pluginOAuthId}"]`;
+  await ui.click(oauthTile);
+  const loginSurface = await ui.until(
+    () => {
+      const dialog = document.querySelector(".oauth-dialog");
+      return Boolean(dialog?.textContent?.includes("E2E-OAUTH-42") && dialog.querySelector('input[type="password"]'));
+    },
+    null,
+    "plugin OAuth device-code and secret prompt",
+  );
+  check("Host renders the plugin's device code and secure prompt", loginSurface);
+  const loginCopy = await ui.run(() => document.querySelector(".oauth-dialog")?.textContent ?? "");
+  check("Host dialog shows fixture code and prompt label", loginCopy.includes("E2E-OAUTH-42") && loginCopy.includes("Approve E2E OAuth fixture"));
+  await ui.type("e2e-approved");
+  await ui.click('.oauth-answer button[type="submit"]');
+  await ui.until(
+    (id) => {
+      const row = document.querySelector(`[data-provider-id="${id}"]`);
+      return Boolean(row?.textContent?.includes("e2e-oauth@example.test"));
+    },
+    pluginOAuthId,
+    "signed-in OAuth account row",
+  );
+  const oauthRowText = await ui.run((id) => document.querySelector(`[data-provider-id="${id}"]`)?.textContent ?? "", pluginOAuthId);
+  check("signed-in provider row shows the non-secret account label", oauthRowText.includes("e2e-oauth@example.test"));
+  const rendererLeaksCredential = await ui.run(() =>
+    document.body.innerText.includes("expired-plugin-access") || document.body.innerText.includes("plugin-refresh"),
+  );
+  check("renderer does not display access or refresh tokens", rendererLeaksCredential === false);
+
+  const initialSession = await tool("pi_session_get", { id: sessionId });
+  const initialProviderId = initialSession?.session?.providerId;
+  const initialModelId = initialSession?.session?.modelId;
+  if (typeof initialProviderId !== "string" || typeof initialModelId !== "string") {
+    throw new Error("E2E session did not have an initial model binding");
+  }
+
+  // Cancel a second login while its Host prompt is open; the plugin signal must
+  // abort without disturbing the credential from the completed login.
+  await ui.click("button.model-provider-add");
+  await ui.click(oauthTile);
+  await ui.until(
+    () => Boolean(document.querySelector('.oauth-dialog input[type="password"]')),
+    null,
+    "second plugin OAuth prompt",
+  );
+  await ui.click(".provider-dialog-actions button");
+  await ui.until(() => !document.querySelector(".oauth-dialog"), null, "cancelled OAuth dialog to close");
+  const hookPath = join(root, "hooks.log");
+  const cancelDeadline = Date.now() + 10_000;
+  while (Date.now() < cancelDeadline && !readFileSync(hookPath, "utf8").includes("provider_oauth_aborted")) {
+    await sleep(50);
+  }
+  const cancelledOAuth = readFileSync(hookPath, "utf8").includes("provider_oauth_aborted");
+  check("cancelling the Host prompt aborts the plugin callback", cancelledOAuth);
+  const retainedAccount = await ui.run((id) =>
+    document.querySelector(`[data-provider-id="${id}"]`)?.textContent?.includes("e2e-oauth@example.test") === true,
+    pluginOAuthId,
+  );
+  check("cancelling another login keeps the existing account", retainedAccount);
+
+  await tool("pi_session_configure", {
+    id: sessionId,
+    mode: "agent",
+    providerId: pluginOAuthId,
+    modelId: "oauth-stub-1",
+    confirm: true,
+  });
+  const oauthTurn = await tool("pi_agent_prompt", { sessionId, content: "use the signed-in plugin OAuth provider" });
+  await waitForTurn(sessionId, oauthTurn?.turnId);
+  requests = readRequests();
+  const oauthRequest = [...requests].reverse().find((request) =>
+    request.payload?.model === "oauth-stub-1" && request.headers?.authorization === "Bearer refreshed-plugin-access",
+  );
+  check("a model turn refreshes the plugin credential and uses its access token", Boolean(oauthRequest), JSON.stringify(oauthRequest?.headers?.authorization ?? "missing"));
+  check("the refresh callback ran in the plugin process", readFileSync(hookPath, "utf8").includes("provider_oauth_refresh"));
+  check("refresh credentials never enter model requests", !JSON.stringify(oauthRequest ?? {}).includes("plugin-refresh"));
+
+  // Settings is a dialog: close any instance left from the OAuth step first.
+  await ui.run(() => document.querySelector('[data-nav="close-settings"]')?.click());
+  await ui.until(() => !document.querySelector(".settings-dialog"), null, "Settings dialog to close");
+  await ui.click('button[data-nav="settings"]');
+  await ui.until(() => Boolean(document.querySelector(".settings-shell-full")), null, "Settings before sign-out");
+  const reopenedModels = await ui.run((label) => {
+    const button = [...document.querySelectorAll(".settings-nav-item")].find((entry) => entry.textContent?.includes(label));
+    button?.click();
+    return Boolean(button);
+  }, "Models");
+  check("Model settings can be reopened after an OAuth-backed turn", reopenedModels);
+  await ui.until(
+    (id) => Boolean(document.querySelector(`[data-provider-id="${id}"] button[aria-haspopup="menu"]`)),
+    pluginOAuthId,
+    "OAuth account row before sign-out",
+  );
+  await ui.click(`[data-provider-id="${pluginOAuthId}"] button[aria-haspopup="menu"]`);
+  // The row menu must be on top of the Settings dialog, not painted beneath it:
+  // a person's pointer has to land on the item itself.
+  const menuOnTop = await ui.until(() => {
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find((entry) => entry.textContent?.includes("Sign out"));
+    // Wait until the menu is measured and revealed (`is-open`); before that it
+    // sits hidden at the viewport origin by design.
+    const menu = item?.closest('[role="menu"]');
+    if (!item || !menu?.classList.contains("is-open")) return null;
+    if (getComputedStyle(menu).visibility !== "visible") return null;
+    const box = item.getBoundingClientRect();
+    if (box.width === 0 || box.height === 0) return null;
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return { onTop: Boolean(hit && item.contains(hit)), by: hit?.className ?? "nothing" };
+  }, null, "OAuth row menu item");
+  check("Settings row menu is clickable above the Settings dialog", menuOnTop.onTop, JSON.stringify(menuOnTop));
+  const armedSignOut = await ui.run(() => {
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find((entry) => entry.textContent?.includes("Sign out"));
+    item?.click();
+    return Boolean(item);
+  });
+  check("OAuth account row offers a sign-out action", armedSignOut);
+  const confirmedSignOut = await ui.run(() => {
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find((entry) => entry.textContent?.includes("Click again to delete"));
+    item?.click();
+    return Boolean(item);
+  });
+  check("the sign-out action requires its confirmation click", confirmedSignOut);
+  const disconnected = await ui.until(
+    async (id) => {
+      const result = await window.piDesktop.invoke(window.piDesktop.channels.invoke.providersOauthVendors);
+      if (!result.ok) throw new Error(`Failed to list OAuth vendors: ${result.error.message}`);
+      if (!Array.isArray(result.data?.vendors)) throw new Error("OAuth vendor response did not include vendors");
+      return result.data.vendors.some((vendor) => vendor.vendorId === id && vendor.accounts.some((account) => !account.connected));
+    },
+    pluginOAuthId,
+    "plugin OAuth sign-out",
+  );
+  check("sign-out clears the plugin OAuth credential", disconnected);
+  await tool("pi_session_configure", {
+    id: sessionId,
+    mode: "agent",
+    providerId: initialProviderId,
+    modelId: initialModelId,
+    confirm: true,
+  });
+  const restoredSession = await tool("pi_session_get", { id: sessionId });
+  check(
+    "OAuth coverage restores the session's original model binding",
+    restoredSession?.session?.providerId === initialProviderId && restoredSession?.session?.modelId === initialModelId,
+    JSON.stringify([restoredSession?.session?.providerId, restoredSession?.session?.modelId]),
+  );
 }
-
-// Cancel a second login while its Host prompt is open; the plugin signal must
-// abort without disturbing the credential from the completed login.
-await ui.click("button.model-provider-add");
-await ui.click(oauthTile);
-await ui.until(
-  () => Boolean(document.querySelector('.oauth-dialog input[type="password"]')),
-  null,
-  "second plugin OAuth prompt",
-);
-await ui.click(".provider-dialog-actions button");
-await ui.until(() => !document.querySelector(".oauth-dialog"), null, "cancelled OAuth dialog to close");
-const hookPath = join(root, "hooks.log");
-const cancelDeadline = Date.now() + 10_000;
-while (Date.now() < cancelDeadline && !readFileSync(hookPath, "utf8").includes("provider_oauth_aborted")) {
-  await sleep(50);
-}
-const cancelledOAuth = readFileSync(hookPath, "utf8").includes("provider_oauth_aborted");
-check("cancelling the Host prompt aborts the plugin callback", cancelledOAuth);
-const retainedAccount = await ui.run((id) =>
-  document.querySelector(`[data-provider-id="${id}"]`)?.textContent?.includes("e2e-oauth@example.test") === true,
-  pluginOAuthId,
-);
-check("cancelling another login keeps the existing account", retainedAccount);
-
-await tool("pi_session_configure", {
-  id: sessionId,
-  mode: "agent",
-  providerId: pluginOAuthId,
-  modelId: "oauth-stub-1",
-  confirm: true,
-});
-const oauthTurn = await tool("pi_agent_prompt", { sessionId, content: "use the signed-in plugin OAuth provider" });
-await waitForTurn(sessionId, oauthTurn?.turnId);
-requests = readRequests();
-const oauthRequest = [...requests].reverse().find((request) =>
-  request.payload?.model === "oauth-stub-1" && request.headers?.authorization === "Bearer refreshed-plugin-access",
-);
-check("a model turn refreshes the plugin credential and uses its access token", Boolean(oauthRequest), JSON.stringify(oauthRequest?.headers?.authorization ?? "missing"));
-check("the refresh callback ran in the plugin process", readFileSync(hookPath, "utf8").includes("provider_oauth_refresh"));
-check("refresh credentials never enter model requests", !JSON.stringify(oauthRequest ?? {}).includes("plugin-refresh"));
-
-// Settings is a dialog: close any instance left from the OAuth step first.
-await ui.run(() => document.querySelector('[data-nav="close-settings"]')?.click());
-await ui.until(() => !document.querySelector(".settings-dialog"), null, "Settings dialog to close");
-await ui.click('button[data-nav="settings"]');
-await ui.until(() => Boolean(document.querySelector(".settings-shell-full")), null, "Settings before sign-out");
-const reopenedModels = await ui.run((label) => {
-  const button = [...document.querySelectorAll(".settings-nav-item")].find((entry) => entry.textContent?.includes(label));
-  button?.click();
-  return Boolean(button);
-}, "Models");
-check("Model settings can be reopened after an OAuth-backed turn", reopenedModels);
-await ui.until(
-  (id) => Boolean(document.querySelector(`[data-provider-id="${id}"] button[aria-haspopup="menu"]`)),
-  pluginOAuthId,
-  "OAuth account row before sign-out",
-);
-await ui.click(`[data-provider-id="${pluginOAuthId}"] button[aria-haspopup="menu"]`);
-// The row menu must be on top of the Settings dialog, not painted beneath it:
-// a person's pointer has to land on the item itself.
-const menuOnTop = await ui.until(() => {
-  const item = [...document.querySelectorAll('[role="menuitem"]')].find((entry) => entry.textContent?.includes("Sign out"));
-  // Wait until the menu is measured and revealed (`is-open`); before that it
-  // sits hidden at the viewport origin by design.
-  const menu = item?.closest('[role="menu"]');
-  if (!item || !menu?.classList.contains("is-open")) return null;
-  if (getComputedStyle(menu).visibility !== "visible") return null;
-  const box = item.getBoundingClientRect();
-  if (box.width === 0 || box.height === 0) return null;
-  const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-  return { onTop: Boolean(hit && item.contains(hit)), by: hit?.className ?? "nothing" };
-}, null, "OAuth row menu item");
-check("Settings row menu is clickable above the Settings dialog", menuOnTop.onTop, JSON.stringify(menuOnTop));
-const armedSignOut = await ui.run(() => {
-  const item = [...document.querySelectorAll('[role="menuitem"]')].find((entry) => entry.textContent?.includes("Sign out"));
-  item?.click();
-  return Boolean(item);
-});
-check("OAuth account row offers a sign-out action", armedSignOut);
-const confirmedSignOut = await ui.run(() => {
-  const item = [...document.querySelectorAll('[role="menuitem"]')].find((entry) => entry.textContent?.includes("Click again to delete"));
-  item?.click();
-  return Boolean(item);
-});
-check("the sign-out action requires its confirmation click", confirmedSignOut);
-const disconnected = await ui.until(
-  async (id) => {
-    const result = await window.piDesktop.invoke(window.piDesktop.channels.invoke.providersOauthVendors);
-    if (!result.ok) throw new Error(`Failed to list OAuth vendors: ${result.error.message}`);
-    if (!Array.isArray(result.data?.vendors)) throw new Error("OAuth vendor response did not include vendors");
-    return result.data.vendors.some((vendor) => vendor.vendorId === id && vendor.accounts.some((account) => !account.connected));
-  },
-  pluginOAuthId,
-  "plugin OAuth sign-out",
-);
-check("sign-out clears the plugin OAuth credential", disconnected);
-await tool("pi_session_configure", {
-  id: sessionId,
-  mode: "agent",
-  providerId: initialProviderId,
-  modelId: initialModelId,
-  confirm: true,
-});
-const restoredSession = await tool("pi_session_get", { id: sessionId });
-check(
-  "OAuth coverage restores the session's original model binding",
-  restoredSession?.session?.providerId === initialProviderId && restoredSession?.session?.modelId === initialModelId,
-  JSON.stringify([restoredSession?.session?.providerId, restoredSession?.session?.modelId]),
-);
 ui.close();
 
 // 5) commands in palette/composer (E2E-243)
