@@ -12,6 +12,10 @@ export type TranscriptSearchTarget = {
   messageId: string;
   query: string;
   requestId: number;
+  /** The rendered part to highlight when it differs from the source row. */
+  anchorId?: string;
+  /** The rendered text containing the match, including folded commentary. */
+  source?: string;
 };
 
 /** One renderer reading range, shared by ordinary history and search navigation. */

@@ -2,7 +2,7 @@ import { Fragment } from "react";
 import { searchMatchRanges } from "../lib/session-search";
 
 export function SearchHighlight({ text, query }: { text: string; query: string }) {
-  const ranges = searchMatchRanges(text, query);
+  const ranges = searchMatchRanges(text, query.trim());
   let end = 0;
   return (
     <>

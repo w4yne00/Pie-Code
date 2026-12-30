@@ -71,7 +71,7 @@ export function installTranscriptSearchFocus({
   onPosition?: (scrollTop: number) => void;
 }) {
   const message = content.querySelector<HTMLElement>(
-    `[data-message-id="${CSS.escape(target.messageId)}"]`,
+    `[data-message-id="${CSS.escape(target.anchorId ?? target.messageId)}"]`,
   );
   if (!message) return;
   const row = message.closest<HTMLElement>(".message-row") ?? message;

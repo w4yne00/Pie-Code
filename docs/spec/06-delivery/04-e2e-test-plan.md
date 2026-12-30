@@ -246,6 +246,7 @@ identify the platform validation still needed.
 | A / C / E / G / Quality — Installed Kylin ARM64 Offline Office Word | [E2E-PIE-OFFICE-WORD](e2e/release-and-platform.md#e2e-pie-office-word-offline-word-on-kylin-arm64) |
 | A / C / E / G / Quality — Installed Kylin ARM64 Offline Office PowerPoint | [E2E-PIE-OFFICE-PPTX](e2e/release-and-platform.md#e2e-pie-office-pptx-offline-powerpoint-on-kylin-arm64) |
 | A / C / E / G / Quality — Installed Kylin ARM64 Offline Office Excel | [E2E-PIE-OFFICE-XLSX](e2e/release-and-platform.md#e2e-pie-office-xlsx-offline-excel-on-kylin-arm64) |
+| C / Quality — In-conversation find | [E2E-SESSION-find-in-chat](e2e/conversation.md#e2e-session-find-in-chat) |
 | A / C / E / G / Quality — Installed Kylin ARM64 PDF and Office export | [E2E-PIE-OFFICE-PDF](e2e/release-and-platform.md#e2e-pie-office-pdf-offline-pdf-and-office-export-on-kylin-arm64) |
 | A / C / E / G / Quality — Installed Kylin ARM64 Offline WX | [E2E-PIE-OFFICE-WX](e2e/release-and-platform.md#e2e-pie-office-wx-offline-wx-on-kylin-arm64) |
 | B — Model config | E2E-005, E2E-PROVIDER-custom-endpoint-no-api-key, E2E-006, E2E-007, E2E-038, E2E-050, E2E-052, E2E-055, E2E-066, E2E-080, E2E-082, E2E-102c, E2E-102d, E2E-102e, E2E-151, E2E-154, E2E-163, E2E-166, E2E-172, E2E-174, E2E-197, E2E-005G, E2E-005J, E2E-199, E2E-201, E2E-202, E2E-203, E2E-205, E2E-206, E2E-209, E2E-PLUGIN-provider-catalog-add-service |

@@ -98,6 +98,23 @@ describe("keyboard shortcut mapping", () => {
     expect(keybindingDisplayParts(null, "darwin")).toEqual([]);
   });
 
+  it("assigns Cmd/Ctrl+F to finding text in the active conversation", () => {
+    const find = KEYBOARD_SHORTCUTS.find((shortcut) => shortcut.id === "findInChat")!;
+    expect(find.defaultBinding).toBe("Mod+F");
+    expect(resolveKeybinding(find, undefined, "darwin")).toBe("Mod+F");
+    expect(resolveKeybinding(find, undefined, "win32")).toBe("Mod+F");
+    expect(
+      keybindingMatchesEvent(
+        "Mod+F",
+        { key: "f", code: "KeyF", ctrlKey: true },
+        "linux",
+      ),
+    ).toBe(true);
+    // The global search shortcut stays independent.
+    const search = KEYBOARD_SHORTCUTS.find((shortcut) => shortcut.id === "openSearch")!;
+    expect(keybindingsConflict(find.defaultBinding, search.defaultBinding)).toBe(false);
+  });
+
   it("assigns Cmd/Ctrl+J to opening the work panel", () => {
     const workPanel = KEYBOARD_SHORTCUTS.find(
       (shortcut) => shortcut.id === "openWorkPanel",

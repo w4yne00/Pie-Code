@@ -14,6 +14,7 @@ import {
 } from "@pi-desktop/shared";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { installAppShortcuts } from "./app-shortcuts";
 import { installRendererApi } from "../../capture/renderer-api";
 import { StartupAnimation } from "../../components/StartupAnimation";
 import { StartupSplash } from "../../components/StartupSplash";
@@ -50,14 +51,6 @@ import { useStartupAnimation } from "./useStartupAnimation";
 import { useStartupWatchdog } from "./useStartupWatchdog";
 import { useTraySessions } from "./useTraySessions";
 import { runLiveVoiceShortcut } from "../voice/live/live-voice-shortcuts";
-
-const MODIFIER_ONLY_KEYS = new Set([
-  "Alt",
-  "AltGraph",
-  "Control",
-  "Meta",
-  "Shift",
-]);
 
 export function useAppShellRuntime() {
   const { t } = useTranslation();
@@ -852,20 +845,7 @@ export function useAppShellRuntime() {
         }
       },
     );
-    const onKey = (e: KeyboardEvent) => {
-      const modifierOnly = MODIFIER_ONLY_KEYS.has(e.key);
-      if (modifierOnly || e.isComposing || e.keyCode === 229) return;
-      const shortcut = KEYBOARD_SHORTCUTS.find((candidate) =>
-        keybindingMatchesEvent(
-          resolveKeybinding(
-            candidate,
-            settings?.keybindings,
-            platform as ShortcutPlatform,
-          ),
-          e,
-          platform as ShortcutPlatform,
-        ),
-      );
+    const removeShortcuts = installAppShortcuts(platform as ShortcutPlatform, settings?.keybindings, (e, shortcut) => {
       if (!shortcut) {
         const pluginShortcut = plugins
           .filter((plugin) => isActiveInProject(plugin, projectPath))
@@ -885,15 +865,6 @@ export function useAppShellRuntime() {
         if (!pluginShortcut) return;
         e.preventDefault();
         void api.executeCommand(pluginShortcut.setting.command!);
-        return;
-      }
-      if (
-        e.repeat &&
-        (shortcut.id === "navigateBack" ||
-          shortcut.id === "navigateForward" ||
-          shortcut.id === "voiceToggle" ||
-          shortcut.id === "voiceCancel")
-      ) {
         return;
       }
       if (shortcut.id === "voiceToggle" || shortcut.id === "voiceCancel") {
@@ -954,8 +925,7 @@ export function useAppShellRuntime() {
         }
       };
       runShortcut(shortcut.id);
-    };
-    window.addEventListener("keydown", onKey);
+    });
     return () => {
       offEvent();
       offQueueChanged();
@@ -976,7 +946,7 @@ export function useAppShellRuntime() {
       offSessionsChanged();
       offRemoteInteractions();
       offNotificationActivated();
-      window.removeEventListener("keydown", onKey);
+      removeShortcuts();
     };
   }, [
     bootstrap,

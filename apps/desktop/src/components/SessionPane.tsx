@@ -1,5 +1,6 @@
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, useRef } from "react";
 import { ChatTranscript } from "./ChatTranscript";
+import { useChatFind } from "./ChatFind";
 import { useAppStore } from "../stores/app-store";
 import { headPermission, sessionPermissions } from "../lib/pending-permissions";
 import { headAsk } from "../lib/pending-asks";
@@ -27,8 +28,11 @@ export const SessionPane = memo(function SessionPane({
   sessionId: string;
   visible: boolean;
 }) {
+  const pane = useRef<HTMLDivElement>(null);
   const transcript = useTranscriptView(sessionId);
   const loadTranscriptPage = useAppStore((state) => state.loadTranscriptPage);
+  const loadOlder = useCallback(() => loadTranscriptPage(sessionId, "before"), [loadTranscriptPage, sessionId]);
+  const loadNewer = useCallback(() => loadTranscriptPage(sessionId, "after"), [loadTranscriptPage, sessionId]);
   const returnToLatest = useAppStore((state) => state.returnToLatestTranscript);
   const prepareReturnToLatest = useAppStore((state) => state.prepareReturnToLatestTranscript);
   const prepareLatest = useCallback(() => prepareReturnToLatest(sessionId), [prepareReturnToLatest, sessionId]);
@@ -62,8 +66,11 @@ export const SessionPane = memo(function SessionPane({
     [transcript.focus, transcript.parentMessage],
   );
 
+  const find = useChatFind(pane, visible, sessionId, transcript, searchTarget, loadOlder, loadNewer);
+
   return (
     <div
+      ref={pane}
       className="session-pane"
       data-session-pane={sessionId}
       data-visible={visible ? "true" : "false"}
@@ -73,18 +80,19 @@ export const SessionPane = memo(function SessionPane({
       aria-hidden={visible ? undefined : true}
       inert={visible ? undefined : true}
     >
+      {find.bar}
       <TranscriptDisclosureProvider sessionId={sessionId}>
         <ChatTranscript
           sessionId={sessionId}
           messages={transcript.messages}
           hasMoreBefore={transcript.hasMoreBefore}
-          onLoadOlder={() => loadTranscriptPage(sessionId, "before")}
-          searchTarget={searchTarget}
+          onLoadOlder={loadOlder}
+          searchTarget={find.target}
           readingWindow={transcript.historical}
           liveTail={transcript.liveTail}
           onRestoreReading={restoreReading}
           hasMoreAfter={transcript.hasMoreAfter}
-          onLoadNewer={() => loadTranscriptPage(sessionId, "after")}
+          onLoadNewer={loadNewer}
           onReturnToLatest={() => returnToLatest(sessionId)}
           onPrepareReturnToLatest={prepareLatest}
           navigationLoading={transcript.loading}
