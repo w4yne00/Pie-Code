@@ -5440,6 +5440,67 @@ mod tests {
         assert_eq!(result.content["matches"][0]["path"].as_str(), Some("a.txt"));
     }
 
+    fn assert_grep_template_visibility() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixtures = dir.path().join("fixtures");
+        std::fs::create_dir_all(fixtures.join("nested/.env.local")).unwrap();
+        std::fs::write(fixtures.join(".ignore"), ".env.ignored.example\n").unwrap();
+        for name in [
+            ".env.example",
+            ".env.sample",
+            "nested/.env.dev.TEMPLATE",
+            "nested/.env.local/ordinary.rs",
+            "source.rs",
+            ".env.ignored.example",
+            ".env",
+            ".ENV.PRODUCTION",
+            ".env.example.json",
+            ".env.notexample",
+            "nested/.NPMRC",
+            "nested/server.PEM",
+        ] {
+            std::fs::write(fixtures.join(name), "fixture_match\n").unwrap();
+        }
+
+        let results = [
+            json!({"pattern": "fixture_match"}),
+            json!({"pattern": "fixture_match", "path": "fixtures"}),
+        ]
+        .map(|args| {
+            let result =
+                tool_grep(Some(dir.path()), &ContainedRoots::new(), &args, false, None).unwrap();
+            let mut paths: Vec<_> = result["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|hit| hit["path"].as_str().unwrap().to_owned())
+                .collect();
+            paths.sort_unstable();
+            paths
+        });
+        let expected = [
+            "fixtures/.env.example",
+            "fixtures/.env.sample",
+            "fixtures/nested/.env.dev.TEMPLATE",
+            "fixtures/nested/.env.local/ordinary.rs",
+            "fixtures/source.rs",
+        ];
+        assert_eq!(results, [expected, expected]);
+    }
+
+    #[test]
+    fn grep_walker_template_visibility() {
+        assert_grep_template_visibility();
+    }
+
+    #[test]
+    #[ignore = "requires ripgrep on PATH"]
+    fn real_rg_template_visibility() {
+        let rg = super::shell::find_user_program("rg").expect("ripgrep must be on PATH");
+        let _guard = grep_rg::install_test_rg(rg);
+        assert_grep_template_visibility();
+    }
+
     #[tokio::test]
     #[ignore = "requires ripgrep on PATH"]
     async fn real_rg_honors_scoped_ignore_and_head_limit() {

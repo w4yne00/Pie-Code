@@ -444,7 +444,15 @@ being fetched on every subsequent poll.
       registration at the host test boundary. In separate fresh sessions,
       leave the line unchanged, replace it, or append a space. Register the
       result and attempt Edit using its tag. Repeat above 2 MiB.
+  13. Put the same synthetic token in `.env.example`, `.env.sample`,
+      `nested/.env.dev.TEMPLATE`, `nested/.env.local/ordinary.rs`, and `source.rs`
+      under `fixtures/`. Add the token to a template ignored by `fixtures/.ignore`
+      and to synthetic `.env`, `.ENV.PRODUCTION`, `.env.example.json`, `.env.notexample`,
+      `nested/.NPMRC`, and `nested/server.PEM` files. Search with both backends
+      at the workspace root and with `path` set to `fixtures`.
 - **Expected**:
+  - All four template searches return exactly the three visible templates,
+    the ordinary file inside the matching directory, and the source file.
   - Every description carries its parameters and the real limit numbers.
   - No single tool result exceeds its budget: 128 KB for Read/Glob/Grep, 96 KB
     for Bash. Read reports `offset`, `lineCount`, `fileBytes`, and a next-offset

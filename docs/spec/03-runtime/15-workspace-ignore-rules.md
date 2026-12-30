@@ -34,9 +34,10 @@ Also deny inside workspace (and inside the scratch or an approved external
 root) for:
 - `.git/objects/**`
 - private key patterns: `*.pem`, `*.key`, `id_rsa`, `id_ed25519`
-- `.env`, `.env.*` — except the documentation variants `.env.example`,
-  `.env.sample`, and `.env.template`, which hold no secrets and are what a
-  coding task usually needs
+- `.env` and `.env.*`, except template names ending in `.example`, `.sample`,
+  or `.template` (for example, `.env.dev.TEMPLATE`). Both Grep backends apply
+  this rule before searching file contents. Templates still follow workspace
+  ignore rules.
 - credential files: `*.p12`, `*.pfx`, `credentials.json` (Google), and `.npmrc`
   regardless of contents
 
