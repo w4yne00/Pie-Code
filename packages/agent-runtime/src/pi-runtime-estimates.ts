@@ -17,6 +17,7 @@ export type ContextUsageEstimate = {
   usageTokens: number;
   trailingTokens: number;
   lastUsageIndex: number | null;
+  systemEstimate?: { raw: number; safe: number; changed?: boolean };
 };
 
 function textAndImageChars(content: unknown): number {
@@ -112,23 +113,29 @@ export function estimateContextTokens(
 /** Estimate a request whose adapter folds system updates into one current state. */
 export function estimateFoldedContextTokens(messages: AgentMessage[], model: Model<Api>): ContextUsageEstimate {
   const estimate = estimateContextTokens(messages, model);
-  const systemTokens = (items: AgentMessage[]) => {
+  const systemTokens = (items: AgentMessage[]): [number, number] => {
     const system = getCurrentSystemMessage(items);
-    return system ? Math.max(
-      estimateTokens(system, model),
-      estimateOutputCapInputTokens({ messages: [system] }, model),
-    ) : 0;
+    if (!system) return [0, 0];
+    const raw = estimateTokens(system, model);
+    return [raw, Math.max(raw, estimateOutputCapInputTokens({ messages: [system] }, model))];
   };
   if (estimate.lastUsageIndex === null) {
-    const tokens = systemTokens(messages) + messages.reduce(
+    const [rawSystem, safeSystem] = systemTokens(messages);
+    const tokens = safeSystem + messages.reduce(
       (sum, message) => sum + (message.role === "system" ? 0 : estimateTokens(message, model)), 0,
     );
-    return { tokens, usageTokens: 0, trailingTokens: tokens, lastUsageIndex: null };
+    return { tokens, usageTokens: 0, trailingTokens: tokens, lastUsageIndex: null,
+      systemEstimate: { raw: rawSystem, safe: safeSystem } };
   }
   const prefix = messages.slice(0, estimate.lastUsageIndex + 1);
   const tail = messages.slice(estimate.lastUsageIndex + 1);
-  const trailingTokens = Math.max(0, systemTokens(messages) - systemTokens(prefix)) + tail.reduce(
+  const [rawCurrent, safeCurrent] = systemTokens(messages);
+  const [rawPrefix, safePrefix] = systemTokens(prefix);
+  const rawDelta = Math.max(0, rawCurrent - rawPrefix);
+  const systemDelta = Math.max(rawDelta, safeCurrent - safePrefix);
+  const trailingTokens = systemDelta + tail.reduce(
     (sum, message) => sum + (message.role === "system" ? 0 : estimateTokens(message, model)), 0,
   );
-  return { ...estimate, trailingTokens, tokens: estimate.usageTokens + trailingTokens };
+  return { ...estimate, trailingTokens, tokens: estimate.usageTokens + trailingTokens,
+    systemEstimate: { raw: rawDelta, safe: systemDelta, changed: tail.some((message) => message.role === "system") } };
 }

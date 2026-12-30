@@ -2215,8 +2215,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         // same shape).
         // The target model travels with the estimate: hosted search only
         // costs what this model's adapter will actually replay.
-        this.inFlightContextEstimate = supportsMidConversationSystemMessages(m)
-          ? estimateContextTokens(requestInput.messages, m)
+        const rawEstimate = estimateContextTokens(requestInput.messages, m);
+        this.inFlightContextEstimate = rawEstimate.lastUsageIndex === null || supportsMidConversationSystemMessages(m)
+          ? rawEstimate
           : estimateFoldedContextTokens(requestInput.messages, m);
         // A new model request starts a new transport streak: the evidence that
         // justified a rebuild does not carry into the next request (issue #234).
@@ -7352,6 +7353,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const anchored =
       estimate.lastUsageIndex !== null && estimate.usageTokens > 0;
     if (anchored) {
+      // A changed folded system prompt has no independently measured token
+      // count. Do not attribute its estimation error to the user-message tail.
+      if (estimate.systemEstimate?.changed) return;
       this.contextCalibration.recordAnchored(
         estimate.usageTokens,
         estimate.trailingTokens,
