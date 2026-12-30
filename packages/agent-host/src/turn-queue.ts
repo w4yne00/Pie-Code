@@ -183,12 +183,12 @@ export class TurnQueue {
     return true;
   }
 
-  /** Remember whether this promoted row was handed to steering delivery. */
-  async markSteering(sessionId: string, id: string, attempted: boolean): Promise<void> {
+  /** Null keeps an occupied id out of automatic transcript reconciliation. */
+  async markSteering(sessionId: string, id: string, attempted: boolean | null): Promise<void> {
     const record = this.bySession.get(sessionId)?.find((candidate) => candidate.id === id);
     if (!record) return;
     if (this.store.markSteering) await this.store.markSteering(id, attempted);
-    record.steerAttempted = attempted;
+    record.steerAttempted = attempted ?? undefined;
   }
 
   /**
@@ -216,8 +216,7 @@ export class TurnQueue {
 function restoreRecord(record: QueuedTurnRecord): QueuedTurnRecord {
   if (record.priority === undefined || record.startGoal || record.sessionMessageId) return record;
   // New rows carry an explicit attempt flag: only steering that actually
-  // started can be in flight. Pre-v36 rows lack that proof, so restore them
-  // uncertain for manual confirmation.
+  // started can be in flight. Legacy rows and occupied ids require review.
   if (record.steerAttempted === false) return record;
   return { ...record, deliveryUncertain: true };
 }

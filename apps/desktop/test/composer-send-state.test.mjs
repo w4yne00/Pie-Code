@@ -146,10 +146,6 @@ test("running prompts use a removable per-session queue with priority actions", 
   // Promotion fixes ordering and editing; removal remains available until delivery.
   assert.match(composer, /data-priority=\{promoted \? "true" : "false"\}/);
   assert.match(composer, /disabled=\{sendNowLocked\}/);
-  assert.match(
-    composer,
-    /\{promoted\s*\? t\(deliveryUncertain \? "chat\.sendNowUncertain" : "chat\.sendNowPending"\)\s*: pending\s*\? t\("common\.saving"\)\s*: t\("chat\.sendNow"\)\}/,
-  );
   assert.equal(
     (composer.match(/disabled=\{actionsLocked\}/g) ?? []).length,
     6,

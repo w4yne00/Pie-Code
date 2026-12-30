@@ -32,6 +32,7 @@ import {
   RACP_DEFAULT_POLICY,
   applyMessageUpdate,
   askToolOptionLabel,
+  classifySteeringError,
   deltaStreamPayloadFits,
   effectiveRemotePermissionMode,
   racpKindForAgentEvent,
@@ -535,20 +536,19 @@ export class AgentHost {
     const persistedIds = new Set<string>();
     let queueChanged = false;
     for (const record of promoted) {
-      // New steering deliveries reconcile by their server-minted transcript
-      // message id; pre-v36 rows remain uncertain below.
+      // Occupied ids require explicit removal, even if the other append settles.
+      if (record.steerAttempted === undefined && record.steeringMessageId) continue;
+      const turn = state.turns.get(record.id);
+      // Live deliveries settle via their own receipt. A transcript lookup during
+      // the RPC could mistake a pre-existing message for the input being sent.
+      if (turn?.deliveryPending) continue;
       const messageId = record.steeringMessageId ?? (
         record.steerAttempted === undefined &&
         record.userMessageId && USER_MESSAGE_ID_PATTERN.test(record.userMessageId)
           ? record.userMessageId
           : record.id
       );
-      const turn = state.turns.get(record.id);
-      if (
-        await this.hasPendingTranscriptMessage?.(state.id, messageId) &&
-        !turn?.deliveryPending &&
-        !turn?.deliveredIntoTurnId
-      ) {
+      if (!turn?.deliveredIntoTurnId && (await this.hasPendingTranscriptMessage?.(state.id, messageId))) {
         return false;
       }
       const persisted = await this.sessions.containsMessage(state.id, messageId);
@@ -567,7 +567,7 @@ export class AgentHost {
     for (const record of promoted) {
       if (!persistedIds.has(record.id)) continue;
       await this.withAdmission(state.id, async () => {
-        if (!this.queue.find(record.id)) return;
+        if (!this.queue.find(record.id) || record.steerAttempted !== true) return;
         this.ensureTurn(state, record.id);
         this.markDeliveredIntoAnotherTurn(state, record.id, record.id);
         await this.removeDeliveredInput(state, record.id);
@@ -903,13 +903,21 @@ export class AgentHost {
     return this.toRacpTurn(state, this.ensureTurn(state, turnId));
   }
 
+  /** Accepted rows keep their place for persistence, but no longer block steering. */
+  private nextSteeringInput(state: SessionState): QueuedTurnRecord | undefined {
+    return this.queue.list(state.id).find((record) => {
+      const turn = state.turns.get(record.id);
+      return record.deliveryUncertain || !turn?.deliveryObserved;
+    });
+  }
+
   /** A Send now may race the first runtime event or be refused at a turn boundary. */
   private retryPromotedDelivery(state: SessionState): Promise<void> | undefined {
     const runtimeTurnId = this.activeRuntimeTurnId(state);
-    const head = this.queue.peek(state.id);
-    if (head?.deliveryUncertain) return;
-    const principal = head && state.turns.get(head.id)?.priorityPrincipal;
-    if (!runtimeTurnId || head?.priority === undefined || !principal) return;
+    const head = this.nextSteeringInput(state);
+    if (!runtimeTurnId || head?.priority === undefined || head.deliveryUncertain) return;
+    const principal = state.turns.get(head.id)?.priorityPrincipal;
+    if (!principal) return;
     return this.deliverPromotedBlock(state, runtimeTurnId, principal);
   }
 
@@ -1304,8 +1312,9 @@ export class AgentHost {
     if (!steer) return;
     for (let attempt = 0; attempt < PROMOTED_DELIVERY_ATTEMPTS; attempt += 1) {
       const head = await this.withAdmission(state.id, async () => {
-        const record = this.queue.peek(state.id);
-        if (!record || record.priority === undefined || record.startGoal || record.sessionMessageId) return undefined;
+        const record = this.nextSteeringInput(state);
+        if (!record || record.priority === undefined || record.deliveryUncertain) return undefined;
+        if (record.startGoal || record.sessionMessageId) return undefined;
         // Only rows promoted with a server-minted transcript identity can steer;
         // pre-v36 rows restore uncertain and need explicit removal.
         if (!record.steeringMessageId) return undefined;
@@ -1343,8 +1352,7 @@ export class AgentHost {
       });
       if (!head) return;
       let accepted = false;
-      let refused = false;
-      let transportFailed = false;
+      let failure: ReturnType<typeof classifySteeringError> | undefined;
       try {
         const result = await steer({
           sessionId: state.id,
@@ -1358,48 +1366,26 @@ export class AgentHost {
           principal: { subject: head.principalSubject, roles: ["controller"] },
         });
         accepted = result.accepted;
-        refused = !accepted;
       } catch (error) {
-        const code = errorCodeOf(error);
-        if (code === "TURN_NOT_FOUND" || code === "AGENT_BUSY") {
-          // The runtime refused before accepting steering; keep the row for
-          // the next turn boundary instead of treating it as uncertain.
-          accepted = false;
-          refused = true;
-        } else {
-          // A lost response may still have reached the runtime, or the delivery
-          // id is already occupied. Keep the attempt marker and treat the
-          // outcome as uncertain instead of retrying or letting a boundary
-          // delivery send the same input again.
-          accepted = false;
-          transportFailed = true;
-        }
+        failure = classifySteeringError(error);
       }
+      const uncertain = failure === "unknown" || failure === "conflict";
       let deliveryBecameUncertain = false;
       const continueDelivery = await this.withAdmission(state.id, async () => {
         const turn = this.ensureTurn(state, head.id);
         if (turn.deliveredIntoTurnId) return true;
-        if (this.activeRuntimeTurnId(state) !== runtimeTurnId) {
+        const targetEnded = this.activeRuntimeTurnId(state) !== runtimeTurnId;
+        if (targetEnded || uncertain || (!accepted && !turn.deliveryObserved)) {
           turn.deliveryPending = false;
-          if (accepted || turn.deliveryObserved || transportFailed) {
+          if (uncertain || accepted || turn.deliveryObserved) {
             head.deliveryUncertain = true;
             this.queue.hold(state.id);
             deliveryBecameUncertain = true;
+            if (failure === "conflict") await this.clearSteeringAttempt(state, head.id, null);
             return false;
           }
-          if (refused) await this.clearSteeringAttempt(state, head.id);
+          await this.clearSteeringAttempt(state, head.id, false);
           turn.deliveryTurnId = undefined;
-          return true;
-        }
-        if (!accepted && !turn.deliveryObserved) {
-          turn.deliveryPending = false;
-          if (transportFailed) {
-            head.deliveryUncertain = true;
-            this.queue.hold(state.id);
-            deliveryBecameUncertain = true;
-            return false;
-          }
-          if (refused) await this.clearSteeringAttempt(state, head.id);
           return true;
         }
         turn.deliveryPending = true;
@@ -1410,17 +1396,21 @@ export class AgentHost {
       if (deliveryBecameUncertain) this.notifyQueue(state.id);
       // Completion may have tried to drain while this input was reserved.
       void this.drain(state.id);
-      if (!continueDelivery || transportFailed) return;
+      if (!continueDelivery) return;
       if (!accepted) await delay(PROMOTED_DELIVERY_RETRY_MS);
     }
   }
 
-  /** A refused steering attempt leaves the row an ordinary boundary delivery. */
-  private async clearSteeringAttempt(state: SessionState, id: string): Promise<void> {
+  /** A refusal permits boundary delivery. An occupied id requires manual resolution. */
+  private async clearSteeringAttempt(state: SessionState, id: string, attempted: false | null): Promise<void> {
     try {
-      await this.queue.markSteering(state.id, id, false);
+      await this.queue.markSteering(state.id, id, attempted);
     } catch (error) {
-      // The persisted attempt stays set, so restart recovery remains cautious.
+      // Keep a known collision out of live reconciliation if the write failed.
+      if (attempted === null) {
+        const record = this.queue.find(id);
+        if (record) record.steerAttempted = undefined;
+      }
       this.log?.("warn", "steering attempt could not be cleared", {
         sessionId: state.id, turnId: id, error: String(error),
       });
@@ -1497,11 +1487,8 @@ export class AgentHost {
 
   private findPromotedDelivery(sessionId: string, messageId: string): QueuedTurnRecord | undefined {
     return this.queue.list(sessionId).find((record) => {
-      if (record.priority === undefined) return false;
-      if (record.steeringMessageId !== undefined) return record.steeringMessageId === messageId;
-      // Marked rows without a minted steering id reconcile by queue id.
-      // Pre-v36 rows stay uncertain and require explicit removal.
-      return record.steerAttempted === true && record.id === messageId;
+      if (record.priority === undefined || record.steerAttempted !== true) return false;
+      return (record.steeringMessageId ?? record.id) === messageId;
     });
   }
 
@@ -1938,16 +1925,4 @@ const PROMOTED_DELIVERY_RETRY_MS = 150;
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function errorCodeOf(error: unknown): string | undefined {
-  if (!error || typeof error !== "object") return undefined;
-  const record = error as Record<string, unknown>;
-  const data = record.data;
-  if (data && typeof data === "object") {
-    const nested = (data as Record<string, unknown>).errorCode;
-    if (typeof nested === "string") return nested;
-  }
-  if (typeof record.errorCode === "string") return record.errorCode;
-  return typeof record.code === "string" ? record.code : undefined;
 }

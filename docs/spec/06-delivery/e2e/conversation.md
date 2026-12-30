@@ -1356,7 +1356,10 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   after the server-minted steering message id appears in the transcript and
   observe reconciliation, then remove an unresolved row and observe the
   remaining row continue. 16) Repeat Send now during a turn that has already
-  ended and observe the refusal clear to a boundary delivery.
+  ended and observe the refusal clear to a boundary delivery. 17) Occupy
+  the minted message id before steering. Reattach and restart with that id in
+  the transcript. Verify the input stays uncertain and removable without
+  replay, then remove it and confirm the remaining queue resumes.
 - **Expected**: The single submit slot contains exactly one button in every
   state: disabled Send while idle and empty, enabled Send while running with
   content (which queues the prompt), and Stop while running with an empty
@@ -1440,11 +1443,13 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   least one completed tool batch; three prompts are queued behind it.
   the first queued row. 3) Confirm the promoted block orders third → first, that
   both rows lock their move/edit actions, and that the remaining row is
-  still editable. 4) Observe steering delivery at the next model request.
+  still editable. 4) Withhold the first transcript receipt and observe both
+  inputs at the next model request. Confirm the second append before the first.
 - **Expected**: The first click is delivered first and the second second — the
   click order is the delivery order, not "last click wins" and not the original
   queue order. Both rows appear as user messages in the same active turn;
-  the queue no longer lists either accepted promoted row. Both
+  each row leaves the queue only on its own persistence receipt. Confirming
+  the second row first leaves the first visible without sending it again. Both
   promoted rows show as waiting and cannot be edited or reordered. Removal
   remains available until delivery. Refused steering retains the row for the
   next turn and leaves it cancelable. If cancellation wins admission,

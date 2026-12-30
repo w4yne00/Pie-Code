@@ -70,8 +70,7 @@ pub struct QueuedTurn {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<i64>,
     /// Whether a steering delivery attempt has started for this promoted row.
-    /// `None` marks rows saved before schema v36, when only the presence of a
-    /// `user_message_id` hinted that steering might have been attempted.
+    /// `None` requires manual confirmation for legacy rows and occupied ids.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub steer_attempted: Option<bool>,
     /// Server-minted UUID that identifies this promoted row's steering message
@@ -247,7 +246,7 @@ pub fn push(db: &Database, input: QueuedTurnInput) -> Result<QueuedTurn> {
 /// start `false`; only an actual steering attempt makes them candidates for
 /// "Check before resending" after a restart. Clearing the flag when steering
 /// is definitively refused keeps such a row eligible for boundary delivery.
-pub fn set_steer_attempted(db: &Database, id: &str, attempted: bool) -> Result<bool> {
+pub fn set_steer_attempted(db: &Database, id: &str, attempted: Option<bool>) -> Result<bool> {
     let updated = db.conn().execute(
         "UPDATE turn_queue SET steer_attempted = ?1 WHERE id = ?2",
         params![attempted, id],
@@ -692,7 +691,7 @@ mod tests {
         let promoted = prioritize(&db, &queued.id).unwrap().unwrap();
         assert_eq!(promoted.steer_attempted, Some(false));
 
-        assert!(set_steer_attempted(&db, &queued.id, true).unwrap());
+        assert!(set_steer_attempted(&db, &queued.id, Some(true)).unwrap());
         assert_eq!(
             list(&db, Some(&session_id)).unwrap()[0].steer_attempted,
             Some(true)
@@ -704,12 +703,18 @@ mod tests {
             list(&db, Some(&session_id)).unwrap()[0].steer_attempted,
             Some(true)
         );
-        assert!(set_steer_attempted(&db, &queued.id, false).unwrap());
+        assert!(set_steer_attempted(&db, &queued.id, Some(false)).unwrap());
         assert_eq!(
             list(&db, Some(&session_id)).unwrap()[0].steer_attempted,
             Some(false)
         );
-        assert!(!set_steer_attempted(&db, "missing", true).unwrap());
+        assert!(set_steer_attempted(&db, &queued.id, None).unwrap());
+        drop(db);
+        let db = Database::open_in_dir(dir.path()).unwrap();
+        let restored = list(&db, Some(&session_id)).unwrap().remove(0);
+        assert_eq!(restored.steer_attempted, None);
+        assert_eq!(restored.steering_message_id, promoted.steering_message_id);
+        assert!(!set_steer_attempted(&db, "missing", Some(true)).unwrap());
     }
 
     #[test]

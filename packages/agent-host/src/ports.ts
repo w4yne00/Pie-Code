@@ -105,7 +105,7 @@ export type QueuedTurnRecord = {
   deliveryUncertain?: boolean;
   /** True once steering started and was not definitively refused; false when
    * this row has never been handed to steering. Absent on rows restored from
-   * schemas before v36, whose promotion history keeps the conservative rule. */
+   * schemas before v36 or after a known delivery id conflict (manual recovery). */
   steerAttempted?: boolean;
   /** Server-minted transcript message id for a promoted steering delivery. */
   steeringMessageId?: string;
@@ -136,8 +136,8 @@ export interface QueueStore {
   /** Swap one entry with its adjacent non-prioritized neighbour; `false` when
    * nothing moved. */
   reorder?(id: string, direction: QueueReorderDirection): Promise<boolean>;
-  /** Persist whether a steering attempt has started for a promoted entry. */
-  markSteering?(id: string, attempted: boolean): Promise<void>;
+  /** Persist the attempt marker. Null reserves a conflicting id for manual recovery. */
+  markSteering?(id: string, attempted: boolean | null): Promise<void>;
 }
 
 export type SessionSummary = {
@@ -200,8 +200,8 @@ export class MemoryQueueStore implements QueueStore {
     return this.records.delete(id);
   }
 
-  async markSteering(id: string, attempted: boolean): Promise<void> {
+  async markSteering(id: string, attempted: boolean | null): Promise<void> {
     const record = this.records.get(id);
-    if (record) record.steerAttempted = attempted;
+    if (record) record.steerAttempted = attempted ?? undefined;
   }
 }

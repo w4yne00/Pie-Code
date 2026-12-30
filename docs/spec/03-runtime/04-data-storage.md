@@ -1090,10 +1090,11 @@ CREATE UNIQUE INDEX idx_turn_queue_idempotency
   independently of the queue row id and the client `user_message_id`, so a
   reused or remapped client id cannot claim the delivery. `steer_attempted`
   (schema v36) distinguishes a promoted entry that entered steering from one
-  that only waited for a turn boundary; NULL marks pre-v36 rows whose recovery
-  stays uncertain for manual confirmation. `session.queuePrioritize` returns
-  the entry with this minted id and `session.queueSteerAttempt` records the
-  attempt marker.
+  that only waited for a turn boundary. NULL requires manual confirmation:
+  pre-v36 rows lack an identity, while a known id collision retains its minted
+  id and clears the marker to NULL so the conflicting message cannot
+  claim it. `session.queuePrioritize` returns the entry with this minted id and
+  `session.queueSteerAttempt` records the attempt marker.
 - `attachments_json` keeps the prompt's attachment references; bytes stay in
   the session scratch or project root like any other prompt attachment.
 - After a restart the module lists every entry, holds each session's queue

@@ -319,10 +319,11 @@ export function createHostQueueStore(
       return result.moved === true;
     },
     async markSteering(id, attempted) {
-      await requireHostRpc(getHost).call("session.queueSteerAttempt", {
-        id,
-        attempted,
-      });
+      const result = await requireHostRpc(getHost).call<{ updated: boolean }>(
+        "session.queueSteerAttempt",
+        { id, attempted },
+      );
+      if (!result.updated) throw new Error("Steering queue entry is missing");
     },
   };
 }

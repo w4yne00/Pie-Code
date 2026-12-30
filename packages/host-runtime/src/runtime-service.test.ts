@@ -519,6 +519,22 @@ describe("RuntimeService prompt lifecycle", () => {
     ]);
   });
 
+  it.each([
+    { code: "AGENT_BUSY" },
+    { errorCode: "TURN_NOT_FOUND" },
+    { data: { errorCode: "AGENT_BUSY" }, code: "CONFLICT" },
+  ])("returns a boundary refusal for a rejected steering RPC %j", async (details) => {
+    const { service, sidecar } = build();
+    await service.prompt({ sessionId: "s1", content: "hello", effectivePermissionMode: "ask", principal: owner });
+    sidecar.beforeCall = async (method) => {
+      if (method === "agent.steer") throw Object.assign(new Error("refused"), details);
+    };
+    await expect(service.steer({
+      sessionId: "s1", turnId: "turn-1", content: "correction", principal: owner,
+    })).resolves.toEqual({ accepted: false });
+    expect(sidecar.calls.at(-1)?.method).toBe("agent.steer");
+  });
+
   it("uses the server-minted delivery id for steering and refuses an occupied id", async () => {
     const { host, sidecar, service } = build();
     await service.prompt({ sessionId: "s1", content: "hello", effectivePermissionMode: "ask", principal: owner });

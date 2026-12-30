@@ -63,12 +63,13 @@ export function ComposerStatus({
             const sendNowLocked = approvalPending || actionsLocked;
             // Pending rows have no Host id. Promoted rows keep their order,
             // and the Host decides whether cancellation wins delivery.
+            const statusLabel = promoted
+              ? t(deliveryUncertain ? "chat.sendNowUncertain" : "chat.sendNowPending")
+              : pending
+                ? t("common.saving")
+                : undefined;
             const actionLabel = (action: string) =>
-              promoted
-                ? `${action} · ${t(deliveryUncertain ? "chat.sendNowUncertain" : "chat.sendNowPending")}`
-                : pending
-                  ? `${action} · ${t("common.saving")}`
-                  : action;
+              statusLabel ? `${action} · ${statusLabel}` : action;
             return (
               <div
                 key={item.id}
@@ -111,11 +112,7 @@ export function ComposerStatus({
                   aria-disabled={sendNowLocked}
                   onClick={() => void sendQueuedNow(item.id)}
                 >
-                  {promoted
-                    ? t(deliveryUncertain ? "chat.sendNowUncertain" : "chat.sendNowPending")
-                    : pending
-                      ? t("common.saving")
-                      : t("chat.sendNow")}
+                  {statusLabel ?? t("chat.sendNow")}
                 </TooltipButton>
                 <TooltipButton
                   type="button"

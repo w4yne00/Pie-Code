@@ -696,7 +696,11 @@ outbox before steering. The Host emits `user_message_persisted` and consumes
 the row only after its transcript append lands; a promoted row stays queued
 until then, so a crash before persistence cannot lose the input. A duplicate id
 or remapped receipt does not confirm the delivery and keeps the row uncertain
-for reconciliation. The Host records when a promoted row actually enters
+for reconciliation. If the id was already occupied before dispatch, the row
+requires explicit removal across reattachment and restart, even if a message
+matches the id. Once the runtime accepts a promoted input, subsequent clicks
+can steer into the same turn while earlier appends await confirmation.
+The Host records when a promoted row actually enters
 steering (`turn_queue.steer_attempted`). Rows that only waited for a turn
 boundary restore as ordinary promoted entries, and a refused steering attempt
 clears that marker so the row runs at the next boundary. On controller attach,

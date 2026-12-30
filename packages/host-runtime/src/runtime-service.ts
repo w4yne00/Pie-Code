@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { RuntimePort, TurnStartRequest, TurnSteerRequest } from "@pi-desktop/agent-host";
 import {
   ErrorCodes,
+  classifySteeringError,
   compactionRecordId,
   isRpcTimeoutError,
   type AgentEventEnvelope,
@@ -416,9 +417,7 @@ export class RuntimeService implements RuntimePort {
           })
         ).contains === true;
         if (occupied) {
-          // The occupied row may already be this delivery's transcript entry or
-          // a pending append. Surface it as uncertain so the Host holds the row
-          // for reconciliation instead of re-running it at the next boundary.
+          // The occupied id cannot confirm this input, even after a restart.
           this.options.log("warn", "steering delivery message id unusable", { sessionId, turnId: request.turnId });
           deliveryIdRejected = true;
           throw Object.assign(new Error("The steering transcript message ID is already in use"), {
@@ -454,11 +453,10 @@ export class RuntimeService implements RuntimePort {
     } catch (error) {
       this.options.log("warn", "steer failed", { sessionId, turnId: request.turnId, error: String(error) });
       if (deliveryIdRejected) throw error;
-      const code = errorCodeOf(error);
       // Context, attachment, and turn-state refusals happen before the steer
       // RPC can mutate the turn, so the row stays a boundary delivery. Only a
       // failure of the steer RPC itself has an unknown outcome.
-      if (!steerSent || code === "TURN_NOT_FOUND" || code === "AGENT_BUSY") return { accepted: false };
+      if (!steerSent || classifySteeringError(error) === "refused") return { accepted: false };
       throw error;
     }
   }

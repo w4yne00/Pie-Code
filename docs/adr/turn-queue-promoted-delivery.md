@@ -43,8 +43,14 @@ is adopted here.
    append blocks attach until it settles; if the append fails, the row stays
    held for manual recovery. A duplicate id or remapped receipt does not
    confirm the delivery; the row stays uncertain until reconciliation.
+   Once the runtime accepts a row, the next eligible row can steer into the
+   same turn in click order. Each append receipt releases only its own row.
 5. Restored promoted rows reconcile on controller attach against
-   `session.containsMessage(messageId)`. A matching row is removed without
+   `session.containsMessage(messageId)`. A known id conflict sets the nullable
+   attempt marker to NULL and keeps the minted id. An unrelated transcript
+   entry or late receipt under that id cannot resolve the conflict. This reuses
+   the manual recovery path without a schema migration. For an attempted
+   delivery with no known conflict, a matching row is removed without
    re-running the input. A pre-v36 row has no server-minted identity and stays
    uncertain for manual confirmation. Uncertain rows show Check before resending
    (`chat.sendNowUncertain`), keep Remove available, and hold the session's queue

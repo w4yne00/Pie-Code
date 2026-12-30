@@ -9,7 +9,7 @@ import test from "node:test";
 const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 
-const { createAgentHostBridge, TRUSTED_STEERING_DELIVERY } = await import(
+const { createAgentHostBridge, TRUSTED_STEERING_DELIVERY, STEERING_OUTCOME_UNKNOWN } = await import(
   "../electron/main/agent-host-bridge.ts"
 );
 const { IPC } = await import("@pi-desktop/shared");
@@ -63,7 +63,7 @@ function fakeHost() {
         }
         case "session.queueSteerAttempt": {
           const entry = queue.get(params.id);
-          if (entry) entry.steerAttempted = params.attempted;
+          if (entry) entry.steerAttempted = params.attempted ?? undefined;
           return { updated: Boolean(entry) };
         }
         case "session.queueReorder":
@@ -95,6 +95,7 @@ function bridgeFor(host, options = {}) {
       }
       if (channel === IPC.invoke.agentSteer) {
         steers.push(request);
+        if (options.steerError) throw options.steerError;
         return { accepted: true, turnId: "rt-1" };
       }
       throw new Error(`Unexpected IPC: ${channel}`);
@@ -140,6 +141,51 @@ test("Send now stays queued until its transcript append is persisted, then leave
   await nextTurn();
   assert.equal(host.queue.has(queued.id), false, "confirmed delivery removes the durable row");
   assert.equal(fixture.bridge.queue.list("s1").length, 0);
+});
+
+test("two accepted corrections release independently when the second receipt arrives first", async () => {
+  const host = fakeHost();
+  const fixture = bridgeFor(host);
+  await fixture.bridge.agentHost.start();
+  const { queued } = await queueSendNow(host, fixture, "first");
+  const second = await fixture.bridge.queue.push({ sessionId: "s1", content: "second" });
+  await fixture.bridge.queue.prioritize(second.id);
+  assert.deepEqual(fixture.steers.map(({ content, expectedTurnId }) => [content, expectedTurnId]), [
+    ["first", "rt-1"], ["second", "rt-1"],
+  ]);
+  assert.equal(host.queue.size, 2);
+  for (const row of [second, queued]) {
+    const entry = host.queue.get(row.id);
+    const message = steeringMessage(entry.steeringMessageId, entry.content);
+    fixture.bridge.ingest({ sessionId: "s1", turnId: "rt-1", ts: 1, event: { type: "message_start", message } });
+    fixture.bridge.ingest({ sessionId: "s1", turnId: "rt-1", ts: 2, event: { type: "message_end", message } });
+    fixture.bridge.ingest({
+      sessionId: "s1", turnId: "rt-1", ts: 3,
+      event: { type: "user_message_persisted", optimisticMessageId: message.id, message },
+    });
+    await nextTurn();
+    assert.equal(host.queue.has(row.id), false);
+    if (row.id === second.id) assert.equal(host.queue.has(queued.id), true);
+  }
+  assert.equal(fixture.steers.length, 2);
+  assert.equal(host.queue.size, 0);
+});
+
+test("a conflicting transcript id stays removable after the Desktop reconnects", async () => {
+  const host = fakeHost();
+  const fixture = bridgeFor(host, {
+    steerError: Object.assign(new Error("occupied"), { errorCode: "CONFLICT", [STEERING_OUTCOME_UNKNOWN]: true }),
+  });
+  await fixture.bridge.agentHost.start();
+  const { queued, record } = await queueSendNow(host, fixture);
+  host.messages.add(record.steeringMessageId);
+  const restarted = bridgeFor(host);
+  await restarted.bridge.agentHost.start();
+  await restarted.bridge.attach("s1");
+  assert.deepEqual(restarted.bridge.queue.list("s1").map((entry) => [entry.id, entry.deliveryUncertain]), [[queued.id, true]]);
+  assert.equal(restarted.prompts.length, 0);
+  await restarted.bridge.queue.remove(queued.id);
+  assert.equal(host.queue.size, 0);
 });
 
 test("restart before persistence keeps the promoted row uncertain and reconciles once", async () => {

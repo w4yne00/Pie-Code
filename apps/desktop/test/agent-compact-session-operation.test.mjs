@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import test from "node:test";
 import ts from "typescript";
-import { ErrorCodes } from "../../../packages/shared/src/errors.ts";
+import { ErrorCodes, classifySteeringError } from "../../../packages/shared/src/errors.ts";
 import { IPC } from "../../../packages/shared/src/protocol.ts";
 
 function load(relative, imports) {
@@ -45,6 +45,8 @@ function createSessionOperations() {
   };
 }
 
+const steeringOutcomeUnknown = Symbol("steeringOutcomeUnknown");
+
 function buildHarness({ hostCall, sidecarCall, resolveSessionMessageInput }) {
   const admissionTail =
     resolveSessionMessageInput ??
@@ -61,6 +63,7 @@ function buildHarness({ hostCall, sidecarCall, resolveSessionMessageInput }) {
     "@pi-desktop/shared": {
       IPC,
       ErrorCodes,
+      classifySteeringError,
       compactionRecordId: (session) => session?.compactionRecordId ?? null,
       composeMentionPrompt: (parts) => parts?.prompt ?? "",
       findSkillMentions: () => [],
@@ -69,7 +72,7 @@ function buildHarness({ hostCall, sidecarCall, resolveSessionMessageInput }) {
     },
     "../composer-mcp": { expandMcpInvocation: () => null },
     "../agent-host-bridge": {
-      STEERING_OUTCOME_UNKNOWN: Symbol("steeringOutcomeUnknown"),
+      STEERING_OUTCOME_UNKNOWN: steeringOutcomeUnknown,
       TRUSTED_STEERING_DELIVERY: Symbol("trustedSteeringDelivery"),
     },
     "../runtime/mode-runs": { modeContinuationOrigin: () => undefined },
@@ -80,7 +83,8 @@ function buildHarness({ hostCall, sidecarCall, resolveSessionMessageInput }) {
     "../runtime/goal-start": { goalPromptMode: () => null, goalStartRequested: () => false },
     "@pi-desktop/agent-runtime": { expandSlashInvocation: () => null, visionFromModelConfig: () => null },
     "../prompt-attachments": {
-      appendPromptFallbackPaths: () => [],
+      appendPromptFallbackPaths: (content) => content,
+      parseVoiceOrigin: () => undefined,
       durableUserMessageId: () => "user-message",
       preparePromptAttachments: async () => [],
       preparePromptFileLineAttachments: () => new Map(),
@@ -133,6 +137,29 @@ function buildHarness({ hostCall, sidecarCall, resolveSessionMessageInput }) {
   });
   return { handlers, activeTurns };
 }
+
+test("steering distinguishes sidecar refusals from a lost response across error shapes", async () => {
+  for (const details of [
+    { code: ErrorCodes.AGENT_BUSY },
+    { errorCode: ErrorCodes.TURN_NOT_FOUND },
+    { data: { errorCode: ErrorCodes.AGENT_BUSY }, code: "CONFLICT" },
+    { code: "ECONNRESET" },
+  ]) {
+    const error = Object.assign(new Error("steer failed"), details);
+    const h = buildHarness({
+      hostCall: async () => ({ session: { messages: [] } }),
+      sidecarCall: async (method) => {
+        if (method === "agent.steeringContext") return { supportsVision: false };
+        assert.equal(method, "agent.steer");
+        throw error;
+      },
+    });
+    await assert.rejects(h.handlers.get(IPC.invoke.agentSteer)({
+      sessionId: "s1", expectedTurnId: "rt-1", content: "correction",
+    }), (caught) => caught === error);
+    assert.equal(error[steeringOutcomeUnknown], details.code === "ECONNRESET" ? true : undefined);
+  }
+});
 
 const compact = (h, req) => h.handlers.get(IPC.invoke.agentCompact)(req);
 const prompt = (h, req) => h.handlers.get(IPC.invoke.agentPrompt)(req);

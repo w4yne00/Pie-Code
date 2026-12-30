@@ -1188,7 +1188,7 @@ describe("AgentHost promoted delivery durability", () => {
     }
   });
 
-  it("holds a started steering attempt after restart and releases later unattempted rows", async () => {
+  it("steers in click order before persistence and reconciles each receipt independently", async () => {
     const store = new MemoryQueueStore();
     const { host, runtime } = build({ queueStore: store });
     runtime.acknowledgeSteer = undefined;
@@ -1204,7 +1204,11 @@ describe("AgentHost promoted delivery durability", () => {
     const records = await store.listAll();
     expect(records.map((record) => [record.id, record.steerAttempted])).toEqual([
       [first.turn.id, true],
-      [second.turn.id, false],
+      [second.turn.id, true],
+    ]);
+    expect(runtime.steers.map(({ content, turnId }) => [content, turnId])).toEqual([
+      ["first correction", "rt_1"],
+      ["second correction", "rt_1"],
     ]);
     const firstSteeringId = records.find((record) => record.id === first.turn.id)!.steeringMessageId!;
     expect(firstSteeringId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
@@ -1217,11 +1221,14 @@ describe("AgentHost promoted delivery durability", () => {
     expect(restarted.host.queue.isHeld("s1")).toBe(true);
     expect(restarted.runtime.prompts).toEqual([]);
     expect(restarted.host.queueEntries("s1").map(({ turn, deliveryUncertain }) => [turn.id, deliveryUncertain]))
-      .toEqual([[first.turn.id, true], [second.turn.id, undefined]]);
+      .toEqual([[first.turn.id, true], [second.turn.id, true]]);
 
     sessions.messageIds.add(firstSteeringId);
     await restarted.host.attach(owner, { sessionId: "s1", role: "owner", includeSnapshot: false });
-    await vi.waitFor(() => expect(restarted.runtime.prompts.map((prompt) => prompt.content)).toEqual(["second correction"]));
+    expect(restarted.host.queueEntries("s1").map(({ turn }) => turn.id)).toEqual([second.turn.id]);
+    sessions.messageIds.add(records.find((record) => record.id === second.turn.id)!.steeringMessageId!);
+    await restarted.host.attach(owner, { sessionId: "s1", role: "owner", includeSnapshot: false });
+    expect(restarted.runtime.prompts).toEqual([]);
     expect(restarted.host.queueEntries("s1")).toEqual([]);
   });
 
@@ -1270,10 +1277,14 @@ describe("AgentHost promoted delivery durability", () => {
     expect(restarted.runtime.prompts).toEqual([]);
   });
 
-  it("keeps a promoted row as a boundary delivery when steering is refused before acceptance", async () => {
+  it.each([
+    { code: "TURN_NOT_FOUND" },
+    { errorCode: "AGENT_BUSY" },
+    { data: { errorCode: "TURN_NOT_FOUND" }, code: "CONFLICT" },
+  ])("keeps a refused steering attempt at the boundary for %j", async (error) => {
     const store = new MemoryQueueStore();
     const { host, runtime } = build({ queueStore: store });
-    runtime.steerError = Object.assign(new Error("The target turn has ended"), { code: "TURN_NOT_FOUND" });
+    runtime.steerError = Object.assign(new Error("The target turn has ended"), error);
     const active = await host.startTurn(owner, {
       sessionId: "s1", input: { text: "active" }, context: { requestId: "active" },
     });
@@ -1328,17 +1339,29 @@ describe("AgentHost promoted delivery durability", () => {
 
   it("holds an occupied delivery id as uncertain instead of rerunning it at the boundary", async () => {
     const store = new MemoryQueueStore();
-    const { host, runtime } = build({ queueStore: store });
-    runtime.steerError = Object.assign(new Error("The steering transcript message ID is already in use"), {
-      code: "CONFLICT",
-    });
+    const sessions = new FakeSessions();
+    const { host, runtime } = build({ queueStore: store, sessions });
+    let rejectOccupied!: () => void;
+    const preflight = new Promise<void>((resolve) => { rejectOccupied = resolve; });
+    runtime.steer = async (request) => {
+      runtime.steers.push(request);
+      await preflight;
+      throw Object.assign(new Error("The steering transcript message ID is already in use"), { code: "CONFLICT" });
+    };
     const active = await host.startTurn(owner, {
       sessionId: "s1", input: { text: "active" }, context: { requestId: "active" },
     });
     const queued = await host.startTurn(owner, {
       sessionId: "s1", admission: "queue", input: { text: "send now" }, context: { requestId: "queued" },
     });
-    await host.prioritizeTurn(owner, queued.turn.id);
+    const promotion = host.prioritizeTurn(owner, queued.turn.id);
+    await vi.waitFor(() => expect(runtime.steers).toHaveLength(1));
+    const occupied = runtime.steers[0]!.deliveryId!;
+    sessions.messageIds.add(occupied);
+    await host.attach(owner, { sessionId: "s1", role: "owner", includeSnapshot: false });
+    expect(host.queueEntries("s1").map(({ turn }) => turn.id)).toEqual([queued.turn.id]);
+    rejectOccupied();
+    await promotion;
 
     expect(host.queue.isHeld("s1")).toBe(true);
     expect(host.queueEntries("s1")).toMatchObject([{
@@ -1347,6 +1370,25 @@ describe("AgentHost promoted delivery durability", () => {
     host.endTurn("s1", active.turn.id, "completed");
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(runtime.prompts.map((prompt) => prompt.content)).toEqual(["active"]);
+    expect(await store.listAll()).toMatchObject([{ id: queued.turn.id, steeringMessageId: occupied }]);
+    expect((await store.listAll())[0]?.steerAttempted).toBeUndefined();
+    await host.attach(owner, { sessionId: "s1", role: "owner", includeSnapshot: false });
+    expect(host.queueEntries("s1")).toMatchObject([{ turn: { id: queued.turn.id }, deliveryUncertain: true }]);
+
+    const restarted = build({ queueStore: store, sessions });
+    await restarted.host.start();
+    await restarted.host.attach(owner, { sessionId: "s1", role: "owner", includeSnapshot: false });
+    const message: UiMessage = {
+      id: occupied, role: "user", content: "unrelated", createdAt: "2026-09-10T00:00:01.000Z",
+      status: "complete", steering: true,
+    };
+    restarted.host.ingest(envelope("s1", "rt_1", {
+      type: "user_message_persisted", optimisticMessageId: occupied, message,
+    }));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(restarted.host.queueEntries("s1")).toMatchObject([{ turn: { id: queued.turn.id }, deliveryUncertain: true }]);
+    await restarted.host.cancelTurn(owner, queued.turn.id);
+    expect(restarted.host.queueEntries("s1")).toEqual([]);
   });
 
   it("canceling a restored uncertain promoted row resumes the remaining queue", async () => {

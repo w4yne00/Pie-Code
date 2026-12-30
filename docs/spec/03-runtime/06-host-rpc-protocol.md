@@ -554,7 +554,11 @@ to later refresh and inference; the vendor picker does not collect them.
   from the row id, and starts `steer_attempted = 0`. `queueSteerAttempt`
   records whether that promoted row actually entered steering so a refused
   attempt restores as an ordinary boundary delivery and a started attempt
-  restores conservatively.
+  restores conservatively. The required `attempted` parameter accepts a
+  boolean or explicit JSON `null`. Null records an occupied delivery id,
+  preserving the minted id and omitting `steerAttempted` on read. Such a
+  row requires manual removal even when its id appears in the transcript.
+  Missing or non-boolean, non-null values return `INVALID_PARAMS`.
   `queueReorder` swaps one non-promoted entry with its adjacent non-promoted
   neighbour and reports `{ moved }`. Listing and delivery order is
   `priority ASC` for promoted entries followed by `position ASC` for the rest.

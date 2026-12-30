@@ -3697,10 +3697,11 @@ pub(crate) async fn handle_request(
                 .get("id")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let attempted = params
-                .get("attempted")
-                .and_then(|v| v.as_bool())
-                .ok_or_else(|| rpc_err(1002, "attempted required", "INVALID_PARAMS"))?;
+            let attempted = match params.get("attempted") {
+                Some(Value::Bool(value)) => Some(*value),
+                Some(Value::Null) => None,
+                _ => return Err(rpc_err(1002, "attempted required", "INVALID_PARAMS")),
+            };
             let st = state.lock().await;
             let updated = turn_queue::set_steer_attempted(&st.db, id, attempted)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;

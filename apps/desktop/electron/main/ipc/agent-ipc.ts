@@ -1,6 +1,6 @@
 import { backgroundContinuationOrigin, backgroundCompletionMessage } from "../runtime/background-continuations";
 import { expandMcpInvocation } from "../composer-mcp";
-import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
+import { IPC, ErrorCodes, classifySteeringError, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
 import type { FinishTurn } from "../runtime/plans";
 import type { PromptAdmission, SidecarRecovery } from "../runtime/sidecar";
 import { modeContinuationOrigin, type ModeRunCoordinator, type PreparedModeTurn } from "../runtime/mode-runs";
@@ -34,17 +34,6 @@ import type { PluginSessionUserMessagePersisted } from "@pi-desktop/plugin-sdk";
 
 const abortSettledByCrash = { ok: true, aborted: true, settledByCrash: true } as const;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function errorCodeOf(error: unknown): string | undefined {
-  if (!error || typeof error !== "object") return undefined;
-  const record = error as Record<string, unknown>;
-  const data = record.data;
-  if (data && typeof data === "object") {
-    const nested = (data as Record<string, unknown>).errorCode;
-    if (typeof nested === "string") return nested;
-  }
-  return typeof record.errorCode === "string" ? record.errorCode : undefined;
-}
 
 export type AgentIpcDependencies = {
   registrar: IpcRegistrar;
@@ -204,9 +193,7 @@ export function registerAgentIpc({
         const error = Object.assign(new Error("The steering transcript message ID is already in use"), {
           errorCode: ErrorCodes.CONFLICT,
         });
-        // The occupied row may already be this delivery's transcript entry or a
-        // pending append. Treat it as an uncertain delivery so the Host holds it
-        // for reconciliation instead of re-running it at the next boundary.
+        // The occupied id cannot confirm this input, even after a restart.
         Object.defineProperty(error, STEERING_OUTCOME_UNKNOWN, { value: true, configurable: true });
         throw error;
       }
@@ -256,12 +243,10 @@ export function registerAgentIpc({
         attachments: runtimePromptAttachments(prepared),
       });
     } catch (error) {
-      const code = errorCodeOf(error);
       // A response lost after a non-refusal failure may belong to a steer the
       // runtime already accepted. TURN_NOT_FOUND/AGENT_BUSY are raised before
       // steering starts and remain ordinary refusals.
-      if (code !== ErrorCodes.TURN_NOT_FOUND && code !== ErrorCodes.AGENT_BUSY &&
-          error && typeof error === "object") {
+      if (error && typeof error === "object" && classifySteeringError(error) !== "refused") {
         Object.defineProperty(error, STEERING_OUTCOME_UNKNOWN, { value: true, configurable: true });
       }
       throw error;
