@@ -121,7 +121,13 @@ fn grep_with_rg(rg: &Path, req: SystemGrep<'_>) -> Option<GrepOutput> {
     }
     let mut child = command
         .args(["-e", req.pattern, "--"])
-        .arg(req.search_dir)
+        // rg 13 applies root-anchored ignore patterns to relative paths only.
+        // Explicit paths keep their original scope and bypass parent ignores.
+        .arg(if !req.scoped && req.search_dir == req.ignore_root {
+            Path::new(".")
+        } else {
+            req.search_dir
+        })
         // `--ignore-file` patterns are matched relative to the working
         // directory, so anchor it at the ignore root.
         .current_dir(req.ignore_root)

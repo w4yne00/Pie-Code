@@ -77,12 +77,13 @@ bounded by file size and measured in single-digit milliseconds for the file size
 The tag has 65 536 values. Collisions are expected, not exceptional. The tag is
 an **index, never an identity**:
 
-- Snapshot deduplication requires **full-text equality**, not tag equality. Two
-  distinct texts sharing a tag are two snapshots.
+- Snapshot deduplication compares the full normalized text when retained,
+  or its full SHA-256 digest above the retention limit (§4.4). Distinct
+  versions sharing a public tag remain separate snapshots.
 - Lookup by tag returns the most recently recorded matching version.
 - Every decision that could corrupt a file — provenance validation, drift
-  recovery, path recovery — additionally compares full text or validates
-  surrounding context. A tag match alone never authorizes a write.
+  recovery, path recovery — additionally checks normalized content identity or
+  validates surrounding context. A tag match alone never authorizes a write.
 
 Fusing two texts under one tag would attach one text's displayed lines to the
 other's content, which is the one way a 16-bit tag can cause real damage.
@@ -95,7 +96,9 @@ other's content, which is the one way a 16-bit tag can cause real damage.
 session_id → canonical_path → [Snapshot]   (newest first)
 
 Snapshot {
-  text:        String,        // full normalized text, LF, no BOM
+  text:        String,        // LF-normalized text when retained, empty otherwise
+  large_digest: Option<[u8; 32]>, // exact normalized content above 2 MiB
+  authored:    bool,          // compact all-lines grant for large writes
   tag:         String,        // 4 hex, uppercase
   recorded_at: Instant,
   seen_lines:  Option<BTreeSet<u32>>,   // 1-indexed lines actually displayed
@@ -114,9 +117,9 @@ degrades to version checking only.
 
 `record(path, text, seen_lines)` returns the tag and:
 
-- If a retained version has the same tag **and** the same full text, that
-  version is promoted to head, its recency refreshed, and `seen_lines` unioned
-  in. The tag is reused.
+- If a version has the same tag **and** exact normalized content, that
+  version has its timestamp refreshed and displayed lines merged within
+  the limits in §4.4. The tag is reused.
 - Otherwise a new version is unshifted onto the front of the path's history.
 
 Read fusion is what makes paginated reading work: reading lines 1–2000 and then
@@ -156,6 +159,17 @@ the displayed window. Once normalized text exceeds the single-file limit,
 the scanner drops its snapshot buffer and continues hashing. Even a line
 larger than the snapshot limit has a bounded display prefix. Its continuation
 does not advance the line number or grant edit access to the clipped line.
+
+Above 2 MiB the scanner retains a SHA-256 digest of the entire normalized
+text, including trailing spaces and tabs. Read fusion, live lookup and
+complete error reveals use this identity. The public tag alone cannot
+identify a version. No large-file text is retained for drift recovery.
+
+For a large version, keep at most four maximum result windows (16,000
+distinct line numbers). If a union would exceed that limit, keep the newest
+batch and require earlier lines to be shown again. An empty batch never
+removes the gate. A successful large write uses an all-lines flag instead
+of allocating a set proportional to file length.
 
 The store lives in host-core process memory under the existing session state
 lock. It is dropped when the session is deleted, when the workspace is switched,
@@ -435,9 +449,10 @@ tag and `live` the tag of the current file.
 ### 9.1 Provenance gate
 
 On branch A only, every anchor line is checked against the `seen_lines` of the
-snapshot whose text equals the live content:
+snapshot matching the live normalized content under §4.4:
 
-- `seen_lines` absent (`None`) → gate skipped.
+- A large authored version grants every line, including after later reads.
+- Otherwise, `seen_lines` absent (`None`) → gate skipped.
 - All anchors seen → apply.
 - Otherwise → reject, and inline the real content of the unseen anchor lines.
 

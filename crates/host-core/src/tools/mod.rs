@@ -3998,12 +3998,23 @@ mod tests {
             "界".repeat(MAX_LINE_CHARS * 2)
         );
         std::fs::write(dir.path().join("large.log"), &body).unwrap();
-        let read = execute_tool(
+        let store = HashlineStore::new();
+        let options = || ToolExecutionOptions {
+            timeout_ms: Some(10_000),
+            bash_options: None,
+            allow_external_paths: false,
+            hashline: Some(HashlineContext {
+                session_id: "large",
+                store: &store,
+            }),
+            visualization_root: None,
+        };
+        let read = execute_tool_with_path_access(
             Some(dir.path()),
             None,
             "Read",
             &json!({"path":"large.log","offset":110_000,"limit":2}),
-            10_000,
+            options(),
         )
         .await;
         assert!(read.ok);
@@ -4014,12 +4025,12 @@ mod tests {
             "\n110001:{}\n110002:needle",
             "界".repeat(MAX_LINE_CHARS)
         )));
-        let grep = execute_tool(
+        let grep = execute_tool_with_path_access(
             Some(dir.path()),
             None,
             "Grep",
             &json!({"path":"large.log","include":"*.log","pattern":"needle"}),
-            10_000,
+            options(),
         )
         .await;
         assert!(grep.ok);
@@ -4033,6 +4044,28 @@ mod tests {
             read.content["tag"],
             hashline::tag_of_lf_text(&body.replace("\r\n", "\n"))
         );
+
+        let path = dir.path().join("large.log");
+        for line in [110_001, 110_001, 110_002] {
+            let edit = execute_tool_with_path_access(
+                Some(dir.path()),
+                None,
+                "Edit",
+                &json!({"path":"large.log", "tag":read.content["tag"],
+                    "ops":format!("PUT {line}.={line}:\n+changed\n")}),
+                options(),
+            )
+            .await;
+            if line == 110_001 {
+                assert_eq!(edit.error_code.as_deref(), Some("EDIT_LINES_UNSEEN"));
+                assert!(std::fs::read(&path).unwrap() == body.as_bytes());
+            } else {
+                assert!(edit.ok, "{:?}", edit.error_code);
+                assert!(std::fs::read_to_string(&path)
+                    .unwrap()
+                    .ends_with("\r\nchanged"));
+            }
+        }
     }
 
     #[test]

@@ -1,5 +1,7 @@
 //! One pass for the whole-file tag, optional snapshot and requested Read window.
+use super::store::{Evidence, Version};
 use super::{section_header, store::MAX_SINGLE_FILE_BYTES, tag, HashlineContext, ReadWindow};
+use sha2::{Digest, Sha256};
 use std::io::{self, Read};
 
 const BLOCK: usize = 64 * 1024;
@@ -7,7 +9,7 @@ const BLOCK: usize = 64 * 1024;
 pub struct Anchor {
     pub tag: String,
     pub total: usize,
-    text: Option<String>,
+    version: Version<String>,
 }
 
 impl Anchor {
@@ -20,9 +22,12 @@ impl Anchor {
         ctx.store.record_text(
             ctx.session_id,
             path,
-            self.text.as_deref(),
+            match &self.version {
+                Version::Text(text) => Version::Text(text),
+                Version::Large(digest) => Version::Large(*digest),
+            },
             &self.tag,
-            Some(seen),
+            Evidence::Displayed(Some(seen)),
         );
     }
 }
@@ -103,7 +108,8 @@ pub fn scan(mut reader: impl Read, mut window: Option<&mut Window>) -> io::Resul
     let mut utf16 = None;
     let mut previous_cr = false;
     let mut hash = tag::LineHash::default();
-    let mut text = Some(String::new());
+    let mut text = String::new();
+    let mut large_digest: Option<Sha256> = None;
     let mut total = 0;
     let mut partial = false;
     loop {
@@ -131,12 +137,15 @@ pub fn scan(mut reader: impl Read, mut window: Option<&mut Window>) -> io::Resul
         };
         previous_cr = decoded.ends_with('\r');
         let chunk = tag::to_lf(chunk);
-        if let Some(saved) = &mut text {
-            if saved.len() + chunk.len() <= MAX_SINGLE_FILE_BYTES {
-                saved.push_str(&chunk);
-            } else {
-                text = None;
-            }
+        if let Some(digest) = &mut large_digest {
+            digest.update(chunk.as_bytes());
+        } else if text.len() + chunk.len() <= MAX_SINGLE_FILE_BYTES {
+            text.push_str(&chunk);
+        } else {
+            let mut digest = Sha256::new();
+            digest.update(std::mem::take(&mut text).as_bytes());
+            digest.update(chunk.as_bytes());
+            large_digest = Some(digest);
         }
         for segment in chunk.split_inclusive('\n') {
             let newline = segment.ends_with('\n');
@@ -164,7 +173,10 @@ pub fn scan(mut reader: impl Read, mut window: Option<&mut Window>) -> io::Resul
     Ok(Some(Anchor {
         tag: hash.finish(),
         total,
-        text,
+        version: match large_digest {
+            None => Version::Text(text),
+            Some(digest) => Version::Large(digest.finalize().into()),
+        },
     }))
 }
 
@@ -244,7 +256,7 @@ mod tests {
             let digest = Sha256::digest(trimmed.as_bytes());
             let mut page = Window::new("file", 0, 5);
             let anchor = scan(input.as_slice(), Some(&mut page)).unwrap().unwrap();
-            assert_eq!(anchor.text.as_deref(), Some(expected.as_str()));
+            assert!(matches!(&anchor.version, Version::Text(text) if text == &expected));
             assert_eq!(anchor.tag, hex::encode_upper(&digest[30..]));
             assert_eq!(anchor.total, expected.lines().count());
             let window = page.finish("file", &anchor);
@@ -261,7 +273,8 @@ mod tests {
         let input = format!("{}\ntail", "x".repeat(MAX_SINGLE_FILE_BYTES + 1));
         let mut page = Window::new("file", 0, 2);
         let anchor = scan(input.as_bytes(), Some(&mut page)).unwrap().unwrap();
-        assert!(anchor.text.is_none());
+        let expected: [u8; 32] = Sha256::digest(input.as_bytes()).into();
+        assert!(matches!(anchor.version, Version::Large(digest) if digest == expected));
         let window = page.finish("file", &anchor);
         assert_eq!(window.clipped_lines, 1);
         assert_eq!(window.seen_lines.into_iter().collect::<Vec<_>>(), vec![2]);
