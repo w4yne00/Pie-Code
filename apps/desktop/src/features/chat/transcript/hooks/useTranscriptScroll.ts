@@ -41,6 +41,7 @@ import { readScrollInputContext, stopSmoothScroll } from "../../../../lib/scroll
 import { useDisclosureAnchor } from "../../../../hooks/use-disclosure-anchor";
 import type { TranscriptSearchTarget } from "../../../../lib/transcript-reading";
 import { useTranscriptSearchFocus } from "../../../../hooks/use-transcript-search-focus";
+import { processContainsMessage } from "../../../../lib/turn-process";
 import {
   getTranscriptReadingPosition,
   transcriptRevealOwnership,
@@ -598,7 +599,7 @@ export function useTranscriptScroll({
   const [hydrationTick, setHydrationTick] = useState(0);
   const hydrationBounded =
     !readingWindow && firstCommit && savedReadingPosition?.pinned !== false &&
-    allHistoryEntries.length > TRANSCRIPT_HYDRATION_THRESHOLD;
+    allHistoryEntries.length > TRANSCRIPT_HYDRATION_THRESHOLD && !searchTarget;
   // The bounded commit and the expansion must show the transcript at the same
   // place. A spacer sized from a per-entry guess cannot match the rows it stands
   // in for, so the expansion moved the visible text by the estimate error - the
@@ -641,9 +642,22 @@ export function useTranscriptScroll({
   );
   const veilCovering = veilPhase === "covering";
 
+  const searchWindowSize = useMemo(() => {
+    if (!searchTarget) return 0;
+    const index = allHistoryEntries.findIndex((entry) =>
+      entry.kind === "message"
+        ? entry.message.id === searchTarget.messageId
+        : entry.kind === "assistant-turn" &&
+          processContainsMessage(entry.parts, searchTarget.messageId),
+    );
+    return index < 0 ? 0 : allHistoryEntries.length - index;
+  }, [allHistoryEntries, searchTarget]);
+
   const transcriptWindow = reduceTranscriptWindow({
     historyLength: allHistoryEntries.length,
-    windowSize: readingWindow ? allHistoryEntries.length : windowSize,
+    windowSize: readingWindow
+      ? allHistoryEntries.length
+      : Math.max(windowSize, searchWindowSize),
     initialCommit: hydrationBounded,
   });
   useFollowedHistoryTrim({
@@ -666,6 +680,9 @@ export function useTranscriptScroll({
         : allHistoryEntries,
     [allHistoryEntries, transcriptWindow.bounded, transcriptWindow.mounted],
   );
+  useLayoutEffect(() => {
+    if (!readingWindow && searchWindowSize > windowSize) setWindowSize(searchWindowSize);
+  }, [readingWindow, searchWindowSize, windowSize]);
 
   const releaseSearchFollow = useCallback((fresh: boolean) => {
     latestNavigation.cancel();
@@ -681,7 +698,8 @@ export function useTranscriptScroll({
     target: searchTarget,
     suspended: latestNavigation.isActive(),
     source: searchTarget
-      ? messages.find((message) => message.id === searchTarget.messageId)?.content ?? ""
+      ? searchTarget.source ??
+        messages.find((message) => message.id === searchTarget.messageId)?.content ?? ""
       : "",
     visible: paneVisible,
     scrollRef,

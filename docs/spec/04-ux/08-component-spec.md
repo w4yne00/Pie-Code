@@ -1940,11 +1940,33 @@ storage but compose into one assistant turn until the next user message.
   types. IME composition Enter must not activate a result; Escape during
   composition must not close search, including events bubbling from its input.
 
+### 7.5b In-conversation find
+
+- `Cmd/Ctrl + F` opens a fixed floating find field for the visible
+  conversation without replacing or moving the transcript, and focuses it.
+  The field matches literal Chinese and English text case-insensitively in the
+  loaded top-level user and assistant messages of the current session,
+  including assistant commentary inside a folded turn process. An empty or
+  missing query reports `0/0` and leaves no stale highlight.
+- The newest matching message is selected first. `Enter`, `Shift+Enter`, and
+  the previous/next controls cycle through matching messages with wrap-around.
+  A match earlier than the bounded mounted transcript window expands the
+  mounted window and brings the selected message into view. Folded process
+  disclosures reveal the matched commentary and stay open. When earlier or
+  later loaded pages remain available, the bar can load them while a query is
+  present and the count updates.
+- Closing find removes its highlight and target, restores focus to the
+  previously focused control without moving the transcript or sending input,
+  and restores ordinary transcript scrolling and history paging. Switching
+  sessions discards the query and isolates find state to the visible pane.
+  Active modal dialogs and IME composition take precedence over the shortcut
+  and Escape dismissal.
+
 ### 7.6 MVP constraints
 
 - Global search locates a matching message inside its original conversation
-  (ADR session-content-search). An independent in-transcript find bar remains
-  outside this scope.
+  (ADR session-content-search). The visible conversation also exposes the
+  in-conversation find field in §7.5b instead of opening a separate reader.
 - No inline message branching tree; regenerate variants remain linear per user
   root turn. Session-level Create branch produces an independent conversation
   row instead of adding tree chrome inside the transcript.

@@ -33,6 +33,7 @@ import { liveHistoryTurnId } from "../../../lib/turn-process";
 import { useTranscriptScroll } from "./hooks/useTranscriptScroll";
 import { useTranscriptContinuation } from "../../../hooks/use-transcript-continuation";
 import type { TranscriptSearchTarget } from "../../../lib/transcript-reading";
+import { resolveTranscriptSearchTarget } from "../../../lib/transcript-search-target";
 import type { RestoreTranscriptReading } from "../../../hooks/use-transcript-reading-position";
 import { TranscriptSearchContext } from "../../../lib/transcript-search-context";
 import { DisclosureAnchorContext } from "../../../lib/disclosure-anchor-context";
@@ -109,7 +110,7 @@ function TranscriptBody({
   askPending = false,
   planningState,
   paneVisible = true,
-  searchTarget = null,
+  searchTarget: requestedSearchTarget = null,
   readingWindow = false,
   liveTail = !readingWindow,
   onRestoreReading,
@@ -120,6 +121,10 @@ function TranscriptBody({
   navigationLoading = false,
 }: ChatTranscriptProps) {
   const { t } = useTranslation();
+  const searchTarget = useMemo(
+    () => resolveTranscriptSearchTarget(requestedSearchTarget, messages),
+    [messages, requestedSearchTarget],
+  );
   const openTranscriptMenu = useTranscriptMenu();
   const { copyText, selectText } = useChatTextActions();
   const showToast = useAppStore((state) => state.showToast);

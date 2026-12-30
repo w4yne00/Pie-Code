@@ -4546,6 +4546,36 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
   the rendered steering journey has not been run
   (do not run E2E locally unless explicitly requested).
 
+## E2E-SESSION-find-in-chat
+
+- **Scope**: In-conversation find for the visible session (issue #133).
+- **Preconditions**: A conversation with an early matching message outside the
+  mounted transcript window, a settled folded process whose assistant
+  commentary contains a Chinese term, an English term in the newest reply, and
+  a second session with its own matches. Start with the composer focused and a
+  draft present.
+- **Steps**: Press Cmd/Ctrl+F and verify the floating find field takes focus
+  without moving the transcript. Search Chinese and English terms; cycle with
+  Enter, Shift+Enter, the previous/next controls, and the load-page controls.
+  Search a missing term. Switch sessions and switch back. Dismiss with Escape
+  from the field, from the transcript, and from the composer, and with the
+  close control. Exercise IME composition, an open modal dialog, and Cmd/Ctrl+K.
+- **Expected**: Early unmounted matches are mounted, highlighted, and brought
+  into view; folded process commentary reveals and highlights inside the
+  process. The newest match starts selected and navigation wraps both ways;
+  missing queries show `0/0` with no stale highlight. Switching sessions clears
+  the query and highlight and isolates results. Closing restores the previous
+  focus and draft without sending, clears the highlight and target, and leaves
+  transcript scrolling and history paging usable. IME composition and open
+  dialogs take precedence; Cmd/Ctrl+K still opens global search.
+- **Specs linked**: `04-ux/08-component-spec.md` (§7.5b),
+  `04-ux/09-interaction-patterns.md` (§1.2),
+  `04-ux/04-builtin-commands.md`
+- **Acceptance**: C (conversation & stream), Quality
+- **Status**: Covered by `apps/desktop/test/chat-find-user-path.test.mjs` and
+  unit tests; full desktop journey remains documented for release
+  qualification.
+
 ## E2E-SESSION-content-search-and-message-navigation
 
 - **Scope**: Desktop global search, host search projections, and original

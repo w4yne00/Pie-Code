@@ -7,6 +7,17 @@ The same entries are available in the composer `/` menu.
 
 Shortcut: **Cmd/Ctrl + Shift + P** (D014)
 
+**Cmd/Ctrl + F** (`findInChat`, configurable) focuses a fixed floating field in
+the visible conversation, separate from global search. Find matches literal
+text case-insensitively in loaded top-level user and assistant messages,
+starting at the newest hit, including commentary inside a folded turn process.
+Early unmounted matches expand the mounted window. Page controls extend the
+range. Enter and Shift+Enter cycle through matching messages; the bar shows
+`0/0` for no matches. Escape closes find even after focus moves to the
+transcript or composer, restores the previous focus without sending input,
+and clears the highlight. Active dialogs and IME composition take precedence.
+Switching sessions discards the query.
+
 ## 2. Command ID convention
 
 ```text

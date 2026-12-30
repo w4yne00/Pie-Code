@@ -30,7 +30,13 @@ function browser(t) {
     closest: () => null,
     getBoundingClientRect: rect,
   };
-  const content = { querySelector: () => message };
+  const content = {
+    querySelector: (selector) => {
+      queries.push(selector);
+      return message;
+    },
+  };
+  const queries = [];
   const observer = (kind) =>
     class {
       constructor(callback) {
@@ -103,6 +109,7 @@ function browser(t) {
     scroller,
     position,
     navigations,
+    queries,
     setNow: (value) => {
       now = value;
     },
@@ -113,6 +120,15 @@ function browser(t) {
     install: (requestId = 1) =>
       installTranscriptSearchFocus({
         target: { sessionId: "s", messageId: "answer", query: "needle", requestId },
+        source: text.textContent,
+        scroller,
+        content,
+        position,
+        onNavigate: (fresh) => navigations.push(fresh),
+      }),
+    installTarget: (target) =>
+      installTranscriptSearchFocus({
+        target,
         source: text.textContent,
         scroller,
         content,
@@ -145,6 +161,19 @@ test("search alignment reuses ranges for layout and yields permanently to readin
   assert.equal(b.classes.size, 0);
   assert.equal(CSS.highlights.size, 0);
   assert.equal(b.observers.mutation[0].connected, false);
+});
+
+test("folded process matches anchor their rendered commentary part", (t) => {
+  const b = browser(t);
+  const cleanup = b.installTarget({
+    sessionId: "s",
+    messageId: "answer",
+    anchorId: "answer:commentary:0",
+    query: "needle",
+    requestId: 1,
+  });
+  assert.match(b.queries.at(-1), /data-message-id="answer:commentary:0"/);
+  cleanup();
 });
 
 test("effect replay releases follow again without extending the alignment deadline", (t) => {

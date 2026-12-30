@@ -35,6 +35,7 @@
 | `Shift + Enter` | Newline | Composer focused |
 | `Alt + Enter` (`Option + Enter` on macOS) | Steer the current turn; send normally when idle | Composer focused, outside IME composition |
 | `Escape` | Clear input / blur composer | Composer focused |
+| `Cmd/Ctrl + F` | Find text in the active conversation | Conversation visible; configurable |
 | `Cmd/Ctrl + ↑` | Scroll to top of transcript | Transcript focused |
 | `Cmd/Ctrl + ↓` | Scroll to bottom of transcript | Transcript focused |
 
