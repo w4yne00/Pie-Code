@@ -50,9 +50,12 @@ test("the top-level header keeps only status, duration, tool count and an inline
     const { sessionReadingState } = await server.ssrLoadModule(
       "/src/lib/transcript-reading-position.ts",
     );
+    const { TranscriptSearchContext } = await server.ssrLoadModule(
+      "/src/lib/transcript-search-context.ts",
+    );
     const i18n = createInstance();
     await i18n.init({ lng: "en", resources: { en: { translation: catalogs.en } } });
-    const render = (props, children = "process body") =>
+    const render = (props, children = "process body", target = null) =>
       renderToStaticMarkup(
         createElement(
           I18nextProvider,
@@ -60,7 +63,11 @@ test("the top-level header keeps only status, duration, tool count and an inline
           createElement(
             TranscriptDisclosureProvider,
             { sessionId: "retained" },
-            createElement(TurnProcess, props, createElement("span", null, children)),
+            createElement(
+              TranscriptSearchContext.Provider,
+              { value: target },
+              createElement(TurnProcess, props, createElement("span", null, children)),
+            ),
           ),
         ),
       );
@@ -100,6 +107,15 @@ test("the top-level header keeps only status, duration, tool count and an inline
     assert.match(render(settled), /process body/);
     choices.set(key, { open: false });
     assert.doesNotMatch(render(settled), /process body/);
+    // SSR has no layout effects. The anchor must exist on the first render
+    // for the parent search effect, even after a manual collapse.
+    const find = (requestId) => render(settled, "search anchor", {
+      messageId: "tool-0", requestId, sessionId: "retained", query: "search",
+    });
+    assert.match(find(1), /search anchor/);
+    choices.set(key, { open: false, revealRequest: 1 });
+    assert.doesNotMatch(find(1), /search anchor/);
+    assert.match(find(2), /search anchor/);
     choices.set(key, { open: true });
     assert.match(render(settled, "updated body"), /updated body/);
 

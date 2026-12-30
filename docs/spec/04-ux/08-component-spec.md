@@ -1966,7 +1966,9 @@ storage but compose into one assistant turn until the next user message.
   the previous/next controls cycle through matching messages with wrap-around.
   A match earlier than the bounded mounted transcript window expands the
   mounted window and brings the selected message into view. Folded process
-  disclosures reveal the matched commentary and stay open. When earlier or
+  disclosures mount matched commentary on the first render of a new search
+  request, even after manual collapse. Closing find leaves the match expanded.
+  A manual collapse holds until another request reveals it. When earlier or
   later loaded pages remain available, the bar can load them while a query is
   present and the count updates.
 - Closing find removes its highlight and target, restores focus to the

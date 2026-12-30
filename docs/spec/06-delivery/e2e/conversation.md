@@ -147,7 +147,10 @@ session-runtime update regressions. No provider execution is required.
   candidate. Record package hashes, fixture ID, repetitions and measurement tools.
 - **Steps**: Open a finished process and a nested group, expand a command with
   a long multiline Unicode argument, copy it, fold the process and reopen it.
-  Search for a folded hit. Scroll to an older answer, switch to another session
+  Manually collapse the process, scroll away and search for its commentary.
+  Verify the first hit opens, scrolls into view and highlights the commentary.
+  Close find, check that the process stays open, then collapse it again.
+  Scroll to an older answer, switch to another session
   and back, then close global search and update recent sessions while idle.
   Reopen search and check the query.
 - **Expected**: Explicit choices, complete copied text, search reveal and the

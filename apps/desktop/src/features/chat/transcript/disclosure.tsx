@@ -130,14 +130,11 @@ export function useAutomaticDisclosure(
    */
   const [reading, setReading] = useState(false);
 
-  // A pending reveal is the derived default, so the first paint (and SSR)
-  // already shows the row the transcript search asked to open.
-  const derivedOpen = revealRequest !== undefined && choice?.revealRequest !== revealRequest
-    ? true
-    : automaticOpen;
-  // An explicit choice is authoritative. Without one, a reader inside the level
-  // defers an automatic close without changing what the default would be.
-  const requestedOpen = choice ? choice.open : (derivedOpen || reading);
+  // Mount the target before the parent search layout effect looks for it.
+  // Once recorded, the same request must respect a subsequent manual close.
+  const pendingReveal = revealRequest !== undefined && choice?.revealRequest !== revealRequest;
+  const derivedOpen = pendingReveal || automaticOpen;
+  const requestedOpen = pendingReveal || (choice?.open ?? (automaticOpen || reading));
   const open = requestedOpen && scope.visible;
 
   const currentOpen = useRef(open);
