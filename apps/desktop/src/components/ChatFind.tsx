@@ -5,16 +5,22 @@ import { conversationFindMatches, moveConversationFindIndex } from "../lib/conve
 import { IconArrowDown, IconArrowUp, IconChevronDown, IconChevronUp, IconClose, IconSearch } from "./icons";
 import { Input, TooltipButton } from "./ui";
 
-type Selection = { text: string; id?: string; requestId: number };
+type FindState = { text: string; messageId?: string; requestId: number };
+
+const CHAT_FIND_EVENT = "find-in-chat";
+
+function blockingDialogOpen() {
+  return Boolean(document.querySelector('[aria-modal="true"]:not([hidden]), dialog[open]'));
+}
 
 export function openChatFind(event: KeyboardEvent) {
-  if (event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
+  if (event.defaultPrevented || blockingDialogOpen()) return;
   if (event.target instanceof Element &&
       event.target.closest('.work-panel, [role="dialog"], .monaco-editor, .cm-editor')) return;
   const pane = document.querySelector('.chat-surface:not(.session-switching) [data-session-pane][data-visible="true"]');
   if (!pane) return;
   event.preventDefault();
-  pane.dispatchEvent(new Event("find-in-chat"));
+  pane.dispatchEvent(new Event(CHAT_FIND_EVENT));
 }
 
 export function useChatFind(
@@ -26,13 +32,13 @@ export function useChatFind(
 ) {
   const input = useRef<HTMLInputElement>(null);
   const restore = useRef<HTMLElement | null>(null);
-  const [selection, setSelection] = useState<Selection | null>(null);
+  const [findState, setFindState] = useState<FindState | null>(null);
   // Keep local requests distinct from positive global-search request IDs.
   const sequence = useRef(0);
   useLayoutEffect(() => {
     const node = pane.current;
     if (!visible || !node) {
-      setSelection(null);
+      setFindState(null);
       return;
     }
     const open = () => {
@@ -42,24 +48,24 @@ export function useChatFind(
         return;
       }
       restore.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setSelection({ text: "", requestId: --sequence.current });
+      setFindState({ text: "", requestId: --sequence.current });
     };
-    node.addEventListener("find-in-chat", open);
+    node.addEventListener(CHAT_FIND_EVENT, open);
     return () => {
-      node.removeEventListener("find-in-chat", open);
+      node.removeEventListener(CHAT_FIND_EVENT, open);
       restore.current = null;
     };
   }, [pane, visible, sessionId]);
 
-  const query = selection?.text.trim() ?? "";
+  const query = findState?.text.trim() ?? "";
   const matches = useMemo(
     () => conversationFindMatches(transcript.messages, query),
     [query, transcript.messages],
   );
-  const selected = matches.findIndex((message) => message.id === selection?.id);
+  const selected = matches.findIndex((message) => message.id === findState?.messageId);
   const index = selected < 0 ? matches.length - 1 : selected;
   const messageId = matches[index]?.id;
-  const requestId = selection?.requestId;
+  const requestId = findState?.requestId;
   const target = useMemo(
     () =>
       messageId && requestId !== undefined
@@ -68,20 +74,20 @@ export function useChatFind(
     [sessionId, messageId, requestId, query],
   );
   const close = useCallback(() => {
-    setSelection(null);
+    setFindState(null);
     if (document.activeElement === document.body ||
         input.current?.parentElement?.contains(document.activeElement)) {
       restore.current?.focus({ preventScroll: true });
     }
     restore.current = null;
   }, []);
-  const open = visible && selection !== null;
+  const open = visible && findState !== null;
   useLayoutEffect(() => {
     if (!open) return;
     // Let the focused control consume Escape before the app's window shortcuts.
     const dismiss = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (document.querySelector('[aria-modal="true"]:not([hidden]), dialog[open]')) return;
+      if (blockingDialogOpen()) return;
       if (event.target instanceof Element && event.target !== document.body &&
           !event.target.closest('.chat-surface') && event.target !== document.documentElement) return;
       event.preventDefault();
@@ -92,23 +98,23 @@ export function useChatFind(
     return () => document.removeEventListener("keydown", dismiss);
   }, [close, open]);
 
-  if (!visible || !selection) return null;
+  if (!visible || !findState) return null;
 
   const move = (delta: number) => {
     if (!matches.length) return;
-    const id = matches[moveConversationFindIndex(index, matches.length, delta)].id;
-    setSelection({ text: selection.text, id, requestId: --sequence.current });
+    const messageId = matches[moveConversationFindIndex(index, matches.length, delta)].id;
+    setFindState({ text: findState.text, messageId, requestId: --sequence.current });
     input.current?.focus();
   };
   const bar = (
     <ChatFindBar
-      text={selection.text}
+      text={findState.text}
       index={index}
       count={matches.length}
       input={input}
       move={move}
       close={close}
-      onChange={(text) => setSelection({ text, requestId: --sequence.current })}
+      onChange={(text) => setFindState({ text, requestId: --sequence.current })}
       loading={transcript.loading}
       earlier={transcript.hasMoreBefore ? () => void loadPage(sessionId, "before") : undefined}
       later={transcript.hasMoreAfter ? () => void loadPage(sessionId, "after") : undefined}
@@ -132,18 +138,18 @@ export function ChatFindBar({
   text: string;
   index: number;
   count: number;
-  input?: RefObject<HTMLInputElement | null>;
-  onChange?: (text: string) => void;
-  move?: (delta: number) => void;
-  close?: () => void;
-  loading?: boolean;
+  input: RefObject<HTMLInputElement | null>;
+  onChange: (text: string) => void;
+  move: (delta: number) => void;
+  close: () => void;
+  loading: boolean;
   earlier?: () => void;
   later?: () => void;
 }) {
   const { t } = useTranslation();
   const query = text.trim();
   const label = t("settings.shortcutAction.findInChat");
-  const action = (title: string, Icon: typeof IconClose, run?: () => void, disabled = false) => (
+  const action = (title: string, Icon: typeof IconClose, run: () => void, disabled = false) => (
     <TooltipButton className="icon-btn" ariaLabel={title} tooltip={title} disabled={disabled} onClick={run}>
       <Icon size={15} aria-hidden />
     </TooltipButton>
@@ -155,7 +161,7 @@ export function ChatFindBar({
       aria-label={label}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if (!move || event.key !== "Enter" || event.target !== input?.current) return;
+        if (event.key !== "Enter" || event.target !== input.current) return;
         move(event.shiftKey ? -1 : 1);
         event.preventDefault();
         event.stopPropagation();
@@ -164,18 +170,17 @@ export function ChatFindBar({
       <IconSearch size={14} aria-hidden />
       <Input
         ref={input}
-        autoFocus={!!input}
+        autoFocus
         aria-label={label}
         placeholder={label}
         value={text}
-        readOnly={!onChange}
-        onChange={(event) => onChange?.(event.target.value)}
+        onChange={(event) => onChange(event.target.value)}
       />
       <span role="status">{query && `${index + 1}/${count}`}</span>
       {count > 1 && (
         <>
-          {action(t("chat.previousMatch"), IconChevronUp, () => move?.(-1))}
-          {action(t("chat.nextMatch"), IconChevronDown, () => move?.(1))}
+          {action(t("chat.previousMatch"), IconChevronUp, () => move(-1))}
+          {action(t("chat.nextMatch"), IconChevronDown, () => move(1))}
         </>
       )}
       {query && earlier && action(t("chat.showEarlierMessages"), IconArrowUp, earlier, loading)}

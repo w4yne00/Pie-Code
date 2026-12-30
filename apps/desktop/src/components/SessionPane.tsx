@@ -84,7 +84,7 @@ export const SessionPane = memo(function SessionPane({
           messages={transcript.messages}
           hasMoreBefore={transcript.hasMoreBefore}
           onLoadOlder={() => loadTranscriptPage(sessionId, "before")}
-          searchTarget={find ? find.target : searchTarget}
+          searchTarget={find?.target ?? searchTarget}
           readingWindow={transcript.historical}
           liveTail={transcript.liveTail}
           onRestoreReading={restoreReading}

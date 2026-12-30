@@ -59,6 +59,7 @@ window.addEventListener("keydown", (event) => {
 });
 
 const at = (index) => new Date(Date.UTC(2026, 8, 13, 0, 0, index)).toISOString();
+const originalLoadTranscriptPage = useAppStore.getState().loadTranscriptPage;
 const baseState = {
   sessions: [], workspace: null, page: "chat", activeSessionId: null, messages: [],
   retainedSessionIds: [], retainedTranscripts: {}, transcriptViews: {},
@@ -130,6 +131,14 @@ async function probeLongConversation() {
   const wrap = document.querySelector(".thread-wrap");
   const thread = document.querySelector(".thread-scroll");
   const before = wrap.getBoundingClientRect();
+  const shortcutDialog = document.createElement("dialog");
+  document.body.append(shortcutDialog);
+  shortcutDialog.showModal();
+  press("f", { metaKey: true });
+  check(!field(), "find shortcut opened inside a modal dialog");
+  shortcutDialog.close();
+  shortcutDialog.remove();
+  composer.focus();
   press("f", { metaKey: true });
   await until(() => field(), "find field did not open");
   check(active() === field(), "find did not take focus");
@@ -350,10 +359,113 @@ async function probeSessionIsolation() {
     "session A hit wrong after returning: " + count() + "/" + highlight());
 }
 
+async function probePaging() {
+  const calls = [];
+  useAppStore.setState({
+    ...baseState,
+    activeSessionId: "paging",
+    messages: [{ id: "paging-current", role: "user", content: "current only", createdAt: at(0) }],
+    retainedSessionIds: ["paging"],
+    sessionHistory: { paging: { messageStart: 10, hasMoreBefore: true } },
+    loadTranscriptPage: async (sessionId, direction) => {
+      calls.push([sessionId, direction]);
+      const older = {
+        id: "paging-old", role: "user", content: "earlierpage target", createdAt: at(-1),
+      };
+      useAppStore.setState((state) => ({
+        messages: [older, ...state.messages],
+        sessionHistory: {
+          ...state.sessionHistory,
+          paging: { ...state.sessionHistory.paging, hasMoreBefore: false },
+        },
+      }));
+    },
+  });
+  render(["paging"], "paging");
+  const composer = document.querySelector("textarea");
+  composer.focus();
+  await until(() => document.querySelector('[data-message-id="paging-current"]'),
+    "paging session did not render");
+  press("f", { metaKey: true });
+  type("earlierpage");
+  await until(() => count() === "0/0", "page query should start empty: " + count());
+  const earlier = document.querySelector('.chat-find [aria-label="Show earlier messages"]');
+  check(earlier, "earlier page control missing");
+  flushSync(() => earlier.click());
+  await until(() => calls.length === 1 && calls[0][0] === "paging" && calls[0][1] === "before",
+    "earlier page control did not request history: " + JSON.stringify(calls));
+  await until(() => count() === "1/1" && highlight() === "earlierpage",
+    "loaded page hit did not appear: " + count() + "/" + highlight());
+  check(!document.querySelector('.chat-find [aria-label="Show earlier messages"]'),
+    "earlier page control stayed after history exhausted");
+  press("Escape");
+  await until(() => !field() && !highlight(), "paging find did not close");
+
+  const laterCalls = [];
+  const snapshot = {
+    id: "later-current", role: "user", content: "snapshot only", createdAt: at(0),
+  };
+  useAppStore.setState({
+    ...baseState,
+    activeSessionId: "later",
+    messages: [],
+    retainedSessionIds: ["later"],
+    transcriptViews: {
+      later: {
+        messages: [snapshot],
+        messageStart: 0,
+        messageEnd: 5,
+        hasMoreBefore: false,
+        hasMoreAfter: true,
+        focus: null,
+        loading: null,
+      },
+    },
+    loadTranscriptPage: async (sessionId, direction) => {
+      laterCalls.push([sessionId, direction]);
+      const newer = {
+        id: "later-new", role: "user", content: "laterpage target", createdAt: at(1),
+      };
+      useAppStore.setState((state) => ({
+        transcriptViews: {
+          later: {
+            ...state.transcriptViews.later,
+            messages: [...state.transcriptViews.later.messages, newer],
+            hasMoreAfter: false,
+            loading: null,
+          },
+        },
+      }));
+    },
+  });
+  render(["later"], "later");
+  composer.focus();
+  await until(() => document.querySelector('[data-message-id="later-current"]'),
+    "later snapshot did not render");
+  press("f", { metaKey: true });
+  type("laterpage");
+  await until(() => count() === "0/0", "later query should start empty: " + count());
+  const later = document.querySelector('.chat-find [aria-label="Load later messages"]');
+  check(later, "later page control missing");
+  flushSync(() => later.click());
+  await until(
+    () => laterCalls.length === 1 && laterCalls[0][0] === "later" && laterCalls[0][1] === "after",
+    "later page control did not request history: " + JSON.stringify(laterCalls),
+  );
+  await until(() => count() === "1/1" && highlight() === "laterpage",
+    "loaded later hit did not appear: " + count() + "/" + highlight());
+  check(!document.querySelector('.chat-find [aria-label="Load later messages"]'),
+    "later page control stayed after history exhausted");
+  press("Escape");
+  await until(() => !field() && !highlight(), "later find did not close");
+  useAppStore.setState({ loadTranscriptPage: originalLoadTranscriptPage });
+}
+
 window.chatFindProbe = async () => {
   await probeLongConversation();
   await probeFoldedProcess();
   await probeSessionIsolation();
+  await probePaging();
   flushSync(() => root.unmount());
   return { passed: true };
 };

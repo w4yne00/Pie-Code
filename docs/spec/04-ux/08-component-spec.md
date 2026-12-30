@@ -1946,8 +1946,9 @@ storage but compose into one assistant turn until the next user message.
   conversation without replacing or moving the transcript, and focuses it.
   The field matches literal Chinese and English text case-insensitively in the
   loaded top-level user and assistant messages of the current session,
-  including assistant commentary inside a folded turn process. An empty or
-  missing query reports `0/0` and leaves no stale highlight.
+  including assistant commentary inside a folded turn process. A query with
+  no matches reports `0/0` and leaves no stale highlight; a cleared field
+  reports no count.
 - The newest matching message is selected first. `Enter`, `Shift+Enter`, and
   the previous/next controls cycle through matching messages with wrap-around.
   A match earlier than the bounded mounted transcript window expands the
@@ -1956,11 +1957,14 @@ storage but compose into one assistant turn until the next user message.
   later loaded pages remain available, the bar can load them while a query is
   present and the count updates.
 - Closing find removes its highlight and target, restores focus to the
-  previously focused control without moving the transcript or sending input,
-  and restores ordinary transcript scrolling and history paging. Switching
-  sessions discards the query and isolates find state to the visible pane.
-  Active modal dialogs and IME composition take precedence over the shortcut
-  and Escape dismissal.
+  previously focused control when focus is in the find field or body without
+  stealing focus the reader moved to a transcript control, and does not move
+  the transcript or send input. Ordinary transcript scrolling and history
+  paging remain available; an expanded mounted window releases through the
+  existing follow or history trim. Switching sessions discards the query and
+  isolates find state to the visible pane. Active modal dialogs, focused
+  completion/suggestion controls, and IME composition take precedence over the
+  shortcut and Escape dismissal.
 
 ### 7.6 MVP constraints
 

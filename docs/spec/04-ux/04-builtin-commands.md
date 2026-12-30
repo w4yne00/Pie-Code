@@ -7,6 +7,7 @@ The same entries are available in the composer `/` menu.
 
 Shortcut: **Cmd/Ctrl + Shift + P** (D014)
 
+Conversation find is a renderer shortcut, not a builtin command palette entry:
 **Cmd/Ctrl + F** (`findInChat`, configurable) focuses a fixed floating field in
 the visible conversation, separate from global search. Find matches literal
 text case-insensitively in loaded top-level user and assistant messages,

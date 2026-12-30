@@ -52,8 +52,13 @@
 - macOS application-menu shortcuts are discoverable through system-menu
   accelerators. Windows/Linux shortcuts remain available without rendering an
   application menubar; command-only shortcuts are discoverable via command
-  palette search (keyword "shortcut" or "keybinding").
-- Shortcuts must not conflict with macOS system shortcuts or common browser shortcuts
+  palette search (keyword "shortcut" or "keybinding"). A configurable
+  renderer shortcut without a menu item or command palette entry, such as
+  conversation find, is discoverable in Settings → Shortcuts and through
+  settings search.
+- Shortcuts must not conflict with macOS system shortcuts or common browser
+  shortcuts, except a context-scoped renderer shortcut that intentionally owns
+  one while its surface is visible (conversation find uses `Cmd/Ctrl + F`).
 - The main application shell consumes unmodified `Ctrl + R` before Chromium
   handles its browser reload shortcut; the macOS `Cmd + R` menu accelerator
   and explicit **Reload** menu action remain unchanged.
