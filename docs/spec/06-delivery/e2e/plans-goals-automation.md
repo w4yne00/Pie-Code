@@ -424,10 +424,35 @@ being fetched on every subsequent poll.
   6. Read the binary file.
   7. Run a shell command that prints far past the shell budget on stdout, then
      one that fails after printing progress noise on stderr, and open the spill
-     file named in each marker.
+     file named in each marker. Repeat the failing command with more than
+     512 KiB of noise and separately with 200,000 newlines, then a unique
+     final diagnostic and a nonzero exit.
   8. Ask a question that needs several tool batches, and watch the transcript
      between batches.
+  9. On the same Kylin ARM64 machine, compare baseline and candidate peak
+     host-core RSS separately for Read and Grep on the same large file.
+     Place a token past character 16,384 within the 128 KiB matching limit,
+     then repeat it on the next short line. Check both line numbers and tags.
+  10. In a fresh session, Read and Grep a file with 110,000 CRLF lines of
+      `01234567890123456789`, then 32,768 copies of U+754C, `needle`, two
+      spaces, CRLF and `needle` without a final newline. Use offset 110000
+      and limit 2. Attempt to replace line 110001 twice, then line 110002.
+      Repeat on a small file without the padding, adjusting line numbers.
+  11. With system rg, exclude `/generated/` in the workspace ignore file.
+      Search for 50 hits in a visible file and one under `generated/`.
+  12. With each Grep backend, collect a complete match and pause before tag
+      registration at the host test boundary. In separate fresh sessions,
+      leave the line unchanged, replace it, or append a space. Register the
+      result and attempt Edit using its tag. Repeat above 2 MiB.
+  13. Put the same synthetic token in `.env.example`, `.env.sample`,
+      `nested/.env.dev.TEMPLATE`, `nested/.env.local/ordinary.rs`, and `source.rs`
+      under `fixtures/`. Add the token to a template ignored by `fixtures/.ignore`
+      and to synthetic `.env`, `.ENV.PRODUCTION`, `.env.example.json`, `.env.notexample`,
+      `nested/.NPMRC`, and `nested/server.PEM` files. Search with both backends
+      at the workspace root and with `path` set to `fixtures`.
 - **Expected**:
+  - All four template searches return exactly the three visible templates,
+    the ordinary file inside the matching directory, and the source file.
   - Every description carries its parameters and the real limit numbers.
   - No single tool result exceeds its budget: 128 KB for Read/Glob/Grep, 96 KB
     for Bash. Read reports `offset`, `lineCount`, `fileBytes`, and a next-offset
@@ -447,7 +472,19 @@ being fetched on every subsequent poll.
     model; Grep skips it silently.
   - Bash stdout keeps its head, stderr keeps its tail, both markers name which
     end survived and the spill path, and each spill file opens with the fuller
-    output.
+    output. Beyond either capture limit, the stderr omission notice remains
+    visible and the result and spill end with the unique diagnostic.
+  - Read and Grep agree on the tag and line numbers. Only the fully displayed
+    line grants edit access. Record both RSS comparisons and investigate
+    any increase before acceptance.
+  - The large fixture has tag `F3C7`. Both attempts on the clipped line
+    return `EDIT_LINES_UNSEEN` and leave bytes unchanged on both sizes.
+    Replacing the complete line succeeds and changes only that line.
+  - The unscoped search reports exactly 50 hits. An explicit ignored
+    directory remains searchable and `headLimit` still caps the result.
+  - The stable match permits Edit. Both replacements return
+    `EDIT_LINES_UNSEEN` on the first attempt and preserve every file byte,
+    including the trailing space in the same-tag case.
   - The agent answers in the language the user wrote in, precedes each tool
     batch with a sentence about what it is doing, never leaves more than one
     batch without new visible text, and ends with a self-contained result.

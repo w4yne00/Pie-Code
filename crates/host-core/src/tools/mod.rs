@@ -3,7 +3,7 @@ use ignore::WalkBuilder;
 use regex::RegexBuilder;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::future::pending;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read};
@@ -808,7 +808,7 @@ fn truncate_to(text: &str, budget: OutputBudget, spilled: Option<&Path>) -> Stri
 
     let hint = match spilled {
         Some(path) => format!(
-            " Full output saved to {} — Grep it, or Read it with offset/limit.",
+            " Captured output saved to {} — Grep it, or Read it with offset/limit.",
             path.display()
         ),
         None => " Narrow the request to see more.".to_string(),
@@ -1697,28 +1697,30 @@ fn tool_read(
         }
     }
 
-    let bytes = if let Some(version) = saved_version {
-        read_saved_selection(&resolved, version)?
-    } else {
-        std::fs::read(&resolved).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                ("FILE_NOT_FOUND".into(), format!("File not found: {path}"))
-            } else {
-                ("TOOL_FAILED".into(), format!("read failed: {e}"))
-            }
-        })?
-    };
-    if hashline::looks_binary_bytes(&bytes) {
-        return Err((
-            "TOOL_BINARY_CONTENT".into(),
+    let mut page = hashline::Window::new(&display, offset, limit);
+    let binary = || {
+        (
+            "TOOL_BINARY_CONTENT".to_string(),
             format!("{display} looks like binary content and was not read as text"),
-        ));
-    }
-
-    let file = hashline::normalize_file(&bytes);
-    let tag = hashline::tag_of_lf_text(&file.text);
-    let total_line_count = file.text.lines().count();
-    if let Some(version) = saved_version {
+        )
+    };
+    let failed = |e: io::Error| {
+        if e.kind() == ErrorKind::NotFound {
+            (
+                "FILE_NOT_FOUND".to_string(),
+                format!("File not found: {path}"),
+            )
+        } else {
+            ("TOOL_FAILED".to_string(), format!("read failed: {e}"))
+        }
+    };
+    let anchor = if let Some(version) = saved_version {
+        let bytes = read_saved_selection(&resolved, version)?;
+        if hashline::looks_binary_bytes(&bytes) {
+            return Err(binary());
+        }
+        let file = hashline::normalize_file(&bytes);
+        let total_line_count = file.text.lines().count();
         use sha2::{Digest, Sha256};
         if offset.saturating_add(limit) > total_line_count {
             return Err((
@@ -1741,23 +1743,18 @@ fn tool_read(
                 "Selected lines changed; select them again.".into(),
             ));
         }
+        hashline::scan(bytes.as_slice(), Some(&mut page))
+    } else {
+        hashline::scan(File::open(&resolved).map_err(failed)?, Some(&mut page))
     }
-    let window = hashline::format_read_window(
-        &display,
-        &file,
-        &tag,
-        offset,
-        limit,
-        MAX_LINE_CHARS,
-        BUDGET_SEARCH.max_bytes,
-    );
-    hashline::record_read(
-        hashline,
-        &hashline::canonical_key(&resolved),
-        &file,
-        &tag,
-        window.seen_lines.clone(),
-    );
+    .map_err(failed)?
+    .ok_or_else(binary)?;
+    let window = page.finish(&display, &anchor);
+    if let Some(ctx) = hashline {
+        anchor.record(ctx, &hashline::canonical_key(&resolved), window.seen_lines);
+    }
+    let total_line_count = anchor.total;
+    let tag = anchor.tag;
 
     let mut notes: Vec<String> = Vec::new();
     if window.line_count == 0 && offset > 0 {
@@ -2285,6 +2282,22 @@ fn tool_grep(
     hashline: Option<&HashlineContext<'_>>,
 ) -> Result<Value, (String, String)> {
     let root = require_workspace(workspace)?;
+    let out = collect_grep(root, roots, args, allow_external_paths)?;
+    Ok(mint_grep_tags(
+        root,
+        roots,
+        allow_external_paths,
+        out,
+        hashline,
+    ))
+}
+
+fn collect_grep(
+    root: &Path,
+    roots: &ContainedRoots,
+    args: &Value,
+    allow_external_paths: bool,
+) -> Result<GrepOutput, (String, String)> {
     let pattern = args
         .get("pattern")
         .and_then(|v| v.as_str())
@@ -2323,7 +2336,7 @@ fn tool_grep(
         ));
     }
     let Some((search_dir, root_kind, scoped)) = search else {
-        return Ok(grep_output(mode, vec![], vec![], vec![], 0, 0, false).value);
+        return Ok(grep_output(mode, vec![], vec![], vec![], 0, 0, false));
     };
     let head_limit = args
         .get("headLimit")
@@ -2354,13 +2367,7 @@ fn tool_grep(
         case_insensitive,
         head_limit,
     }) {
-        return Ok(mint_grep_tags(
-            root,
-            roots,
-            allow_external_paths,
-            value,
-            hashline,
-        ));
+        return Ok(value);
     }
 
     let (files, mut truncated) = candidate_files(
@@ -2447,18 +2454,22 @@ fn tool_grep(
         clipped_lines,
         truncated || scan_capped_lines > 0,
     );
+    // The byte walker includes the first UTF-8 BOM in its preview. Match
+    // the tag scanner's normalized text without changing that preview.
+    // System rg already decodes the BOM before returning matches.
+    for lines in out.displayed_lines.values_mut() {
+        if let Some(first) = lines.get_mut(&1) {
+            if first.starts_with('\u{feff}') {
+                first.remove(0);
+            }
+        }
+    }
     if scan_capped_lines > 0 {
         out.add_notice(format!(
             "parts of {scan_capped_lines} line(s) longer than {GREP_WALKER_MAX_LINE_BYTES} bytes were not searched"
         ));
     }
-    Ok(mint_grep_tags(
-        root,
-        roots,
-        allow_external_paths,
-        out,
-        hashline,
-    ))
+    Ok(out)
 }
 
 #[derive(Serialize)]
@@ -2472,7 +2483,7 @@ struct GrepHit {
 
 struct GrepOutput {
     value: Value,
-    seen_lines: BTreeMap<String, Vec<u64>>,
+    displayed_lines: BTreeMap<String, BTreeMap<usize, String>>,
 }
 
 impl GrepOutput {
@@ -2505,17 +2516,18 @@ fn grep_output(
         ));
     }
 
-    let mut seen_lines = BTreeMap::<_, Vec<_>>::new();
+    let mut displayed_lines = BTreeMap::<_, BTreeMap<_, _>>::new();
     if mode == "content" {
         for hit in &hits {
-            let lines = seen_lines.entry(hit.path.clone()).or_default();
+            let lines = displayed_lines.entry(hit.path.clone()).or_default();
             if hit.fully_shown {
-                lines.push(hit.line as u64);
+                // Only the bounded, fully displayed result can grant edit access.
+                lines.insert(hit.line, hit.text.clone());
             }
         }
     } else {
         for path in &matched_files {
-            seen_lines.entry(path.clone()).or_default();
+            displayed_lines.entry(path.clone()).or_default();
         }
     }
 
@@ -2540,7 +2552,10 @@ fn grep_output(
     if !notes.is_empty() {
         value["notice"] = json!(notes.join("; "));
     }
-    GrepOutput { value, seen_lines }
+    GrepOutput {
+        value,
+        displayed_lines,
+    }
 }
 
 fn mint_grep_tags(
@@ -2551,14 +2566,13 @@ fn mint_grep_tags(
     hashline: Option<&HashlineContext<'_>>,
 ) -> Value {
     let mut tags = serde_json::Map::new();
-    for (display, lines) in out.seen_lines {
+    for (display, lines) in out.displayed_lines {
         let Ok((resolved, _)) =
             resolve_tool_path_with_external(root, roots, &display, allow_external_paths)
         else {
             continue;
         };
-        if let Some((path, tag)) =
-            hashline::record_grep_file(hashline, &resolved, &display, Some(&lines))
+        if let Some((path, tag)) = hashline::record_grep_file(hashline, &resolved, &display, &lines)
         {
             tags.insert(path, json!(tag));
         }
@@ -2639,7 +2653,8 @@ impl Utf8Decoder {
 
 #[derive(Debug, Default)]
 struct CapturedOutput {
-    bytes: Vec<u8>,
+    bytes: VecDeque<u8>,
+    keep_tail: bool,
     decoder: Utf8Decoder,
     retained_lines: usize,
     omitted_bytes: u64,
@@ -2662,6 +2677,10 @@ impl CapturedOutput {
 
     fn retain(&mut self, text: &str) {
         if text.is_empty() {
+            return;
+        }
+        if self.keep_tail {
+            self.retain_tail(text);
             return;
         }
         if self.truncated && self.bytes.len() >= CAPTURE_MAX_BYTES {
@@ -2690,8 +2709,7 @@ impl CapturedOutput {
         while byte_end > 0 && !text.is_char_boundary(byte_end) {
             byte_end -= 1;
         }
-        self.bytes
-            .extend_from_slice(text.as_bytes().get(..byte_end).unwrap_or_default());
+        self.bytes.extend(&text.as_bytes()[..byte_end]);
         self.retained_lines += text[..byte_end]
             .bytes()
             .filter(|byte| *byte == b'\n')
@@ -2703,6 +2721,26 @@ impl CapturedOutput {
         }
     }
 
+    fn retain_tail(&mut self, text: &str) {
+        self.bytes.extend(text.as_bytes());
+        self.retained_lines += text.bytes().filter(|&b| b == b'\n').count();
+        let partial = usize::from(!text.ends_with('\n'));
+        while self.bytes.len() > CAPTURE_MAX_BYTES
+            || self.retained_lines + partial > CAPTURE_MAX_LINES
+            || self.bytes.front().is_some_and(|b| b & 0xc0 == 0x80)
+        {
+            let Some(byte) = self.bytes.pop_front() else {
+                break;
+            };
+            self.truncated = true;
+            self.omitted_bytes += 1;
+            if byte == b'\n' {
+                self.retained_lines -= 1;
+                self.omitted_lines += 1;
+            }
+        }
+    }
+
     fn note_omitted(&mut self, text: &str) {
         self.omitted_bytes = self.omitted_bytes.saturating_add(text.len() as u64);
         self.omitted_lines = self.omitted_lines.saturating_add(
@@ -2711,16 +2749,20 @@ impl CapturedOutput {
         );
     }
 
-    fn result(&self) -> (String, bool) {
-        let mut text = String::from_utf8_lossy(&self.bytes).to_string();
+    fn omission_marker(&self) -> String {
+        format!(
+            "[truncated: output exceeded {}KB or {} lines; omitted {} bytes and {} lines]",
+            CAPTURE_MAX_BYTES / 1024,
+            CAPTURE_MAX_LINES,
+            self.omitted_bytes,
+            self.omitted_lines
+        )
+    }
+
+    fn head_result(&mut self) -> (String, bool) {
+        let mut text = String::from_utf8_lossy(self.bytes.make_contiguous()).into_owned();
         if self.truncated {
-            text.push_str(&format!(
-                "\n\n[truncated: output exceeded {}KB or {} lines; omitted {} bytes and {} lines]",
-                CAPTURE_MAX_BYTES / 1024,
-                CAPTURE_MAX_LINES,
-                self.omitted_bytes,
-                self.omitted_lines
-            ));
+            text.push_str(&format!("\n\n{}", self.omission_marker()));
         }
         (text, self.truncated)
     }
@@ -3227,7 +3269,10 @@ async fn tool_bash(
     tokio::pin!(timeout_future);
     let mut cancellation = options.cancellation.clone();
     let mut stdout = CapturedOutput::default();
-    let mut stderr = CapturedOutput::default();
+    let mut stderr = CapturedOutput {
+        keep_tail: true,
+        ..Default::default()
+    };
     let mut notifier = OutputNotifier::new(&options);
     let mut output_tick = tokio::time::interval(OUTPUT_NOTIFICATION_INTERVAL);
     let mut output_closed = false;
@@ -3305,8 +3350,9 @@ async fn tool_bash(
             let status = waited
                 .map_err(|error| ("TOOL_FAILED".into(), format!("bash wait failed: {error}")))?
                 .map_err(|error| ("TOOL_FAILED".into(), format!("bash failed: {error}")))?;
-            let (stdout, stream_trunc_out) = stdout.result();
-            let (stderr, stream_trunc_err) = stderr.result();
+            let (stdout, stream_trunc_out) = stdout.head_result();
+            let capture_notice = stderr.truncated.then(|| stderr.omission_marker());
+            let stderr = String::from_utf8_lossy(stderr.bytes.make_contiguous());
             if let Some(error) = stderr
                 .split_once(INTERNAL_RUNNER_ERROR_PREFIX)
                 .and_then(|(_, value)| value.lines().next())
@@ -3328,7 +3374,11 @@ async fn tool_bash(
             let (stderr, budget_trunc_err) =
                 truncate_with_spill(&stderr, BUDGET_SHELL_ERR, scratch, "bash-stderr");
             let trunc_out = stream_trunc_out || budget_trunc_out;
-            let trunc_err = stream_trunc_err || budget_trunc_err;
+            let trunc_err = capture_notice.is_some() || budget_trunc_err;
+            let stderr = match capture_notice {
+                Some(marker) => format!("{marker}\n{stderr}"),
+                None => stderr,
+            };
             Ok(json!({
                 "exitCode": status.code(),
                 "stdout": stdout,
@@ -3895,6 +3945,144 @@ mod tests {
             &stderr[stderr.len().saturating_sub(120)..]
         );
         assert!(stderr.starts_with("[truncated:"), "marker leads a tail cut");
+    }
+
+    #[test]
+    fn stderr_tail_evicts_whole_scalars_and_keeps_split_utf8() {
+        let mut capture = CapturedOutput {
+            keep_tail: true,
+            ..Default::default()
+        };
+        capture.push("界".repeat(CAPTURE_MAX_BYTES / 3).as_bytes());
+        for byte in "😀!".as_bytes() {
+            capture.push(&[*byte]);
+        }
+        capture.finish();
+        assert!(capture.truncated);
+        let tail = std::str::from_utf8(capture.bytes.make_contiguous())
+            .unwrap()
+            .to_owned();
+        assert!(capture.bytes.len() <= CAPTURE_MAX_BYTES);
+        assert_eq!(capture.omitted_bytes, 3);
+        assert!(!tail.contains('\u{fffd}'));
+        assert!(tail.ends_with("界😀!"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bash_stderr_survives_both_capture_limits() {
+        let ws = tempfile::tempdir().unwrap();
+        for noise in [
+            format!("printf '%0{}d' 0", CAPTURE_MAX_BYTES + 1),
+            format!("printf '%0{}d' 0 | tr 0 '\\n'", CAPTURE_MAX_LINES),
+        ] {
+            let command = format!("{{ {noise}; printf 'final failure\\n'; }} >&2; exit 17");
+            let scratch = tempfile::tempdir().unwrap();
+            let result = execute_tool(
+                Some(ws.path()),
+                Some(scratch.path()),
+                "Bash",
+                &json!({ "command": command }),
+                30_000,
+            )
+            .await;
+            assert!(!result.ok);
+            assert_eq!(result.content["exitCode"], 17);
+            assert_eq!(result.content["truncated"], true);
+            let err = result.content["stderr"].as_str().unwrap();
+            assert!(err.starts_with("[truncated:"));
+            assert!(err.contains("output exceeded") && err.contains("omitted"));
+            assert!(err.trim_end().ends_with("final failure"), "{noise}");
+            let spill = std::fs::read_dir(scratch.path().join("tool-output"))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            assert!(err.contains(&spill.display().to_string()));
+            let saved = std::fs::read_to_string(spill).unwrap();
+            assert!(saved.len() <= CAPTURE_MAX_BYTES);
+            assert!(saved.ends_with("final failure\n"));
+        }
+    }
+
+    #[tokio::test]
+    async fn large_log_read_and_grep_agree_on_clipped_line_and_tag() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = format!(
+            "{}{}needle  \r\nneedle",
+            "01234567890123456789\r\n".repeat(110_000),
+            "界".repeat(MAX_LINE_CHARS * 2)
+        );
+        std::fs::write(dir.path().join("large.log"), &body).unwrap();
+        let store = HashlineStore::new();
+        let options = || ToolExecutionOptions {
+            timeout_ms: Some(10_000),
+            bash_options: None,
+            allow_external_paths: false,
+            hashline: Some(HashlineContext {
+                session_id: "large",
+                store: &store,
+            }),
+            visualization_root: None,
+        };
+        let read = execute_tool_with_path_access(
+            Some(dir.path()),
+            None,
+            "Read",
+            &json!({"path":"large.log","offset":110_000,"limit":2}),
+            options(),
+        )
+        .await;
+        assert!(read.ok);
+        assert_eq!(read.content["totalLines"], 110_002);
+        assert_eq!(read.content["truncated"], true);
+        let content = read.content["content"].as_str().unwrap();
+        assert!(content.ends_with(&format!(
+            "\n110001:{}\n110002:needle",
+            "界".repeat(MAX_LINE_CHARS)
+        )));
+        let grep = execute_tool_with_path_access(
+            Some(dir.path()),
+            None,
+            "Grep",
+            &json!({"path":"large.log","include":"*.log","pattern":"needle"}),
+            options(),
+        )
+        .await;
+        assert!(grep.ok);
+        assert_eq!(grep.content["count"], 2);
+        assert_eq!(grep.content["matches"][0]["line"], 110_001);
+        assert_eq!(grep.content["matches"][1]["line"], 110_002);
+        assert_eq!(grep.content["tags"]["large.log"], read.content["tag"]);
+        // Independent SHA-256 fixture after LF normalization and trimming.
+        assert_eq!(read.content["tag"], "F3C7");
+        assert_eq!(
+            read.content["tag"],
+            hashline::tag_of_lf_text(&body.replace("\r\n", "\n"))
+        );
+
+        let path = dir.path().join("large.log");
+        for line in [110_001, 110_001, 110_002] {
+            let edit = execute_tool_with_path_access(
+                Some(dir.path()),
+                None,
+                "Edit",
+                &json!({"path":"large.log", "tag":read.content["tag"],
+                    "ops":format!("PUT {line}.={line}:\n+changed\n")}),
+                options(),
+            )
+            .await;
+            if line == 110_001 {
+                assert_eq!(edit.error_code.as_deref(), Some("EDIT_LINES_UNSEEN"));
+                assert!(std::fs::read(&path).unwrap() == body.as_bytes());
+            } else {
+                assert!(edit.ok, "{:?}", edit.error_code);
+                assert!(std::fs::read_to_string(&path)
+                    .unwrap()
+                    .ends_with("\r\nchanged"));
+            }
+        }
     }
 
     #[test]
@@ -4882,6 +5070,88 @@ mod tests {
         assert_eq!(excluded_file.content["count"].as_u64(), Some(0));
     }
 
+    async fn assert_grep_snapshot_binding(real_rg: bool) {
+        let large_tail = "\n".to_owned() + &"x".repeat(2 * 1024 * 1024);
+        for (bom, tail) in [("", ""), ("", large_tail.as_str()), ("\u{feff}", "")] {
+            for replacement in [None, Some("needle new"), Some("needle old ")] {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path();
+                let path = root.join("file.txt");
+                let roots = ContainedRoots::new();
+                let store = HashlineStore::new();
+                let context = || HashlineContext {
+                    session_id: "binding",
+                    store: &store,
+                };
+                std::fs::write(&path, format!("{bom}needle old{tail}")).unwrap();
+                let out = if real_rg {
+                    // Require a real rg result, never a successful walker fallback.
+                    grep_rg::try_system_rg(grep_rg::SystemGrep {
+                        pattern: "needle",
+                        search_dir: root,
+                        workspace_root: root,
+                        ignore_root: root,
+                        root_kind: ToolRoot::Workspace,
+                        scoped: false,
+                        include: None,
+                        mode: "content",
+                        case_insensitive: false,
+                        head_limit: 10,
+                    })
+                    .unwrap()
+                } else {
+                    collect_grep(root, &roots, &json!({"pattern":"needle"}), false).unwrap()
+                };
+                let shown = out.value["matches"][0]["text"].as_str().unwrap();
+                assert_eq!(shown.strip_prefix(bom).unwrap_or(shown), "needle old");
+                // The file changes after collection, before the tag scan.
+                if let Some(new) = replacement {
+                    std::fs::write(&path, format!("{bom}{new}{tail}")).unwrap();
+                }
+                let result = mint_grep_tags(root, &roots, false, out, Some(&context()));
+                let tag = result["tags"]["file.txt"].as_str().unwrap();
+                let edit = execute_tool_with_path_access(
+                    Some(root),
+                    None,
+                    "Edit",
+                    &json!({"path":"file.txt","tag":tag,"ops":"PUT 1.=1:\n+changed\n"}),
+                    ToolExecutionOptions {
+                        timeout_ms: Some(10_000),
+                        bash_options: None,
+                        allow_external_paths: false,
+                        hashline: Some(context()),
+                        visualization_root: None,
+                    },
+                )
+                .await;
+                if let Some(new) = replacement {
+                    assert!(
+                        std::fs::read(&path).unwrap() == format!("{bom}{new}{tail}").as_bytes()
+                    );
+                    assert_eq!(edit.error_code.as_deref(), Some("EDIT_LINES_UNSEEN"));
+                } else {
+                    assert!(edit.ok, "{:?}", edit.error_code);
+                    assert!(
+                        std::fs::read(&path).unwrap() == format!("{bom}changed{tail}").as_bytes()
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn grep_walker_snapshot_binding() {
+        assert_grep_snapshot_binding(false).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires ripgrep on PATH"]
+    async fn real_rg_snapshot_binding() {
+        let rg = super::shell::find_user_program("rg").expect("ripgrep must be on PATH");
+        let _guard = grep_rg::install_test_rg(rg);
+        assert_grep_snapshot_binding(true).await;
+    }
+
     async fn assert_grep_include_searches_before_clipping(prefix_len: usize) {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("src/deep")).unwrap();
@@ -5168,6 +5438,67 @@ mod tests {
         assert!(result.ok, "grep failed: {:?}", result.content);
         assert_eq!(result.content["count"].as_u64(), Some(1));
         assert_eq!(result.content["matches"][0]["path"].as_str(), Some("a.txt"));
+    }
+
+    fn assert_grep_template_visibility() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixtures = dir.path().join("fixtures");
+        std::fs::create_dir_all(fixtures.join("nested/.env.local")).unwrap();
+        std::fs::write(fixtures.join(".ignore"), ".env.ignored.example\n").unwrap();
+        for name in [
+            ".env.example",
+            ".env.sample",
+            "nested/.env.dev.TEMPLATE",
+            "nested/.env.local/ordinary.rs",
+            "source.rs",
+            ".env.ignored.example",
+            ".env",
+            ".ENV.PRODUCTION",
+            ".env.example.json",
+            ".env.notexample",
+            "nested/.NPMRC",
+            "nested/server.PEM",
+        ] {
+            std::fs::write(fixtures.join(name), "fixture_match\n").unwrap();
+        }
+
+        let results = [
+            json!({"pattern": "fixture_match"}),
+            json!({"pattern": "fixture_match", "path": "fixtures"}),
+        ]
+        .map(|args| {
+            let result =
+                tool_grep(Some(dir.path()), &ContainedRoots::new(), &args, false, None).unwrap();
+            let mut paths: Vec<_> = result["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|hit| hit["path"].as_str().unwrap().to_owned())
+                .collect();
+            paths.sort_unstable();
+            paths
+        });
+        let expected = [
+            "fixtures/.env.example",
+            "fixtures/.env.sample",
+            "fixtures/nested/.env.dev.TEMPLATE",
+            "fixtures/nested/.env.local/ordinary.rs",
+            "fixtures/source.rs",
+        ];
+        assert_eq!(results, [expected, expected]);
+    }
+
+    #[test]
+    fn grep_walker_template_visibility() {
+        assert_grep_template_visibility();
+    }
+
+    #[test]
+    #[ignore = "requires ripgrep on PATH"]
+    fn real_rg_template_visibility() {
+        let rg = super::shell::find_user_program("rg").expect("ripgrep must be on PATH");
+        let _guard = grep_rg::install_test_rg(rg);
+        assert_grep_template_visibility();
     }
 
     #[tokio::test]
@@ -5737,7 +6068,7 @@ mod tests {
             captured.push(format!("{line}\n").as_bytes());
             pushed_lines += 1;
         }
-        let (text, truncated) = captured.result();
+        let (text, truncated) = captured.head_result();
         assert!(truncated, "capture must report hitting its ceiling");
         assert!(
             captured.omitted_bytes > 0 && captured.omitted_lines > 0,

@@ -293,9 +293,25 @@ pub fn rg_args(scoped: bool) -> Vec<String> {
     }
     args.extend(["--glob".into(), "!**/.git/objects".into()]);
 
-    // Types match only files and cannot re-include paths ignored by rg.
-    // Start with all files, then exclude credentials, then allow templates.
-    add_rg_type(&mut args, "pidesktopfiles", "*");
+    // rg 13 applies negative types after positive ones regardless of argv
+    // order. Keep .env.* out of the general file type and add only templates.
+    // Each glob stops at a short prefix or differs from ".env." at one byte.
+    // File types preserve ignore files and do not prune same-named directories.
+    for pattern in [
+        "[!.]*",
+        ".[!eE]*",
+        ".[eE]",
+        ".[eE][!nN]*",
+        ".[eE][nN]",
+        ".[eE][nN][!vV]*",
+        ".[eE][nN][vV][!.]*",
+    ] {
+        args.extend(["--type-add".into(), format!("pidesktopfiles:{pattern}")]);
+    }
+    for suffix in ENV_TEMPLATE_SUFFIXES {
+        add_rg_type(&mut args, "pidesktopfiles", &format!(".env{suffix}"));
+        add_rg_type(&mut args, "pidesktopfiles", &format!(".env.*{suffix}"));
+    }
     args.extend(["--type".into(), "pidesktopfiles".into()]);
     for name in SENSITIVE_FILE_NAMES {
         add_rg_type(&mut args, "pidesktopsecret", name);
@@ -303,13 +319,7 @@ pub fn rg_args(scoped: bool) -> Vec<String> {
     for suffix in SENSITIVE_SUFFIXES {
         add_rg_type(&mut args, "pidesktopsecret", &format!("?*{suffix}"));
     }
-    add_rg_type(&mut args, "pidesktopsecret", ".env.*");
     args.extend(["--type-not".into(), "pidesktopsecret".into()]);
-    for suffix in ENV_TEMPLATE_SUFFIXES {
-        add_rg_type(&mut args, "pidesktoptemplate", &format!(".env{suffix}"));
-        add_rg_type(&mut args, "pidesktoptemplate", &format!(".env.*{suffix}"));
-    }
-    args.extend(["--type".into(), "pidesktoptemplate".into()]);
     args
 }
 
@@ -419,6 +429,52 @@ mod tests {
             fs::read_to_string(files.paths().next().unwrap()).unwrap(),
             rules
         );
+    }
+
+    #[test]
+    #[ignore = "requires ripgrep on PATH"]
+    fn real_rg_env_prefixes_match_the_walker_before_search() {
+        let rg = crate::tools::shell::find_user_program("rg").expect("ripgrep must be on PATH");
+        let dir = tempfile::tempdir().unwrap();
+        let names = [
+            "plain",
+            ".x",
+            ".E",
+            ".ex",
+            ".En",
+            ".enx",
+            ".environment",
+            ".env",
+            ".env.",
+            ".ENV.private",
+            ".env.example.key",
+            ".env.example.bak",
+            ".ENV.demo.SAMPLE",
+            ".env..example",
+            ".env.TEMPLATE",
+            "client.p12",
+        ];
+        for name in names {
+            fs::write(dir.path().join(name), "").unwrap();
+        }
+        let mut expected: Vec<_> = names
+            .into_iter()
+            .filter(|n| !is_sensitive_file_name(n))
+            .collect();
+        expected.sort_unstable();
+        for scoped in [false, true] {
+            let output = std::process::Command::new(&rg)
+                .args(["--files", "--no-config", "--hidden"])
+                .args(rg_args(scoped))
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let mut actual: Vec<_> = stdout.lines().collect();
+            actual.sort_unstable();
+            assert_eq!(actual, expected);
+        }
     }
 
     #[test]

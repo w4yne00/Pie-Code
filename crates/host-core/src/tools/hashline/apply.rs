@@ -3,7 +3,7 @@
 use super::parse::{
     parse_ops, Locator, ParseError, ParsedOp, ParsedOps, MAX_REGISTER_BYTES, MAX_REGISTER_LINES,
 };
-use super::store::HashlineStore;
+use super::store::{Evidence, HashlineStore, Version, MAX_SINGLE_FILE_BYTES};
 use super::tag::{
     encode_bytes, join_lines, normalize_file, split_lines, tag_of_lf_text, NormalizedFile,
 };
@@ -630,6 +630,16 @@ pub fn record_post_write(
     tag: &str,
 ) {
     if let (Some(store), Some(session)) = (store, session_id) {
+        if file.text.len() > MAX_SINGLE_FILE_BYTES {
+            store.record_text(
+                session,
+                canonical_path,
+                Version::of(&file.text),
+                tag,
+                Evidence::Authored,
+            );
+            return;
+        }
         let n = split_lines(&file.text).len() as u32;
         let seen: BTreeSet<u32> = if n == 0 {
             BTreeSet::new()
