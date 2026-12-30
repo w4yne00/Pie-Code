@@ -2,6 +2,7 @@
 use super::store::{Evidence, Version};
 use super::{section_header, store::MAX_SINGLE_FILE_BYTES, tag, HashlineContext, ReadWindow};
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 
 const BLOCK: usize = 64 * 1024;
@@ -102,7 +103,56 @@ impl Window {
 }
 
 /// None means binary. Saved selections use the same scanner on verified bytes.
-pub fn scan(mut reader: impl Read, mut window: Option<&mut Window>) -> io::Result<Option<Anchor>> {
+pub fn scan(reader: impl Read, mut window: Option<&mut Window>) -> io::Result<Option<Anchor>> {
+    scan_lines(reader, |number, part, end| {
+        if let Some(w) = window.as_mut() {
+            w.push(number, part, end);
+        }
+    })
+}
+
+// Collection and tagging are separate reads. Compare each displayed line
+// against the same normalized stream that produces the tag and version.
+// A mismatch stays rejected across blocks, even if a later suffix matches.
+pub(super) fn scan_grep(
+    reader: impl Read,
+    displayed: &BTreeMap<usize, String>,
+) -> io::Result<Option<(Anchor, BTreeSet<u32>)>> {
+    let mut seen = BTreeSet::new();
+    // Both streams are ordered. Advance only at the end of a candidate line.
+    let mut candidates = displayed.range(1..);
+    let mut next = candidates.next();
+    let mut offset = Some(0usize);
+    let anchor = scan_lines(reader, |number, part, end| {
+        let Some((&target, expected)) = next else {
+            return;
+        };
+        if number != target {
+            return;
+        }
+        offset = offset.and_then(|start| {
+            expected
+                .get(start..)?
+                .starts_with(part)
+                .then_some(start + part.len())
+        });
+        if end {
+            if offset == Some(expected.len()) {
+                if let Ok(n) = u32::try_from(number) {
+                    seen.insert(n);
+                }
+            }
+            next = candidates.next();
+            offset = Some(0);
+        }
+    })?;
+    Ok(anchor.map(|anchor| (anchor, seen)))
+}
+
+fn scan_lines(
+    mut reader: impl Read,
+    mut visit: impl FnMut(usize, &str, bool),
+) -> io::Result<Option<Anchor>> {
     let mut raw = Vec::with_capacity(BLOCK + 4);
     let mut first = true;
     let mut utf16 = None;
@@ -151,9 +201,7 @@ pub fn scan(mut reader: impl Read, mut window: Option<&mut Window>) -> io::Resul
             let newline = segment.ends_with('\n');
             let part = segment.strip_suffix('\n').unwrap_or(segment);
             hash.push(part);
-            if let Some(w) = window.as_mut() {
-                w.push(total + 1, part, newline);
-            }
+            visit(total + 1, part, newline);
             partial = !newline;
             if newline {
                 hash.newline();
@@ -166,9 +214,7 @@ pub fn scan(mut reader: impl Read, mut window: Option<&mut Window>) -> io::Resul
     }
     if partial {
         total += 1;
-        if let Some(w) = window {
-            w.push(total, "", true);
-        }
+        visit(total, "", true);
     }
     Ok(Some(Anchor {
         tag: hash.finish(),
@@ -231,6 +277,30 @@ fn decode_block(raw: &mut Vec<u8>, utf16: Option<bool>, eof: bool) -> Option<Str
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn grep_checks_exact_lines_across_blocks_without_retaining_replacements() {
+        let prefix = "x".repeat(BLOCK - 4);
+        let displayed = BTreeMap::from([
+            (2, "ab界cd".to_string()),
+            (3, "tail".to_string()),
+            (4, String::new()),
+        ]);
+        for (line, expected) in [
+            ("ab界cd".to_string(), vec![2, 3]),
+            ("aa界cd".to_string(), vec![3]),
+            ("ab界cd ".to_string(), vec![3]),
+            ("ab界".to_string(), vec![3]),
+            ("ab界cd".repeat(MAX_SINGLE_FILE_BYTES / 4), vec![3]),
+        ] {
+            let body = format!("{prefix}\n{line}\r\ntail");
+            let (anchor, seen) = scan_grep(body.as_bytes(), &displayed).unwrap().unwrap();
+            assert_eq!(seen.into_iter().collect::<Vec<_>>(), expected);
+            if body.len() > MAX_SINGLE_FILE_BYTES {
+                assert!(matches!(anchor.version, Version::Large(_)));
+            }
+        }
+    }
 
     #[test]
     fn block_edges_preserve_text_hash_and_provenance() {

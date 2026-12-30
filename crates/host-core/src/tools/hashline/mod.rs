@@ -20,7 +20,7 @@ pub use tag::{
 };
 
 use serde_json::{json, Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub struct HashlineContext<'a> {
@@ -57,17 +57,11 @@ pub fn record_grep_file(
     ctx: Option<&HashlineContext<'_>>,
     canonical_path: &Path,
     display_path: &str,
-    matched_lines: Option<&[u64]>,
+    displayed: &BTreeMap<usize, String>,
 ) -> Option<(String, String)> {
-    let anchor = scan(std::fs::File::open(canonical_path).ok()?, None).ok()??;
+    let file = std::fs::File::open(canonical_path).ok()?;
+    let (anchor, seen) = scan::scan_grep(file, displayed).ok()??;
     if let Some(ctx) = ctx {
-        let seen = match matched_lines {
-            Some(lines) => lines
-                .iter()
-                .filter_map(|n| u32::try_from(*n).ok())
-                .collect(),
-            None => BTreeSet::new(),
-        };
         anchor.record(ctx, &canonical_key(canonical_path), seen);
     }
     Some((display_path.to_string(), anchor.tag))

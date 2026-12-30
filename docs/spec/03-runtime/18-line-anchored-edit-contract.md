@@ -206,7 +206,16 @@ rejection or a warning, never to a wrong write.
 
 Each `matches[]` entry keeps `{path, line, text}` and the result gains a
 `tags: { <path>: <tag> }` map plus a header line per file in the rendered form.
-A grep hit is therefore a usable edit anchor for the matched line only.
+For both the walker and system rg, the host checks the complete displayed
+text at the reported line number during the same normalized scan that
+computes the tag and snapshot identity. The walker excludes the leading
+UTF-8 BOM from the comparison. It compares across block boundaries
+without buffering the replacement line. Trailing whitespace must match even
+when the public tag ignores it.
+
+A changed or missing line grants no edit access. If no hit qualifies, the
+scan still records an empty set for a new version. Existing evidence for
+that exact version and the complete-reveal retry rule in §9.1 still apply.
 
 ### 5.3 `Write`
 

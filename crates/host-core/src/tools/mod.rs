@@ -2282,6 +2282,22 @@ fn tool_grep(
     hashline: Option<&HashlineContext<'_>>,
 ) -> Result<Value, (String, String)> {
     let root = require_workspace(workspace)?;
+    let out = collect_grep(root, roots, args, allow_external_paths)?;
+    Ok(mint_grep_tags(
+        root,
+        roots,
+        allow_external_paths,
+        out,
+        hashline,
+    ))
+}
+
+fn collect_grep(
+    root: &Path,
+    roots: &ContainedRoots,
+    args: &Value,
+    allow_external_paths: bool,
+) -> Result<GrepOutput, (String, String)> {
     let pattern = args
         .get("pattern")
         .and_then(|v| v.as_str())
@@ -2320,7 +2336,7 @@ fn tool_grep(
         ));
     }
     let Some((search_dir, root_kind, scoped)) = search else {
-        return Ok(grep_output(mode, vec![], vec![], vec![], 0, 0, false).value);
+        return Ok(grep_output(mode, vec![], vec![], vec![], 0, 0, false));
     };
     let head_limit = args
         .get("headLimit")
@@ -2351,13 +2367,7 @@ fn tool_grep(
         case_insensitive,
         head_limit,
     }) {
-        return Ok(mint_grep_tags(
-            root,
-            roots,
-            allow_external_paths,
-            value,
-            hashline,
-        ));
+        return Ok(value);
     }
 
     let (files, mut truncated) = candidate_files(
@@ -2444,18 +2454,22 @@ fn tool_grep(
         clipped_lines,
         truncated || scan_capped_lines > 0,
     );
+    // The byte walker includes the first UTF-8 BOM in its preview. Match
+    // the tag scanner's normalized text without changing that preview.
+    // System rg already decodes the BOM before returning matches.
+    for lines in out.displayed_lines.values_mut() {
+        if let Some(first) = lines.get_mut(&1) {
+            if first.starts_with('\u{feff}') {
+                first.remove(0);
+            }
+        }
+    }
     if scan_capped_lines > 0 {
         out.add_notice(format!(
             "parts of {scan_capped_lines} line(s) longer than {GREP_WALKER_MAX_LINE_BYTES} bytes were not searched"
         ));
     }
-    Ok(mint_grep_tags(
-        root,
-        roots,
-        allow_external_paths,
-        out,
-        hashline,
-    ))
+    Ok(out)
 }
 
 #[derive(Serialize)]
@@ -2469,7 +2483,7 @@ struct GrepHit {
 
 struct GrepOutput {
     value: Value,
-    seen_lines: BTreeMap<String, Vec<u64>>,
+    displayed_lines: BTreeMap<String, BTreeMap<usize, String>>,
 }
 
 impl GrepOutput {
@@ -2502,17 +2516,18 @@ fn grep_output(
         ));
     }
 
-    let mut seen_lines = BTreeMap::<_, Vec<_>>::new();
+    let mut displayed_lines = BTreeMap::<_, BTreeMap<_, _>>::new();
     if mode == "content" {
         for hit in &hits {
-            let lines = seen_lines.entry(hit.path.clone()).or_default();
+            let lines = displayed_lines.entry(hit.path.clone()).or_default();
             if hit.fully_shown {
-                lines.push(hit.line as u64);
+                // Only the bounded, fully displayed result can grant edit access.
+                lines.insert(hit.line, hit.text.clone());
             }
         }
     } else {
         for path in &matched_files {
-            seen_lines.entry(path.clone()).or_default();
+            displayed_lines.entry(path.clone()).or_default();
         }
     }
 
@@ -2537,7 +2552,10 @@ fn grep_output(
     if !notes.is_empty() {
         value["notice"] = json!(notes.join("; "));
     }
-    GrepOutput { value, seen_lines }
+    GrepOutput {
+        value,
+        displayed_lines,
+    }
 }
 
 fn mint_grep_tags(
@@ -2548,14 +2566,13 @@ fn mint_grep_tags(
     hashline: Option<&HashlineContext<'_>>,
 ) -> Value {
     let mut tags = serde_json::Map::new();
-    for (display, lines) in out.seen_lines {
+    for (display, lines) in out.displayed_lines {
         let Ok((resolved, _)) =
             resolve_tool_path_with_external(root, roots, &display, allow_external_paths)
         else {
             continue;
         };
-        if let Some((path, tag)) =
-            hashline::record_grep_file(hashline, &resolved, &display, Some(&lines))
+        if let Some((path, tag)) = hashline::record_grep_file(hashline, &resolved, &display, &lines)
         {
             tags.insert(path, json!(tag));
         }
@@ -5051,6 +5068,88 @@ mod tests {
         .await;
         assert!(excluded_file.ok);
         assert_eq!(excluded_file.content["count"].as_u64(), Some(0));
+    }
+
+    async fn assert_grep_snapshot_binding(real_rg: bool) {
+        let large_tail = "\n".to_owned() + &"x".repeat(2 * 1024 * 1024);
+        for (bom, tail) in [("", ""), ("", large_tail.as_str()), ("\u{feff}", "")] {
+            for replacement in [None, Some("needle new"), Some("needle old ")] {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path();
+                let path = root.join("file.txt");
+                let roots = ContainedRoots::new();
+                let store = HashlineStore::new();
+                let context = || HashlineContext {
+                    session_id: "binding",
+                    store: &store,
+                };
+                std::fs::write(&path, format!("{bom}needle old{tail}")).unwrap();
+                let out = if real_rg {
+                    // Require a real rg result, never a successful walker fallback.
+                    grep_rg::try_system_rg(grep_rg::SystemGrep {
+                        pattern: "needle",
+                        search_dir: root,
+                        workspace_root: root,
+                        ignore_root: root,
+                        root_kind: ToolRoot::Workspace,
+                        scoped: false,
+                        include: None,
+                        mode: "content",
+                        case_insensitive: false,
+                        head_limit: 10,
+                    })
+                    .unwrap()
+                } else {
+                    collect_grep(root, &roots, &json!({"pattern":"needle"}), false).unwrap()
+                };
+                let shown = out.value["matches"][0]["text"].as_str().unwrap();
+                assert_eq!(shown.strip_prefix(bom).unwrap_or(shown), "needle old");
+                // The file changes after collection, before the tag scan.
+                if let Some(new) = replacement {
+                    std::fs::write(&path, format!("{bom}{new}{tail}")).unwrap();
+                }
+                let result = mint_grep_tags(root, &roots, false, out, Some(&context()));
+                let tag = result["tags"]["file.txt"].as_str().unwrap();
+                let edit = execute_tool_with_path_access(
+                    Some(root),
+                    None,
+                    "Edit",
+                    &json!({"path":"file.txt","tag":tag,"ops":"PUT 1.=1:\n+changed\n"}),
+                    ToolExecutionOptions {
+                        timeout_ms: Some(10_000),
+                        bash_options: None,
+                        allow_external_paths: false,
+                        hashline: Some(context()),
+                        visualization_root: None,
+                    },
+                )
+                .await;
+                if let Some(new) = replacement {
+                    assert!(
+                        std::fs::read(&path).unwrap() == format!("{bom}{new}{tail}").as_bytes()
+                    );
+                    assert_eq!(edit.error_code.as_deref(), Some("EDIT_LINES_UNSEEN"));
+                } else {
+                    assert!(edit.ok, "{:?}", edit.error_code);
+                    assert!(
+                        std::fs::read(&path).unwrap() == format!("{bom}changed{tail}").as_bytes()
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn grep_walker_snapshot_binding() {
+        assert_grep_snapshot_binding(false).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires ripgrep on PATH"]
+    async fn real_rg_snapshot_binding() {
+        let rg = super::shell::find_user_program("rg").expect("ripgrep must be on PATH");
+        let _guard = grep_rg::install_test_rg(rg);
+        assert_grep_snapshot_binding(true).await;
     }
 
     async fn assert_grep_include_searches_before_clipping(prefix_len: usize) {
