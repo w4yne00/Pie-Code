@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import type { TranscriptSearchTarget } from "../lib/transcript-reading";
 import type { useTranscriptView } from "../hooks/use-transcript-view";
 import { conversationFindMatches, moveConversationFindIndex } from "../lib/conversation-find";
 import { IconArrowDown, IconArrowUp, IconChevronDown, IconChevronUp, IconClose, IconSearch } from "./icons";
@@ -28,11 +29,14 @@ export function useChatFind(
   visible: boolean,
   sessionId: string,
   transcript: ReturnType<typeof useTranscriptView>,
-  loadPage: (sessionId: string, direction: "before" | "after") => Promise<void>,
+  globalTarget: TranscriptSearchTarget | null,
+  loadOlder: () => Promise<void>,
+  loadNewer: () => Promise<void>,
 ) {
   const input = useRef<HTMLInputElement>(null);
   const restore = useRef<HTMLElement | null>(null);
   const [findState, setFindState] = useState<FindState | null>(null);
+  const [supersededRequest, setSupersededRequest] = useState<number>();
   // Keep local requests distinct from positive global-search request IDs.
   const sequence = useRef(0);
   useLayoutEffect(() => {
@@ -57,7 +61,7 @@ export function useChatFind(
     };
   }, [pane, visible, sessionId]);
 
-  const query = findState?.text.trim() ?? "";
+  const query = findState?.text ?? "";
   const matches = useMemo(
     () => conversationFindMatches(transcript.messages, query),
     [query, transcript.messages],
@@ -98,7 +102,9 @@ export function useChatFind(
     return () => document.removeEventListener("keydown", dismiss);
   }, [close, open]);
 
-  if (!visible || !findState) return null;
+  // Opening the empty field preserves global navigation until the first edit.
+  const fallback = globalTarget?.requestId === supersededRequest ? null : globalTarget;
+  if (!visible || !findState) return { bar: null, target: fallback };
 
   const move = (delta: number) => {
     if (!matches.length) return;
@@ -114,13 +120,16 @@ export function useChatFind(
       input={input}
       move={move}
       close={close}
-      onChange={(text) => setFindState({ text, requestId: --sequence.current })}
+      onChange={(text) => {
+        setSupersededRequest(globalTarget?.requestId);
+        setFindState({ text, requestId: --sequence.current });
+      }}
       loading={transcript.loading}
-      earlier={transcript.hasMoreBefore ? () => void loadPage(sessionId, "before") : undefined}
-      later={transcript.hasMoreAfter ? () => void loadPage(sessionId, "after") : undefined}
+      earlier={transcript.hasMoreBefore ? loadOlder : undefined}
+      later={transcript.hasMoreAfter ? loadNewer : undefined}
     />
   );
-  return { bar, target };
+  return { bar, target: target ?? fallback };
 }
 
 export function ChatFindBar({
@@ -147,7 +156,6 @@ export function ChatFindBar({
   later?: () => void;
 }) {
   const { t } = useTranslation();
-  const query = text.trim();
   const label = t("settings.shortcutAction.findInChat");
   const action = (title: string, Icon: typeof IconClose, run: () => void, disabled = false) => (
     <TooltipButton className="icon-btn" ariaLabel={title} tooltip={title} disabled={disabled} onClick={run}>
@@ -176,15 +184,15 @@ export function ChatFindBar({
         value={text}
         onChange={(event) => onChange(event.target.value)}
       />
-      <span role="status">{query && `${index + 1}/${count}`}</span>
+      <span role="status">{text && `${index + 1}/${count}`}</span>
       {count > 1 && (
         <>
           {action(t("chat.previousMatch"), IconChevronUp, () => move(-1))}
           {action(t("chat.nextMatch"), IconChevronDown, () => move(1))}
         </>
       )}
-      {query && earlier && action(t("chat.showEarlierMessages"), IconArrowUp, earlier, loading)}
-      {query && later && action(t("chat.loadLaterMessages"), IconArrowDown, later, loading)}
+      {text && earlier && action(t("chat.showEarlierMessages"), IconArrowUp, earlier, loading)}
+      {text && later && action(t("chat.loadLaterMessages"), IconArrowDown, later, loading)}
       {action(t("common.close"), IconClose, close)}
     </div>
   );

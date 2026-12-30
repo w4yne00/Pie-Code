@@ -15,6 +15,10 @@ const shortcutSource = await readFile(
 );
 const sharedTypesSource = await readSharedTypesSource();
 const appSource = await readAppSource();
+const dispatchSource = await readFile(
+  new URL("../src/features/app/app-shortcuts.ts", import.meta.url),
+  "utf8",
+);
 const menuSource = await readFile(
   new URL("../electron/main/application-menu.ts", import.meta.url),
   "utf8",
@@ -60,7 +64,7 @@ test("shared shortcut map drives renderer dispatch and native menu accelerators"
   assert.match(appSource, /keybindingMatchesEvent/);
   assert.match(appSource, /keybindingDisplayParts/);
   assert.match(appSource, /runLiveVoiceShortcut\(shortcut\.id\)/);
-  assert.match(appSource, /shortcut\.id === "findInChat"[\s\S]*?openChatFind\(e\)/);
+  assert.match(appSource, /installAppShortcuts\(/);
   assert.match(appSource, /case "openWorkPanel"/);
   assert.match(appSource, /useAppStore\.getState\(\)\.toggleWorkPanel\(\)/);
   assert.match(menuSource, /resolveKeybinding\(shortcut, keybindings/);
@@ -79,14 +83,14 @@ test("shared shortcut map drives renderer dispatch and native menu accelerators"
 });
 
 test("global shortcut dispatch ignores incomplete keyboard events", () => {
-  assert.match(appSource, /modifierOnly/);
-  assert.match(appSource, /e\.isComposing/);
-  assert.match(appSource, /e\.keyCode === 229/);
+  assert.match(dispatchSource, /modifierOnly/);
+  assert.match(dispatchSource, /e\.isComposing/);
+  assert.match(dispatchSource, /e\.keyCode === 229/);
   assert.match(
-    appSource,
+    dispatchSource,
     /e\.repeat[\s\S]*shortcut\.id === "navigateBack"[\s\S]*shortcut\.id === "navigateForward"/,
   );
-  assert.match(appSource, /e\.repeat[\s\S]*shortcut\.id === "voiceToggle"[\s\S]*shortcut\.id === "voiceCancel"/);
+  assert.match(dispatchSource, /e\.repeat[\s\S]*shortcut\.id === "voiceToggle"[\s\S]*shortcut\.id === "voiceCancel"/);
 });
 
 test("Basics exposes editable, conflict-safe, resettable shortcut mappings", () => {

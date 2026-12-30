@@ -42,7 +42,7 @@ test("conversation find matches Chinese and English user and assistant text case
     message("system", "needle system note", { role: "system", modelSystem: true }),
   ];
   assert.deepEqual(
-    conversationFindMatches(messages, " 架构评审 ").map((row) => row.id),
+    conversationFindMatches(messages, "架构评审").map((row) => row.id),
     ["early"],
   );
   assert.deepEqual(
@@ -51,6 +51,13 @@ test("conversation find matches Chinese and English user and assistant text case
   );
   assert.deepEqual(conversationFindMatches(messages, "   "), []);
   assert.deepEqual(conversationFindMatches(messages, "missing"), []);
+});
+
+test("conversation find preserves literal whitespace", () => {
+  const rows = [message("a", "foobar"), message("b", "a FOO b")];
+  assert.deepEqual(conversationFindMatches(rows, " foo "), [rows[1]]);
+  assert.deepEqual(conversationFindMatches(rows, " "), [rows[1]]);
+  assert.deepEqual(conversationFindMatches(rows, ""), []);
 });
 
 test("conversation find starts at the newest hit and wraps in both directions", () => {
@@ -114,6 +121,13 @@ test("search targets resolve folded commentary to its own rendered anchor and so
       source: answer,
     },
   );
+
+  const sameWord = commentaryMessage("spaces", " a foo b ", "foobar");
+  const spaced = resolveTranscriptSearchTarget(
+    { sessionId: "s", messageId: "spaces", query: " foo ", requestId: 5 },
+    [sameWord],
+  );
+  assert.equal(spaced.anchorId, "spaces:commentary:0");
 
   const missing = { sessionId: "s", messageId: "gone", query: "x", requestId: 4 };
   assert.equal(resolveTranscriptSearchTarget(missing, messages), missing);

@@ -6,7 +6,7 @@ export function foldSearchText(text: string): string {
 }
 
 export function searchMatchRanges(text: string, query: string): [number, number][] {
-  const needle = foldSearchText(query.trim());
+  const needle = foldSearchText(query);
   if (!needle) return [];
   const folded = foldSearchText(text);
   // Lowercase can expand one character (İ -> i + combining dot). Map only

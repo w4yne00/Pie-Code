@@ -4557,7 +4557,10 @@ command, a delegate, and an explicit Stop. Accepted input is delivered once.
 - **Steps**: Press Cmd/Ctrl+F and verify the floating find field takes focus
   without moving the transcript. Search Chinese and English terms; cycle with
   Enter, Shift+Enter, the previous/next controls, and the load-page controls.
-  Search a missing term. Switch sessions and switch back. Dismiss with Escape
+  Search a missing term. From a global result, match another row locally,
+  then try a miss, clearing, and closing. Verify no old highlight or scroll
+  jump and that another global request still navigates. Check literal spaces
+  around a word and a single space. Switch sessions and switch back. Dismiss with Escape
   from the field, from the transcript, and from the composer, and with the
   close control. Exercise IME composition, an open modal dialog, and Cmd/Ctrl+K.
 - **Expected**: Early unmounted matches are mounted, highlighted, and brought

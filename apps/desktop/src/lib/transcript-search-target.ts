@@ -22,20 +22,11 @@ export function resolveTranscriptSearchTarget(
   if (!projection) {
     return { ...target, anchorId: message.id, source: message.content };
   }
-  const needle = foldSearchText(target.query.trim());
+  const needle = foldSearchText(target.query);
   const reply = projection.reply.message;
-  if (!needle || foldSearchText(reply.content).includes(needle)) {
-    return { ...target, anchorId: reply.id, source: reply.content };
-  }
-  const progress = projection.progress.find((part) =>
-    foldSearchText(part.message.content).includes(needle),
-  );
-  if (progress) {
-    return {
-      ...target,
-      anchorId: progress.message.id,
-      source: progress.message.content,
-    };
-  }
-  return { ...target, anchorId: reply.id, source: reply.content };
+  const progress = needle && !foldSearchText(reply.content).includes(needle)
+    ? projection.progress.find((part) => foldSearchText(part.message.content).includes(needle))
+    : undefined;
+  const match = progress?.message ?? reply;
+  return { ...target, anchorId: match.id, source: match.content };
 }

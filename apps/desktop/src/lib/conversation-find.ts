@@ -6,7 +6,7 @@ export function conversationFindMatches(
   messages: readonly UiMessage[],
   query: string,
 ): UiMessage[] {
-  const needle = foldSearchText(query.trim());
+  const needle = foldSearchText(query);
   if (!needle) return [];
   return messages.filter(
     (message) =>

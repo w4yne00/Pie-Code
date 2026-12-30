@@ -1944,7 +1944,8 @@ storage but compose into one assistant turn until the next user message.
 
 - `Cmd/Ctrl + F` opens a fixed floating find field for the visible
   conversation without replacing or moving the transcript, and focuses it.
-  The field matches literal Chinese and English text case-insensitively in the
+  The field preserves spaces, including whitespace-only queries, and matches
+  literal Chinese and English text case-insensitively in the
   loaded top-level user and assistant messages of the current session,
   including assistant commentary inside a folded turn process. A query with
   no matches reports `0/0` and leaves no stale highlight; a cleared field

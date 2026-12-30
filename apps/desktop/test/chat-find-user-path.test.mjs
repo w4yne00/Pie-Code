@@ -17,9 +17,8 @@ import { flushSync } from "react-dom";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
-import { KEYBOARD_SHORTCUTS, keybindingMatchesEvent } from "@pi-desktop/shared";
 import { SessionPane } from "./src/components/SessionPane";
-import { openChatFind } from "./src/components/ChatFind";
+import { installAppShortcuts } from "./src/features/app/app-shortcuts";
 import { useAppStore } from "./src/stores/app-store";
 import "./src/styles/tokens.css";
 import "./src/styles/base.css";
@@ -53,10 +52,7 @@ async function until(predicate, reason, attempts = 300) {
 }
 function check(condition, reason) { if (!condition) throw new Error(reason); }
 
-const findBinding = KEYBOARD_SHORTCUTS.find((item) => item.id === "findInChat").defaultBinding;
-window.addEventListener("keydown", (event) => {
-  if (keybindingMatchesEvent(findBinding, event, "darwin")) openChatFind(event);
-});
+let removeShortcuts = installAppShortcuts("darwin", { findInChat: "Mod+G" }, () => {});
 
 const at = (index) => new Date(Date.UTC(2026, 8, 13, 0, 0, index)).toISOString();
 const originalLoadTranscriptPage = useAppStore.getState().loadTranscriptPage;
@@ -167,6 +163,10 @@ async function probeLongConversation() {
   check(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === field(),
     "find not clickable");
   pane.style.width = "";
+  type(" needle ");
+  await until(() => count() === "1/1" && highlight() === " NEEDLE ", "literal spaces lost");
+  type(" ");
+  check(count() && highlight() === " ", "space-only query was discarded");
   type("早期关键词");
   await until(() => count() === "1/1" && highlight() === "早期关键词",
     "early Chinese hit did not highlight: " + count() + "/" + highlight());
@@ -461,11 +461,53 @@ async function probePaging() {
   useAppStore.setState({ loadTranscriptPage: originalLoadTranscriptPage });
 }
 
+async function probeGlobalFocus() {
+  const messages = Array.from({ length: 50 }, (_, index) => ({
+    id: "global-" + index, role: "user", content: "row " + index, createdAt: at(index),
+  }));
+  const focus = { sessionId: "global", messageId: "global-0", query: "row 0", requestId: 101 };
+  useAppStore.setState({
+    ...baseState, activeSessionId: "global", retainedSessionIds: ["global"],
+    transcriptViews: { global: { messages, focus, messageStart: 0, messageEnd: 50,
+      hasMoreBefore: false, hasMoreAfter: false, loading: null } },
+  });
+  render(["global"], "global");
+  await until(() => highlight() === "row 0", "global focus missing");
+  document.querySelector("textarea").focus();
+  press("f", { metaKey: true });
+  check(!field(), "default shortcut still active after rebinding");
+  press("g", { metaKey: true, isComposing: true });
+  check(!field(), "find opened during composition");
+  press("g", { metaKey: true });
+  check(field() && highlight() === "row 0", "opening find discarded global focus");
+  const row = document.querySelector('[data-message-id="global-49"]');
+  for (const end of ["missing", "", null]) {
+    type("row 49");
+    await until(() => highlight() === "row 49", "local match missing");
+    await frames(2);
+    // Offscreen rows can change scrollHeight while the visible row stays put.
+    const top = row.getBoundingClientRect().top;
+    if (end === null) press("Escape");
+    else type(end);
+    await frames(2);
+    check(!highlight() && !document.querySelector(".transcript-search-target"), "stale global highlight");
+    check(Math.abs(row.getBoundingClientRect().top - top) < 1, "global result moved the viewport");
+  }
+  useAppStore.setState((state) => ({
+    transcriptViews: { global: { ...state.transcriptViews.global, focus: { ...focus, requestId: 102 } } },
+  }));
+  await until(() => highlight() === "row 0", "new global request was suppressed");
+}
+
 window.chatFindProbe = async () => {
+  await probeGlobalFocus();
+  removeShortcuts();
+  removeShortcuts = installAppShortcuts("darwin", undefined, () => {});
   await probeLongConversation();
   await probeFoldedProcess();
   await probeSessionIsolation();
   await probePaging();
+  removeShortcuts();
   flushSync(() => root.unmount());
   return { passed: true };
 };

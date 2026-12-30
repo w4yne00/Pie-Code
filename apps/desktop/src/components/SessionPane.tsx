@@ -31,7 +31,8 @@ export const SessionPane = memo(function SessionPane({
   const pane = useRef<HTMLDivElement>(null);
   const transcript = useTranscriptView(sessionId);
   const loadTranscriptPage = useAppStore((state) => state.loadTranscriptPage);
-  const find = useChatFind(pane, visible, sessionId, transcript, loadTranscriptPage);
+  const loadOlder = useCallback(() => loadTranscriptPage(sessionId, "before"), [loadTranscriptPage, sessionId]);
+  const loadNewer = useCallback(() => loadTranscriptPage(sessionId, "after"), [loadTranscriptPage, sessionId]);
   const returnToLatest = useAppStore((state) => state.returnToLatestTranscript);
   const prepareReturnToLatest = useAppStore((state) => state.prepareReturnToLatestTranscript);
   const prepareLatest = useCallback(() => prepareReturnToLatest(sessionId), [prepareReturnToLatest, sessionId]);
@@ -65,6 +66,8 @@ export const SessionPane = memo(function SessionPane({
     [transcript.focus, transcript.parentMessage],
   );
 
+  const find = useChatFind(pane, visible, sessionId, transcript, searchTarget, loadOlder, loadNewer);
+
   return (
     <div
       ref={pane}
@@ -77,19 +80,19 @@ export const SessionPane = memo(function SessionPane({
       aria-hidden={visible ? undefined : true}
       inert={visible ? undefined : true}
     >
-      {find?.bar}
+      {find.bar}
       <TranscriptDisclosureProvider sessionId={sessionId}>
         <ChatTranscript
           sessionId={sessionId}
           messages={transcript.messages}
           hasMoreBefore={transcript.hasMoreBefore}
-          onLoadOlder={() => loadTranscriptPage(sessionId, "before")}
-          searchTarget={find?.target ?? searchTarget}
+          onLoadOlder={loadOlder}
+          searchTarget={find.target}
           readingWindow={transcript.historical}
           liveTail={transcript.liveTail}
           onRestoreReading={restoreReading}
           hasMoreAfter={transcript.hasMoreAfter}
-          onLoadNewer={() => loadTranscriptPage(sessionId, "after")}
+          onLoadNewer={loadNewer}
           onReturnToLatest={() => returnToLatest(sessionId)}
           onPrepareReturnToLatest={prepareLatest}
           navigationLoading={transcript.loading}
