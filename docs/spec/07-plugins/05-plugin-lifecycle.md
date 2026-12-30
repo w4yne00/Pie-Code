@@ -77,6 +77,9 @@ Report `plugin.stall` with `TIMEOUT` and the plugin ID without inventing an
 exit code. For failed host startup, record `plugin.load.error` with the ID,
 stage (`spawn` or `init`) and a host-defined error code. Exclude raw startup
 output, exception text, paths and request payloads from these diagnostics.
+If the host replies with an initialization error and immediately exits,
+keep one sanitized `init` failure alongside the `plugin.crash` audit entry
+with the actual exit code.
 
 ## 3.1 Resident services
 
@@ -110,7 +113,9 @@ process. The supervisor then restarts the whole plugin:
   backoff timer was pending
 
 Manual enable / disable always wins over the supervisor: an explicit action
-clears the pending timer and the attempt counter.
+clears the pending timer and the attempt counter. If a supervised spawn is
+already pending, stop the late child before initialization. It must not
+register services or report a successful restart.
 
 ### App quit
 

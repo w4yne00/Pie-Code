@@ -43,12 +43,13 @@ function fixture(t, { resident = false, mcp = false } = {}) {
       if (state.mode === "spawn-fail") throw new Error("/private/user/private-token");
       let receive;
       let log;
-      return {
+      const child = {
         onMessage(handler) { receive = handler; },
         onLog(handler) { log = handler; },
         onExit(handler) { state.exits.push(handler); },
         kill() { state.killed++; },
         postMessage(message) {
+          if (message.t === "init") state.inits = (state.inits ?? 0) + 1;
           if (message.method === "service.start" && state.mode === "starting") return;
           if (state.mode === "stuck") return;
           if (message.t === "ping") return receive({ t: "pong", id: message.id });
@@ -67,6 +68,9 @@ function fixture(t, { resident = false, mcp = false } = {}) {
           receive({ t: "res", id: message.id, ok: true, value: "ready" });
         },
       };
+      if (!state.spawnGate) return child;
+      state.spawnGate.started.resolve();
+      return state.spawnGate.release.promise.then(() => child);
     },
   });
   t.after(async () => {
@@ -220,6 +224,27 @@ test("disable during stall backoff cancels the pending restart", async t => {
   assert.deepEqual(runtime.getServiceStates(), []);
 });
 
+test("disable while a restart is spawning retires the late host before init", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { runtime, state, load } = fixture(t, { resident: true });
+  await load();
+  state.mode = "stuck";
+  t.mock.timers.tick(20000);
+  t.mock.timers.tick(5000);
+  state.mode = "ok";
+  state.spawnGate = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+  t.mock.timers.tick(1000);
+  await state.spawnGate.started.promise;
+  await runtime.unload(id);
+  state.spawnGate.release.resolve();
+  await nextTurn();
+  assert.equal(state.killed, 2);
+  assert.equal(state.inits, 1);
+  assert.deepEqual(runtime.listLoaded(), []);
+  assert.deepEqual(runtime.getServiceStates(), []);
+  assert.equal(state.audits.some(e => e.api === "plugin.service.restart" && e.ok), false);
+});
+
 test("host exit releases an MCP transport during its handshake", async t => {
   const { runtime, state, load } = fixture(t, { mcp: true });
   const transport = new EventEmitter();
@@ -239,6 +264,13 @@ test("host exit releases an MCP transport during its handshake", async t => {
 test("an init error racing an exit cannot pass off child text as a crash diagnosis", async t => {
   const { state, load } = fixture(t);
   state.mode = "exit-after-error";
-  await assert.rejects(load(), error => !error.message.includes("private-token"));
+  await assert.rejects(load(), error => error.code === "PLUGIN_LOAD_FAILED" &&
+    !error.message.includes("private-token"));
+  const failures = state.audits.filter(e => e.api === "plugin.load.error");
+  assert.deepEqual(failures.map(e => [e.pluginId, e.stage, e.errorCode]),
+    [[id, "init", "PLUGIN_LOAD_FAILED"]]);
+  const crashes = state.audits.filter(e => e.api === "plugin.crash");
+  assert.deepEqual(crashes.map(e => [e.pluginId, e.errorCode, e.exitCode]),
+    [[id, "PLUGIN_CRASHED", 7]]);
   assert.doesNotMatch(JSON.stringify(state.audits), /private-token/);
 });

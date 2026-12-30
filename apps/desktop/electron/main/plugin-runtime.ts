@@ -1572,8 +1572,6 @@ export class PluginRuntime {
   /** Cached write ledgers, keyed by plugin id. */
   private writeLedgers = new Map<string, Record<string, number>>();
   private nextBusSubscription = 1;
-  /** Plugins being reloaded by the supervisor; their backoff must survive. */
-  private restarting = new Set<string>();
   private loaded = new Map<string, LoadedPlugin>();
   private shuttingDown = false;
   private toasts: Array<{ message: string; level?: string }> = [];
@@ -2246,6 +2244,15 @@ export class PluginRuntime {
     grantedPermissions?: string[],
     options: { development?: boolean } = {},
   ): Promise<PluginManifest> {
+    return this.loadPlugin(pluginPath, grantedPermissions, options);
+  }
+
+  private async loadPlugin(
+    pluginPath: string,
+    grantedPermissions: string[] | undefined,
+    options: { development?: boolean },
+    restart?: RestartRecord,
+  ): Promise<PluginManifest> {
     this.assertLoadAllowed();
     const manifestPath = join(pluginPath, "manifest.json");
     if (!existsSync(manifestPath)) {
@@ -2259,8 +2266,22 @@ export class PluginRuntime {
       throw new Error(`PLUGIN_INVALID: ${validated.error}`);
     }
     const manifest = validated.manifest;
-    await this.unload(manifest.id);
-    this.assertLoadAllowed();
+    // Explicit disable or a new manual load drops the original record.
+    // A pending spawn is not yet in the loaded map for unload to retire.
+    const assertCurrent = (child?: PluginProcessHandle) => {
+      this.assertLoadAllowed(child);
+      if (restart && this.restarts.get(manifest.id) !== restart) {
+        try {
+          child?.kill();
+        } catch {
+          this.services.audit?.({ pluginId: manifest.id, api: "plugin.kill.error", ok: false, ts: Date.now() });
+        }
+        throw apiError("PLUGIN_UNLOADED", "Plugin restart cancelled");
+      }
+    };
+    assertCurrent();
+    await this.unloadInstance(manifest.id, restart);
+    assertCurrent();
 
     const mainPath = resolveInsidePlugin(pluginPath, manifest.main);
     if (!mainPath) {
@@ -2330,7 +2351,7 @@ export class PluginRuntime {
       this.services.hostEntry ??
       join(getModuleDirectory(import.meta.url), "plugin-host-process.js");
     const spawn = this.services.spawnProcess ?? spawnUtilityProcess;
-    this.assertLoadAllowed();
+    assertCurrent();
     let child: PluginProcessHandle;
     try {
       child = await spawn({ pluginId: manifest.id, entry, pluginPath });
@@ -2341,7 +2362,7 @@ export class PluginRuntime {
       });
       throw apiError("PLUGIN_LOAD_FAILED", `Could not start plugin host: ${manifest.id}`);
     }
-    this.assertLoadAllowed(child);
+    assertCurrent(child);
 
     const consent = this.services.fileManagerConsent;
     const loaded: LoadedPlugin = {
@@ -2394,12 +2415,16 @@ export class PluginRuntime {
       const failure = error as PluginApiError;
       const code = failure.code === "TIMEOUT" || failure.code === "PLUGIN_INVALID"
         ? failure.code : "PLUGIN_LOAD_FAILED";
-      if (!loaded.disposing && this.loaded.get(manifest.id) === loaded) {
+      // A child can exit after replying but before this continuation runs.
+      // Preserve its classified init failure even if exit already cleaned up.
+      if (failure.code !== "PLUGIN_UNLOADED") {
         this.services.audit?.({
           pluginId: manifest.id, api: "plugin.load.error", ok: false,
           stage: "init", errorCode: code, ts: Date.now(),
         });
-        await this.unload(manifest.id);
+      }
+      if (!loaded.disposing && this.loaded.get(manifest.id) === loaded) {
+        await this.unloadInstance(manifest.id, restart);
       } else if (failure.code === "PLUGIN_CRASHED" || failure.code === "PLUGIN_UNLOADED") {
         throw failure;
       }
@@ -2449,6 +2474,10 @@ export class PluginRuntime {
 
   /** Deregister contributions, run `onUnload` in the child, then stop it. */
   async unload(pluginId: string): Promise<void> {
+    return this.unloadInstance(pluginId);
+  }
+
+  private async unloadInstance(pluginId: string, restart?: RestartRecord): Promise<void> {
     const loaded = this.loaded.get(pluginId);
     if (loaded) {
       loaded.disposing = true;
@@ -2456,7 +2485,7 @@ export class PluginRuntime {
       this.toolInvocations.cancelOwner(loaded, "Plugin unloaded");
     }
     // During backoff the dead instance is already absent from the loaded map.
-    if (!this.restarting.has(pluginId)) {
+    if (!restart) {
       this.cancelRestarts(pluginId);
       this.desktopConsent.revoke(pluginId);
       if (!loaded) {
@@ -3700,17 +3729,18 @@ export class PluginRuntime {
     });
     record.timer = setTimeout(() => {
       record.timer = undefined;
-      void this.restartAfterCrash(loaded, record.attempts);
+      void this.restartAfterCrash(loaded, record);
     }, delayMs);
   }
 
-  private async restartAfterCrash(loaded: LoadedPlugin, attempt: number): Promise<void> {
+  private async restartAfterCrash(loaded: LoadedPlugin, record: RestartRecord): Promise<void> {
     const pluginId = loaded.manifest.id;
+    const attempt = record.attempts;
     // The user may have re-enabled or removed the plugin while we waited.
     if (this.loaded.has(pluginId) || !existsSync(loaded.path)) return;
-    this.restarting.add(pluginId);
     try {
-      await this.loadFromPath(loaded.path, [...loaded.permissions]);
+      await this.loadPlugin(loaded.path, [...loaded.permissions], {}, record);
+      if (this.restarts.get(pluginId) !== record) return;
       this.services.audit?.({
         pluginId,
         api: "plugin.service.restart",
@@ -3719,6 +3749,7 @@ export class PluginRuntime {
         ts: Date.now(),
       });
     } catch (error) {
+      if (this.restarts.get(pluginId) !== record) return;
       this.markServices(loaded, "failed", attempt, (error as Error).message);
       this.services.audit?.({
         pluginId,
@@ -3729,8 +3760,6 @@ export class PluginRuntime {
         message: (error as Error).message,
         ts: Date.now(),
       });
-    } finally {
-      this.restarting.delete(pluginId);
     }
   }
 
