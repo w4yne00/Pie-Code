@@ -503,6 +503,13 @@ before awaiting, including calls without this option, and discard results after
 a root change, remote binding replacement or plugin unload. See
 [the decision](/adr/plugin-remote-workspace-reads).
 
+Local `fs.list` and `fs.glob` read directories asynchronously and fetch metadata
+in batches of at most 32 entries per scan. Recheck the calling workspace and
+loaded plugin before each batch and before returning results. Keep sorted
+listings capped at 1,000 entries and depth-first glob results at 500 matches.
+A switched workspace rejects the entire scan with `WORKSPACE_CHANGED`.
+An unloading or replaced plugin receives no partial results.
+
 `fs.openDefault` opens one existing file with the operating system's default
 associated application. It uses the same `fs.read` root, symlink, protected-path,
 deny-list, and scope checks as `fs.readText`; directories are rejected. The host

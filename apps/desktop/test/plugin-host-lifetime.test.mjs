@@ -161,3 +161,12 @@ test("plugin host exits once when an async send failure surfaces through unhandl
   const notes = stderrText.split("parent IPC channel is broken").length - 1;
   assert.equal(notes, 1, `diagnostics must not recurse (got ${notes} broken-channel notes)`);
 });
+
+test("the plugin process answers a parent liveness probe", { timeout: 5000 }, async t => {
+  const child = forkHost();
+  t.after(() => child.kill());
+  const reply = once(child, "message");
+  child.send({ t: "ping", id: 42 });
+  const [message] = await reply;
+  assert.deepEqual(message, { t: "pong", id: 42 });
+});

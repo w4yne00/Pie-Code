@@ -64,6 +64,26 @@ unload, and timeout.
 - A hook exception must not crash the host
 - If `onLoad` fails, enter `load_error` and automatically roll back the contribution points already registered
 
+### Host liveness and startup diagnostics
+
+After initialization, 20 seconds without a child heartbeat triggers a parent
+probe. A heartbeat or matching pong within five seconds keeps the host alive.
+An unanswered probe retires only that instance, rejects pending calls with
+`PLUGIN_CRASHED`, removes contributions, closes its panel and stops the child.
+The existing resident service restart policy applies. Other plugins can be
+enabled again manually. Unload and shutdown stop the watchdog.
+
+Report `plugin.stall` with `TIMEOUT` and the plugin ID without inventing an
+exit code. For failed host startup, record `plugin.load.error` with the ID,
+stage (`spawn` or `init`) and a host-defined error code. Exclude raw startup
+output, exception text, paths and request payloads from these diagnostics.
+If the host reports an initialization error and exits on its own before
+the broker kills it, record one sanitized `init` failure and one
+`plugin.crash` with the actual exit code. This includes an exit while
+`lifecycle.unload` is pending. Settle the pending hook without waiting for
+its timeout. Normal unload, shutdown and broker-initiated termination do
+not produce a crash record.
+
 ## 3.1 Resident services
 
 A service declared in `contributes.services` is driven by the host, not by the
@@ -96,7 +116,9 @@ process. The supervisor then restarts the whole plugin:
   backoff timer was pending
 
 Manual enable / disable always wins over the supervisor: an explicit action
-clears the pending timer and the attempt counter.
+clears the pending timer and the attempt counter. If a supervised spawn is
+already pending, stop the late child before initialization. It must not
+register services or report a successful restart.
 
 ### App quit
 
@@ -202,6 +224,7 @@ Record at least:
 - plugin.load.success
 - plugin.load.error
 - plugin.unload
+- plugin.stall
 - plugin.crash
 - plugin.service.start / plugin.service.stop
 - plugin.service.restart / plugin.service.restart.scheduled
