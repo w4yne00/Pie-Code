@@ -3716,6 +3716,25 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   default.
 - **Status:** Contract-covered; no end-to-end driver waits out a real 70s call.
 
+## E2E-PLUGIN-scan-and-host-recovery
+
+Use the installed offline desktop on Kylin ARM64 with a disposable profile.
+Start list and recursive glob requests in a large project with excluded paths,
+then type Chinese text, scroll the transcript and switch to a project with
+distinct markers. Record input, scroll and switch latency against the same
+baseline. Confirm the text and scroll position respond before scans finish.
+Complete the old requests last. Only the new markers may appear. Repeat with
+plugin disable during a scan and verify no stale listing or success audit.
+
+Freeze the fixture host after startup and leave a panel call outstanding.
+Verify only that host stops, pending work rejects, its views and registrations
+are released and the workbench remains usable. Check supervised restart and
+manual re-enable separately. Repeat with a responsive long call, a hanging
+init and a throwing init containing a synthetic secret. Check the stage,
+plugin ID and bounded error code in diagnostics without the secret, local
+paths or call arguments. Retry with a healthy fixture and quit. Check for
+orphan processes and duplicate registrations.
+
 ## E2E-PLUGIN-crash-report-names-the-exit-code
 
 - **Preconditions:** A loaded plugin whose host process dies on its own —

@@ -863,6 +863,10 @@ if (parentPort) {
 
 onHostMessage((message) => {
   if (!message || typeof message !== "object") return;
+  if (message.t === "ping") {
+    trySend({ t: "pong", id: message.id });
+    return;
+  }
   if (message.t === "pong") {
     missedPings = 0;
     return;
