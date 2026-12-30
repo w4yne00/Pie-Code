@@ -58,7 +58,7 @@ try {
   const runtime = path.join(resources, "office-runtime");
   const officePlugin = path.join(resources, "plugins/pie.office-runtime");
   const withOffice = Boolean(officeFlag || existsSync(runtime) || existsSync(officePlugin));
-  if (arch === "arm64") checkBuiltinExclusions(path.join(resources, "plugins"), withOffice);
+  checkBuiltinExclusions(path.join(resources, "plugins"), arch === "arm64" && withOffice);
   const oldOffice = /(?:^|[\\/])(?:pie\.offline-office|wx-runtime|offline-office)(?:[\\/]|$)/i;
   for (const name of readdirSync(resources, { recursive: true })) {
     if (oldOffice.test(name)) throw new Error(`Legacy Office resource is packaged: ${name}`);

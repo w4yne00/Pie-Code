@@ -4307,7 +4307,8 @@ visible results and process-tree egress with a positive control.
 Follow the [qualification procedure](../kylin-scratch-calc.md) for #129.
 Inspect the dedicated ARM64 DEB with `--with-offline-office`. Require the
 reviewed opt-in calculator with notices and reject Log Viewer even under
-another directory name. Verify generic ARM64 packages exclude both.
+another directory name. Verify generic ARM64 and x64 DEBs exclude both,
+even if the plugin is disabled and its directory is renamed.
 On upgrade, preserve an installed copy, source selection and settings.
 
 Start offline on a clean Kylin ARM64 profile. Confirm the command is absent
