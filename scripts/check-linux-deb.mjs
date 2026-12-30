@@ -55,9 +55,10 @@ try {
   const app = path.join(root, "opt", productName);
   const required = new Set([executableName, "resources/bin/pi-desktop-host-core"]);
   const resources = path.join(app, "resources");
-  if (arch === "arm64") checkBuiltinExclusions(path.join(resources, "plugins"));
   const runtime = path.join(resources, "office-runtime");
   const officePlugin = path.join(resources, "plugins/pie.office-runtime");
+  const withOffice = Boolean(officeFlag || existsSync(runtime) || existsSync(officePlugin));
+  if (arch === "arm64") checkBuiltinExclusions(path.join(resources, "plugins"), withOffice);
   const oldOffice = /(?:^|[\\/])(?:pie\.offline-office|wx-runtime|offline-office)(?:[\\/]|$)/i;
   for (const name of readdirSync(resources, { recursive: true })) {
     if (oldOffice.test(name)) throw new Error(`Legacy Office resource is packaged: ${name}`);
@@ -70,7 +71,6 @@ try {
   for (const name of listPackage(appArchive)) {
     if (oldOffice.test(name)) throw new Error(`Legacy Office file in app.asar: ${name}`);
   }
-  const withOffice = officeFlag || existsSync(runtime) || existsSync(officePlugin);
   if (withOffice) {
     if (arch !== "arm64" || genericLabel) {
       throw new Error("Office Runtime requires a dedicated ARM64 Debian package.");

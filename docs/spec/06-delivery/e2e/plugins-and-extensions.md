@@ -4304,14 +4304,17 @@ visible results and process-tree egress with a positive control.
 
 ## E2E-KYLIN-scratch-calc
 
-Follow the [static qualification](../kylin-scratch-calc.md) for #129.
-Check that the ARM64 DEB excludes the held ID regardless of folder name or
-enablement. Verify an offline upgrade preserves any existing user copy.
+Follow the [qualification procedure](../kylin-scratch-calc.md) for #129.
+Inspect the dedicated ARM64 DEB with `--with-offline-office`. Require the
+reviewed opt-in calculator with notices and reject Log Viewer even under
+another directory name. Verify generic ARM64 packages exclude both.
+On upgrade, preserve an installed copy, source selection and settings.
 
-Only for a future authorized runtime candidate, start offline on a clean
-Kylin ARM64 profile. Confirm the command is absent until enabled. Enable
-the plugin, compute `6 * 7`, confirm `42` and add a note to the line. Switch
-to another project, record draft visibility, then return and restart.
-Verify the original expression, result and note survive. Disable and
-restart, then confirm neither the command nor the panel is available.
+Start offline on a clean Kylin ARM64 profile. Confirm the command is absent
+until enabled. Enable the plugin, open Scratch Calculator, enter `6 * 7`
+with a note, press Enter and confirm `42`. Switch to a second authorized
+project. Reopen the panel and verify the same local draft. Return and
+fully restart Pie Code. Verify expression, result and note survive.
+Disable with the panel open and confirm it closes. After restart confirm
+neither command nor panel is available. Re-enable and check the draft.
 Record the package digest and check for egress with a positive control.

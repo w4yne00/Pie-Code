@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkBuiltinExclusions } from "../../../scripts/check-builtin-exclusions.mjs";
 
-test("offline builtins exclude the unapproved log viewer and scratch calculator", () => {
+test("shared resources exclude the held log viewer and Kylin-only calculator", () => {
   checkBuiltinExclusions(fileURLToPath(new URL("../resources/plugins/", import.meta.url)));
 });
 
@@ -47,8 +47,8 @@ case "$1" in
 esac
 `, { mode: 0o700 });
 
-  function inspect(id, version = "0.2.1") {
-    const result = spawnSync(process.execPath, [script, "arm64", `pie-code_${pkg.version}_arm64.deb`], {
+  function inspect(id, version = "0.2.1", ...flags) {
+    const result = spawnSync(process.execPath, [script, "arm64", `pie-code_${pkg.version}_arm64.deb`, ...flags], {
       encoding: "utf8",
       env: {
         ...process.env,
@@ -64,6 +64,8 @@ esac
 
   assert.match(inspect("pi.log-viewer"), /Error: Unapproved bundled plugin pi\.log-viewer@0\.2\.1/);
   assert.match(inspect("pi.scratch-calc", "0.3.4"), /Unapproved bundled plugin pi\.scratch-calc@0\.3\.4.*#129/);
+  assert.match(inspect("fixture.allowed", "1.0.0", "--with-offline-office"), /Missing pi\.scratch-calc/);
+  assert.match(inspect("pi.log-viewer", "0.2.1", "--with-offline-office"), /Unapproved bundled plugin pi\.log-viewer/);
   // The control must reach the next check. No archive is built for this test.
   assert.match(inspect("fixture.allowed"), /Error: Missing app\.asar/);
 });

@@ -1,15 +1,21 @@
-# Scratch Calculator 0.3.4 local qualification
+# Scratch Calculator 0.3.4 in the Kylin ARM64 DEB
 
-[Issue #129](https://github.com/w4yne00/Pie-Code/issues/129) permits local
-static review. Redistribution remains unverified. The ARM64 DEB check rejects
-the manifest ID `pi.scratch-calc` even in a renamed directory or with startup
-disabled. This check only examines bundled plugins. It leaves installed
-copies, grants and settings alone.
+For [#129](https://github.com/w4yne00/Pie-Code/issues/129), the user confirmed
+permission to redistribute this version with Pie Code. This records that
+confirmation only. It makes no claim about standalone redistribution,
+other versions or a public source license.
 
-## Reproduce the offline preview
+Keep the original archive outside Git. Supply it to the [dedicated build](kylin-arm64-offline-install.md)
+as a local input. The Linux ARM64 DEB build with the staged Office Runtime
+requires this archive and a single DEB target. Generic builds skip staging.
+The build copies seven runtime files unchanged, adds notices and sets
+`enabledByDefault` to false in the manifest. It refuses an existing destination.
+The DEB checker verifies the full staged file set by digest and rejects
+renamed copies. The Log Viewer exclusion remains in force.
 
-Use Node 22.23.1 and Python 3 on POSIX from the repository root. Keep the
-archive outside the checkout and all release inputs.
+## Reproduce the lightweight checks
+
+Use Node 22.23.1 and Python 3 on POSIX from the repository root.
 
 ```sh
 export PIE_SCRATCH_CALC_ARCHIVE=/private/path/to/pi.scratch-calc-0.3.4.piplug
@@ -17,13 +23,17 @@ python3 scripts/inspect-local-scratch-calc.py "$PIE_SCRATCH_CALC_ARCHIVE"
 node --test apps/desktop/test/local-scratch-calc.test.mjs apps/desktop/test/log-viewer-qualification.test.mjs
 ```
 
-The inspector checks the exact archive bytes before reading the ZIP in
-memory. It prints a proposed builtin manifest and the panel's storage keys.
-It never extracts files, loads plugin code or writes a profile. Without the
-archive variable the positive test skips. A skip gives no package evidence.
+The inspector verifies size, SHA-256 and ZIP integrity before staging.
+With no destination it only previews the manifest. Run the tests with the
+archive set. Skipped archive tests provide no qualification evidence.
+The test runs the pinned command and inline panel logic with synthetic
+DOM and storage. A fresh panel reads the saved line. This does not test
+Electron persistence, project changes, network isolation or ARM64 execution.
+Run the [desktop scenario](e2e/plugins-and-extensions.md#e2e-kylin-scratch-calc)
+before acceptance.
 
 The original manifest omits `enabledByDefault`. Host builtin discovery
-defaults to enabled when it has no stored choice. The preview changes only
+defaults to enabled when it has no stored choice. The build changes only
 that field to `false`. Host retains a user's prior choice on rediscovery.
 The plugin declares only `ui.panel`. Activation on startup or on
 `scratchCalc.open` registers the command. Invoking it opens the panel.
@@ -32,10 +42,11 @@ The entry unregisters the command on unload.
 The panel uses the host appearance bridge and browser clipboard writes
 for text and images. Drafts use `scratch-calc-drafts.v2`, with migration
 from `scratch-calc-history.v1`. Theme uses `scratch-calc-theme.v1`.
-None of these keys includes a project ID. Check the effective storage
-partition and recovery on project switch and restart before claiming
-isolation. The archive contains no native modules. ARM64 execution remains
-untested.
+The host uses a persisted partition keyed by plugin ID. Drafts are local
+to the profile and shared across authorized projects. Only committed lines
+are covered by recovery. The archive has no native modules or external
+runtime dependencies. No changes to existing grants or installed copies
+are required.
 
 ## Evidence for the pinned input
 
@@ -56,25 +67,7 @@ untested.
 `renderer/lucide.min.js` identifies Lucide 0.460.0. The SHA-256 of the file
 as stored in the 0.3.4 `.piplug` archive, with CRLF line endings intact, is
 `328743d74b3305fe489ecd6f5b4db6113877ffad434e262381c2c188caefa4bb`.
-The archive omits the license file referenced in its header. Preserve the
-[upstream notice](https://github.com/lucide-icons/lucide/blob/0.460.0/LICENSE)
-below with any future authorized copy and check the Feather attribution.
-This notice covers Lucide only.
-
-```text
-ISC License
-
-Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-```
+The archive omits the license referenced in its header. The bundled
+[NOTICE.txt](../../../scripts/scratch-calc-NOTICE.txt) includes the
+[Lucide ISC notice](https://github.com/lucide-icons/lucide/blob/0.460.0/LICENSE)
+and [Feather MIT notice](https://github.com/feathericons/feather/blob/v4.29.2/LICENSE).
