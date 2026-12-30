@@ -4301,3 +4301,17 @@ filter across chunk and page boundaries and follow appended matches.
 Verify denial for unselected siblings, unregistered drops and revoked
 access on restore and follow. Disable and restart. Record package digest,
 visible results and process-tree egress with a positive control.
+
+## E2E-KYLIN-scratch-calc
+
+Follow the [static qualification](../kylin-scratch-calc.md) for #129.
+Check that the ARM64 DEB excludes the held ID regardless of folder name or
+enablement. Verify an offline upgrade preserves any existing user copy.
+
+Only for a future authorized runtime candidate, start offline on a clean
+Kylin ARM64 profile. Confirm the command is absent until enabled. Enable
+the plugin, compute `6 * 7`, confirm `42` and add a note to the line. Switch
+to another project, record draft visibility, then return and restart.
+Verify the original expression, result and note survive. Disable and
+restart, then confirm neither the command nor the panel is available.
+Record the package digest and check for egress with a positive control.

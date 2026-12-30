@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkLogViewerExclusion } from "../../../scripts/check-log-viewer-exclusion.mjs";
+import { checkBuiltinExclusions } from "../../../scripts/check-builtin-exclusions.mjs";
 
-test("offline builtins exclude the unapproved log viewer", () => {
-  checkLogViewerExclusion(fileURLToPath(new URL("../resources/plugins/", import.meta.url)));
+test("offline builtins exclude the unapproved log viewer and scratch calculator", () => {
+  checkBuiltinExclusions(fileURLToPath(new URL("../resources/plugins/", import.meta.url)));
 });
 
 test("even a disabled copy in a renamed plugin folder fails qualification", (t) => {
@@ -18,7 +18,7 @@ test("even a disabled copy in a renamed plugin folder fails qualification", (t) 
   mkdirSync(folder);
   const manifest = { id: "pi.log-viewer", version: "0.2.1", enabledByDefault: false };
   writeFileSync(join(folder, "manifest.json"), JSON.stringify(manifest));
-  assert.throws(() => checkLogViewerExclusion(plugins), /pi\.log-viewer@0\.2\.1/);
+  assert.throws(() => checkBuiltinExclusions(plugins), /pi\.log-viewer@0\.2\.1/);
 });
 
 // Only dpkg-deb is synthetic. The real CLI must reject the extracted plugin
@@ -47,7 +47,7 @@ case "$1" in
 esac
 `, { mode: 0o700 });
 
-  function inspect(id) {
+  function inspect(id, version = "0.2.1") {
     const result = spawnSync(process.execPath, [script, "arm64", `pie-code_${pkg.version}_arm64.deb`], {
       encoding: "utf8",
       env: {
@@ -55,7 +55,7 @@ esac
         PATH: root + delimiter + process.env.PATH,
         METADATA: metadata,
         PRODUCT: pkg.build.productName,
-        MANIFEST: JSON.stringify({ id, version: "0.2.1", enabledByDefault: false }),
+        MANIFEST: JSON.stringify({ id, version, enabledByDefault: false }),
       },
     });
     assert.equal(result.status, 1, result.error?.message ?? result.stderr);
@@ -63,6 +63,7 @@ esac
   }
 
   assert.match(inspect("pi.log-viewer"), /Error: Unapproved bundled plugin pi\.log-viewer@0\.2\.1/);
+  assert.match(inspect("pi.scratch-calc", "0.3.4"), /Unapproved bundled plugin pi\.scratch-calc@0\.3\.4.*#129/);
   // The control must reach the next check. No archive is built for this test.
   assert.match(inspect("fixture.allowed"), /Error: Missing app\.asar/);
 });

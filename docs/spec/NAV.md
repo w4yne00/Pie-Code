@@ -90,6 +90,7 @@
 - [kylin-arm64-offline-install.md](06-delivery/kylin-arm64-offline-install.md)
 - [kylin-arm64-upgrade-0252.md](06-delivery/kylin-arm64-upgrade-0252.md)
 - [kylin-log-viewer.md](06-delivery/kylin-log-viewer.md)
+- [kylin-scratch-calc.md](06-delivery/kylin-scratch-calc.md)
 - [plugin-reviews-test-plan.md](06-delivery/plugin-reviews-test-plan.md)
 - [07-remote-control-rollout.md](06-delivery/07-remote-control-rollout.md)
 
