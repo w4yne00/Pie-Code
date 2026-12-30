@@ -35,6 +35,11 @@ const server = createServer(async (req, res) => {
   requests.push(JSON.parse(body));
   const reply = replies.shift() ?? { text: "Done." };
   if (reply.hold) await reply.hold;
+  if (reply.rateLimit) {
+    res.writeHead(429, { "retry-after-ms": "1" });
+    res.end("Rate limited");
+    return;
+  }
   const deltas = [
     { role: "assistant", reasoning_content: reply.reasoning ?? "Thinking it over." },
     reply.tool
@@ -230,8 +235,9 @@ try {
       assert.equal(await runtimeCount(), 1);
 
       const released = (await createSession(host, workspace, "Released runtime")).id;
-      replies.push(...readTurn("call-released"));
+      replies.push({ rateLimit: true }, ...readTurn("call-released"));
       const releasedFirst = await prompt(released, "released-1", "What do the notes say?");
+      assert.equal(releasedFirst.length, 3, "the metered tool turn follows one unmetered retry");
       let unblock;
       replies.push({ text: "Still working.", hold: new Promise((resolve) => { unblock = resolve; }) });
       const busy = await start(kept, "kept-3", "Anything else?");
@@ -280,6 +286,11 @@ try {
         timeline.turns.map((turn) => [turn.inputTokens, turn.outputTokens]),
         [[20, 10], [10, 5]],
         "the tool continuation and reopened turn each retain their exact totals",
+      );
+      assert.deepEqual(
+        timeline.turns.reduce(([input, output], turn) => [input + turn.inputTokens, output + turn.outputTokens], [0, 0]),
+        [30, 15],
+        "session totals include each metered request exactly once",
       );
       console.log("PASS: the released session's next turn extends its earlier request, so prompt caching still applies");
 

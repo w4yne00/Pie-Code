@@ -182,6 +182,33 @@ it("bounds a summary request and continues subsequent prompts without repeated c
   }
 });
 
+it("keeps repeated long-session summaries within budget and converges", async () => {
+  const summaryText = "checkpoint " + "x".repeat(12_000);
+  const f = fixture((_request, summary, turn) => summary
+    ? completion(summaryText)
+    : turn === 1 ? completion({ id: "long-session-read", name: "Read" }, 17_000)
+      : completion("Reported.", turn === 2 ? 17_000 : 100),
+  { contextWindow: 32_000, systemPrompt: "System." });
+  try {
+    await f.runtime.prompt("Read the fixture.", "goal", "turn-1");
+    await f.runtime.prompt("Update the report.", "followup", "turn-2");
+    await f.runtime.prompt("Finish the report.", "finish", "turn-3");
+    expect(f.timeline).toEqual(["turn", "summary", "checkpoint", "turn", "summary", "checkpoint", "turn", "turn"]);
+    expect(f.checkpoints).toHaveLength(2);
+    expect(f.checkpoints.every((checkpoint) => checkpoint.summary.length < 13_000)).toBe(true);
+    for (const [index, step] of f.timeline.entries()) {
+      if (step !== "summary") continue;
+      const requestIndex = f.timeline.slice(0, index).filter((entry) => entry !== "checkpoint").length;
+      const request = f.requests[requestIndex]!;
+      expect(estimateOutputCapInputTokens(request)).toBeLessThan(32_000);
+      expect(request.max_tokens ?? request.max_completion_tokens).toBeLessThanOrEqual(8_192);
+    }
+    expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
 it("continues after a failed summary with the recent tool result instead of its stale request usage", async () => {
   const goal = "Read the fixture and use its existing result.";
   const latestInput = "Keep the result in the report.";
@@ -499,6 +526,30 @@ it("fails before dispatch when the system prompt leaves no room for the active g
     await f.runtime.prompt("Verify the report against the updated fixture. ".repeat(10));
 
     expect(f.timeline).toEqual([]);
+    expect(f.checkpoints).toEqual([]);
+    expect(f.events.map(({ event }) => event)).toContainEqual(expect.objectContaining({
+      type: "error", error: expect.objectContaining({ code: "CONTEXT_COMPACTION_FAILED" }),
+    }));
+  } finally {
+    await f.runtime.dispose();
+  }
+});
+
+it("fails when a summary failure leaves no room to retain the active goal", async () => {
+  const f = fixture((_request, summary, turn) => {
+    if (summary) return Response.json({ error: { message: "Fixture summary is unavailable." } }, { status: 400 });
+    return turn === 1 ? completion({ id: "read-before-no-room", name: "Read" }, 17_000) : completion("Recovered.");
+  }, {
+    contextWindow: 32_000, history: [], systemPrompt: "Instruction ".repeat(2_500),
+    onToolEnd: () => f.runtime.setMode("agent", {
+      version: 1, id: "agent", label: "Fixture", description: "Fixture", permission: "agent",
+      prompt: "Additional instruction ".repeat(1_000), source: "user", artifacts: [],
+      budget: { maxTurns: null, maxTokens: null }, returnTo: "agent", stages: [],
+    }),
+  });
+  try {
+    await f.runtime.prompt("Verify the report against the updated fixture. ".repeat(10));
+    expect(f.timeline).toEqual(["turn", "summary"]);
     expect(f.checkpoints).toEqual([]);
     expect(f.events.map(({ event }) => event)).toContainEqual(expect.objectContaining({
       type: "error", error: expect.objectContaining({ code: "CONTEXT_COMPACTION_FAILED" }),

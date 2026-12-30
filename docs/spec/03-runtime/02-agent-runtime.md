@@ -549,6 +549,8 @@ the pending user message.
 Preflight also includes system updates created in the live runtime but not yet
 written to the transcript, so neither the automatic trigger nor the hard guard
 can omit instructions or tool declarations that the next request will carry.
+For providers that fold system updates, the preflight folds pending changes as
+well, so an update revoked before dispatch is not counted as active content.
 
 For every pi loop turn:
 

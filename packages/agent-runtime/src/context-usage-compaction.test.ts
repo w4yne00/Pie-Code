@@ -127,6 +127,16 @@ describe("reported context occupancy and compaction", () => {
     expect(f.events.some(({ event }) => event.type === "error")).toBe(true);
   });
 
+  it("does not reject a request for an update revoked before dispatch", async () => {
+    const f = await fixture([], { input_tokens: 4_000, output_tokens: 10, total_tokens: 4_010 });
+    await f.runtime.prompt("Start the task.", "user-1", "turn-1");
+    f.runtime.setPluginSkills([{ id: "fixture/large", name: "Large instructions", description: "x".repeat(400_000) }]);
+    f.runtime.setPluginSkills([]);
+    await f.runtime.prompt("Continue the task.", "user-2", "turn-2");
+    expect(f.timeline).toEqual(["request:1", "request:2"]);
+    expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
+  });
+
   it("compacts before a new request when cached input is absent from the reported total", async () => {
     const f = await fixture();
     await f.runtime.prompt("Start the task.", "user-1", "turn-1");

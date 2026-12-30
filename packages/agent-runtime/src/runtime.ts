@@ -55,6 +55,7 @@ import {
 import {
   cleanupSessionResources,
   isContextOverflow,
+  getCurrentSystemMessage,
   getCurrentTools,
   getToolStateChanges,
   toToolDeclaration,
@@ -7397,8 +7398,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   private preflightContextMessages(): AgentMessage[] {
     const messages = this.liveSessionContext().messages;
+    let live = this.agent.state.messages.filter((message) => message.role !== "system" || !this.systemJournal.isPersisted(message));
+    if (!supportsMidConversationSystemMessages(this.model)) {
+      const pending = live.filter((message) => message.role === "system");
+      const folded = getCurrentSystemMessage(pending);
+      if (folded) live = [...live.filter((message) => message.role !== "system"), folded];
+    }
     return rebuildSystemTranscript(
-      this.agent.state.messages.filter((message) => message.role !== "system" || !this.systemJournal.isPersisted(message)),
+      live,
       messages,
     );
   }
