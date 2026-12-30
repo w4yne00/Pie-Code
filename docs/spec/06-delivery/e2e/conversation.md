@@ -149,6 +149,10 @@ session-runtime update regressions. No provider execution is required.
   a long multiline Unicode argument, copy it, fold the process and reopen it.
   Manually collapse the process, scroll away and search for its commentary.
   Verify the first hit opens, scrolls into view and highlights the commentary.
+  Collapse the hit with find still open, evict the pane and remount the
+  same session. Enter the same term in one edit. Verify the first hit again
+  expands, scrolls into view and highlights. Collapse it while the query
+  remains active, then request the hit again with Enter.
   Close find, check that the process stays open, then collapse it again.
   Scroll to an older answer, switch to another session
   and back, then close global search and update recent sessions while idle.

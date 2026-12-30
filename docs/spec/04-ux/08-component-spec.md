@@ -1968,9 +1968,10 @@ storage but compose into one assistant turn until the next user message.
   mounted window and brings the selected message into view. Folded process
   disclosures mount matched commentary on the first render of a new search
   request, even after manual collapse. Closing find leaves the match expanded.
-  A manual collapse holds until another request reveals it. When earlier or
-  later loaded pages remain available, the bar can load them while a query is
-  present and the count updates.
+  A manual collapse holds for the current request. After pane eviction,
+  the first search for the same term is a new request and reveals the
+  match again. When earlier or later loaded pages remain available, the
+  bar can load them while a query is present and the count updates.
 - Closing find removes its highlight and target, restores focus to the
   previously focused control when focus is in the find field or body without
   stealing focus the reader moved to a transcript control, and does not move

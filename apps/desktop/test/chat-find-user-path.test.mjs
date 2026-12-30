@@ -290,28 +290,51 @@ async function probeFoldedProcess() {
     "manual expansion did not restore commentary");
   flushSync(() => header().click());
   await until(folded, "manual collapse did not release commentary");
-  const thread = document.querySelector(".thread-scroll");
-  thread.scrollTop = thread.scrollHeight;
-  await until(() => header().getBoundingClientRect().bottom < thread.getBoundingClientRect().top,
-    "folded process did not start outside the viewport");
-  composer.focus({ preventScroll: true });
-  press("f", { metaKey: true });
-  type("折叠过程");
-  await until(
-    () => header()?.getAttribute("aria-expanded") === "true" && highlight() === "折叠过程",
-    "folded Chinese hit did not expand/highlight: " + header()?.getAttribute("aria-expanded") + "/" + highlight(),
-  );
-  const foldedRange = highlightRanges()[0];
-  check(foldedRange && foldedRange.startContainer.parentElement?.closest(
-    '[data-message-id="folded-assistant:commentary:0"]'),
-    "folded hit did not highlight its commentary part");
-  check(document.querySelector(".transcript-search-target")?.contains(commentaryBubble()),
-    "folded target is outside the process row");
-  await until(() => {
-    const rect = highlightRanges()[0]?.getBoundingClientRect();
-    const viewport = thread.getBoundingClientRect();
-    return rect && rect.height > 0 && rect.top >= viewport.top && rect.bottom <= viewport.bottom;
-  }, "first search did not scroll the folded match into view");
+  async function findCommentary() {
+    const thread = document.querySelector(".thread-scroll");
+    thread.scrollTop = thread.scrollHeight;
+    await until(() => header().getBoundingClientRect().bottom < thread.getBoundingClientRect().top,
+      "folded process did not start outside the viewport");
+    document.querySelector("textarea").focus({ preventScroll: true });
+    press("f", { metaKey: true });
+    await until(() => field() && !field().value, "expected a fresh find field");
+    type("折叠过程");
+    await until(
+      () => header()?.getAttribute("aria-expanded") === "true" && highlight() === "折叠过程",
+      "folded Chinese hit did not expand/highlight: " + header()?.getAttribute("aria-expanded") + "/" + highlight(),
+    );
+    const foldedRange = highlightRanges()[0];
+    check(foldedRange && foldedRange.startContainer.parentElement?.closest(
+      '[data-message-id="folded-assistant:commentary:0"]'),
+      "folded hit did not highlight its commentary part");
+    check(document.querySelector(".transcript-search-target")?.contains(commentaryBubble()),
+      "folded target is outside the process row");
+    await until(() => {
+      const rect = highlightRanges()[0]?.getBoundingClientRect();
+      const viewport = thread.getBoundingClientRect();
+      return rect && rect.height > 0 && rect.top >= viewport.top && rect.bottom <= viewport.bottom;
+    }, "first search did not scroll the folded match into view");
+  }
+  async function collapseCurrentHit() {
+    flushSync(() => header().click());
+    await until(folded, "manual collapse lost to the current search request");
+    check(field()?.value === "折叠过程", "collapse dismissed or changed the current search");
+  }
+
+  await findCommentary();
+  await collapseCurrentHit();
+  // Evict the actual pane while keeping its session and disclosure choices.
+  const previousPane = header().closest("[data-session-pane]");
+  render([], null);
+  check(!previousPane.isConnected && !field() && !highlight(), "old pane or search survived eviction");
+  render(["folded"], "folded");
+  await until(folded, "remounted process did not preserve the manual collapse");
+  await findCommentary();
+  await collapseCurrentHit();
+  field().focus();
+  press("Enter");
+  await until(() => commentaryBubble() && highlight() === "折叠过程",
+    "a fresh navigation request did not reopen the manually collapsed hit");
   type("Folded answer");
   await until(() => highlight() === "Folded answer", "reply hit did not highlight: " + highlight());
   const replyRange = highlightRanges()[0];
