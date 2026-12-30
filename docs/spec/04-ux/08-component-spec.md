@@ -1009,7 +1009,9 @@ while the session runs, a turn whose rows are still streaming stays open and
 reads as running even when a steering message or a system row renders after
 it — both stay inside the run. An ordinary user message ends the run's
 boundary, so a turn left streaming by an earlier crash keeps reading as an
-unknown outcome.
+unknown outcome. On reconstruction, a running delegation also keeps its
+process active across system notices. A terminal lifecycle result overrides
+the initial running snapshot without changing the streaming state of the reply.
 
 Within the process, the `Transcript display` mode decides the grouping.
 `fully-folded` (the default; absent or unknown values use it) forms ordinary

@@ -19,6 +19,7 @@ import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
 import { SearchDialog } from "./src/components/SearchDialog";
 import { SessionPane } from "./src/components/SessionPane";
+import { TRANSCRIPT_SETTLE_STABLE_FRAMES } from "./src/lib/transcript-settle";
 import { installAppShortcuts } from "./src/features/app/app-shortcuts";
 import { useAppStore } from "./src/stores/app-store";
 import "./src/styles/tokens.css";
@@ -565,18 +566,57 @@ async function probeRetainedProse() {
     });
   await until(above, "no measured overscan row");
   await frames(3);
-  const row = above();
-  const text = row.textContent;
-  const height = row.offsetHeight;
-  const offset = thread.scrollTop;
-  show("other");
-  await until(() => row.isConnected && row.dataset.transcriptContent === "placeholder",
-    "hidden pane retained offscreen prose");
-  check(!row.textContent && row.offsetHeight === height, "hidden placeholder changed height");
-  show("history");
-  await until(() => row.isConnected && row.dataset.transcriptContent === "mounted" &&
-    row.textContent === text, "returning did not restore the measured prose");
-  check(Math.abs(thread.scrollTop - offset) < 2, "returning moved the reading position");
+  // During cold hydration the pinned bottom can move as Chromium replaces
+  // intrinsic row estimates. Exercise that early switch as well as stable
+  // absolute offsets, including a reader who has scrolled away from the tail.
+  const bottomGap = () => thread.scrollHeight - thread.clientHeight - thread.scrollTop;
+  async function switchBack() {
+    const row = above();
+    check(row && row.textContent, "missing offscreen text before switching");
+    const text = row.textContent;
+    const height = row.offsetHeight;
+    const offset = thread.scrollTop;
+    show("other");
+    await until(() => row.isConnected && row.dataset.transcriptContent === "placeholder",
+      "hidden pane retained offscreen prose");
+    check(!row.textContent && row.offsetHeight === height, "hidden placeholder changed height");
+    show("history");
+    check(Math.abs(thread.scrollTop - offset) < 2, "returning moved the reading position before paint");
+    await until(() => row.isConnected && row.dataset.transcriptContent === "mounted" &&
+      row.textContent === text, "returning did not restore the measured prose");
+  }
+  check(Math.abs(bottomGap()) < 2, "initial transcript was not pinned");
+  await switchBack();
+  check(Math.abs(bottomGap()) < 2, "early switch lost the pinned bottom");
+
+  async function settle() {
+    let previous;
+    let stable = 0;
+    await until(() => {
+      const geometry = [thread.scrollHeight, thread.clientHeight, thread.scrollTop].join("/");
+      stable = geometry === previous ? stable + 1 : 0;
+      previous = geometry;
+      return stable >= TRANSCRIPT_SETTLE_STABLE_FRAMES && above();
+    }, "retained transcript did not reach a stable reading position");
+  }
+  async function checkOffset() {
+    await settle();
+    const offset = thread.scrollTop;
+    await switchBack();
+    check(Math.abs(thread.scrollTop - offset) < 2, "returning moved the reading position");
+    await settle();
+    check(Math.abs(thread.scrollTop - offset) < 2, "restored reading position drifted");
+  }
+  await checkOffset();
+  flushSync(() => {
+    thread.dispatchEvent(new WheelEvent("wheel", { deltaY: -240, bubbles: true }));
+    thread.scrollTop -= 240;
+    thread.dispatchEvent(new Event("scroll"));
+  });
+  await until(() => bottomGap() > 200 && thread.closest(".thread-wrap").querySelector(".jump-latest-btn"),
+    "did not scroll away from the tail");
+  await checkOffset();
+  check(bottomGap() > 200, "returning unexpectedly followed the tail");
 }
 
 async function probeClosedSearch() {

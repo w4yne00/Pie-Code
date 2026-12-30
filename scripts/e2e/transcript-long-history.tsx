@@ -143,8 +143,8 @@ export async function transcriptLongHistoryProbe() {
     assert(result, `missing ${selector}; render errors: ${errors.map(String)}`);
     return result;
   };
-  const send = (sessionId: string, event: AgentEventEnvelope["event"]) => {
-    useAppStore.getState().handleAgentEvent({ sessionId, turnId: `turn-${sessionId}`, ts: Date.now(), event });
+  const send = (sessionId: string, event: AgentEventEnvelope["event"], turnId = `turn-${sessionId}`) => {
+    useAppStore.getState().handleAgentEvent({ sessionId, turnId, ts: Date.now(), event });
   };
   const delta = (item: FixtureSession, text: string, id = item.tail) => send(item.summary.id, {
     type: "message_update", stream: "delta", deltaText: text,
@@ -409,11 +409,18 @@ export async function transcriptLongHistoryProbe() {
     }
     // Structural growth must reuse completed text too, not just same-row deltas.
     await select(largest);
+    // The previous run ended above. A tool_start alone cannot start a new run.
+    const appendTurn = `append-${largest.summary.id}`;
+    send(largest.summary.id, { type: "agent_start" }, appendTurn);
+    send(largest.summary.id, { type: "turn_start" }, appendTurn);
+    // Let the running-state change reach the history rows before measuring
+    // the three structural appends, including the very first tool.
+    await settled();
     largest.reads.count = 0;
     for (let index = 0; index < 3; index++) {
       const id = `appended-long-history-tool-${index}`;
       send(largest.summary.id, { type: "tool_start", toolCallId: id, toolName: "Read",
-        args: { path: `append-probe-${index}.txt` } });
+        args: { path: `append-probe-${index}.txt` } }, appendTurn);
       await until(() => host.querySelector(`[data-message-id="${id}"]`) !== null, "appended tool row");
       await settled();
     }

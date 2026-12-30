@@ -273,6 +273,10 @@ export async function transcriptAutoCollapseProbe() {
       click(thoughtHeader());
       check(expanded(thoughtHeader()), `${mode}: the reasoning row opens on request`);
       configure({ transcriptDisplayMode: mode });
+      // Restoring auto-collapse can unmount the entire group. Exercise the
+      // preference with the group exposed so hiding the row is observable.
+      if (mode !== "flat" && !expanded(groupHeader())) click(groupHeader());
+      check(expanded(thoughtHeader()), `${mode}: reopening retains the explicit reasoning choice`);
 
       configure({ transcriptDisplayMode: mode, showThinking: false });
       check(
@@ -280,6 +284,7 @@ export async function transcriptAutoCollapseProbe() {
         `${mode}: hidden completed reasoning leaves no empty row`,
       );
       configure({ transcriptDisplayMode: mode });
+      if (mode !== "flat" && !expanded(groupHeader())) click(groupHeader());
       check(
         container.querySelector(".tool-row.thinking .tool-row-header") !== null,
         `${mode}: re-enabling Show thinking restores the reasoning row`,

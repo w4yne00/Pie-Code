@@ -18,6 +18,8 @@ import {
 import {
   collectDelegationStatuses,
   collectDelegationTimings,
+  isDelegationActivityItem,
+  subagentOutcome,
 } from "../../../lib/subagent-topology";
 import {
   segmentTurnProcess,
@@ -376,6 +378,13 @@ export const AssistantTurn = memo(function AssistantTurn({
     (left, right) =>
       left.startedAt === right.startedAt && left.completedAt === right.completedAt,
   );
+  // A system notice may own the tail while a reconstructed Task still runs.
+  // Keep its process visible without marking the reply itself as streaming.
+  const processActive = useMemo(() => isActive || (delegationsLive === true &&
+    delegationItems.some((item) => isDelegationActivityItem(item) &&
+      subagentOutcome(item.message, turnDelegationStatuses) === "running")),
+    [isActive, delegationsLive, delegationItems, turnDelegationStatuses],
+  );
   statusesRef.current = turnDelegationStatuses;
   timingsRef.current = turnDelegationTimings;
   const { process, responses } = summary;
@@ -421,7 +430,7 @@ export const AssistantTurn = memo(function AssistantTurn({
             processParts={process}
             turnParts={entry.parts}
             visibleSteps={visibleSteps}
-            isActive={isActive}
+            isActive={processActive}
             failed={summary.hasError}
             activity={runtimeActivity}
           >

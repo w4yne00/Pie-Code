@@ -96,6 +96,15 @@ globalThis.transcriptHistoryNavigationProbe = async (reducedOnly = false, trimOn
         ? `Message ${index}\n\n${Array.from({ length: 1600 }, (_, paragraph) => `Long answer paragraph ${paragraph}. ${"Readable long-answer content. ".repeat(3)}`).join("\n\n")}`
         : `Message ${index}\n\n${"Stationary visible reading paragraph. ".repeat(80)}`,
       createdAt, status: running && index === count - 1 ? "streaming" : "complete" }));
+    if (name === "content-window-collapsed") {
+      // Keep 23 answers outside disclosures. Every third assistant index
+      // finishes the preceding fragment's turn, leaving ten folded processes.
+      data.forEach((message, index) => {
+        if (message.role === "assistant") {
+          message.turnId = `${id}-turn-${index % 3 === 0 ? index - 1 : index}`;
+        }
+      });
+    }
     summary = { id, title: id, mode: "agent", permissionMode: "ask", thinkingLevel: "off",
       providerId: "fixture", modelId: "fixture", createdAt, updatedAt: createdAt, messageCount: data.length };
     useAppStore.setState({ sessions: [summary], messages: [], activeSessionId: undefined, selectingSessionId: undefined,
@@ -176,6 +185,11 @@ globalThis.transcriptHistoryNavigationProbe = async (reducedOnly = false, trimOn
         flushSync(() => { for (const toggle of toggles) toggle.click(); });
         await until(() => toggles.every(toggle => toggle.getAttribute("aria-expanded") === "true"), "process groups did not expand");
         await frame();
+      } else {
+        assert(el.querySelectorAll('.turn-process > button[aria-expanded="false"]').length === 10,
+          "collapsed resource fixture must retain all ten process headers");
+        assert(!el.querySelector(".turn-process-body .assistant-turn-fragment"),
+          "collapsed processes retained their prose rows");
       }
       const shells = () => [...el.querySelectorAll<HTMLElement>(".assistant-turn-fragment .prose-chat")];
       const resources = () => shells().filter(node => node.childElementCount > 0).length;

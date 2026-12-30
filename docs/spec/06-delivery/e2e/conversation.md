@@ -156,9 +156,12 @@ session-runtime update regressions. No provider execution is required.
   Close find, check that the process stays open, then collapse it again.
   Scroll to an older answer, switch to another session
   and back, then close global search and update recent sessions while idle.
-  Reopen search and check the query.
+  Reopen search and check the query. Reconstruct a running Task followed by
+  a system notice, then repeat with a completed TaskWait before the notice.
 - **Expected**: Explicit choices, complete copied text, search reveal and the
-  reading offset survive. Hints stay bounded and Unicode remains intact.
+  reading offset survive. The running Task card remains active after
+  reconstruction and the completed process folds by default.
+  Hints stay bounded and Unicode remains intact.
   Folded rows and hidden offscreen prose release their renderers. Closed search
   performs no list projection or delayed query. Compare peak process-tree memory,
   idle CPU, scroll input-to-paint and switch-to-visible latency. Record regressions

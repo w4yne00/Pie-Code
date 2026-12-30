@@ -278,9 +278,9 @@ export async function turnProcessProbe() {
       "the active small activity group starts open",
     );
     render(mixed, false, null, "settling-activity-group");
-    const completedGroupHeader = row("read")?.closest<HTMLElement>(
-      ".process-activity-group.grouped",
-    )?.querySelector<HTMLElement>(".tool-activity-header");
+    const groupHeader = () => container.querySelector<HTMLElement>(
+      ".process-activity-group.grouped > .tool-activity-header",
+    );
     check(
       processHeaders()[0]?.getAttribute("aria-expanded") === "false" &&
         [...container.querySelectorAll<HTMLElement>(".tool-row:not(.thinking) .tool-row-header")].every(
@@ -289,7 +289,7 @@ export async function turnProcessProbe() {
       "the completed process and tool payload rows start closed",
     );
     check(
-      !visible(bash1Row) && !visible(bash2Row),
+      !bash1Row?.isConnected && !bash2Row?.isConnected && !row("bash1") && !row("bash2"),
       "Bash rows are revealed by the turn's process, not left outside it",
     );
     check(
@@ -299,9 +299,16 @@ export async function turnProcessProbe() {
     // Opening the one top-level disclosure reveals the whole run: the groups and
     // the standalone Bash rows alike.
     click(processHeaders()[0] ?? null);
+    const reopenedBash = row("bash1");
+    const completedGroupHeader = groupHeader();
     check(
-      visible(bash1Row) && visible(bash2Row),
+      visible(reopenedBash) && visible(row("bash2")),
       "opening the process reveals the Bash rows",
+    );
+    check(
+      ["bash1", "bash2"].every((id) =>
+        row(id)?.querySelector(".tool-row-header")?.getAttribute("aria-expanded") === "false"),
+      "both remounted commands keep their payloads closed",
     );
     const foldedGroupLabel =
       completedGroupHeader?.querySelector(".tool-activity-label")?.textContent ?? "";
@@ -320,11 +327,9 @@ export async function turnProcessProbe() {
     // Real geometry and hit testing: the turn title, a nested group title and a
     // Bash row share one left edge, and the collapse rail owns its gutter.
     const topHeader = processHeaders()[0] ?? null;
-    const nestedHeader = container.querySelector<HTMLElement>(
-      ".process-activity-group.grouped > .tool-activity-header",
-    );
-    const bashHeader = bash1Row?.querySelector<HTMLElement>(".tool-row-header") ?? null;
-    const bashHead = bash1Row?.querySelector<HTMLElement>(".tool-row-head.is-run") ?? null;
+    const nestedHeader = completedGroupHeader;
+    const bashHeader = reopenedBash?.querySelector<HTMLElement>(".tool-row-header") ?? null;
+    const bashHead = reopenedBash?.querySelector<HTMLElement>(".tool-row-head.is-run") ?? null;
     const topIcon = topHeader?.querySelector(".tool-activity-icon") ?? null;
     const nestedIcon = nestedHeader?.querySelector(".tool-activity-icon") ?? null;
     const bashIcon = bashHeader?.querySelector(".tool-row-icon") ?? null;
@@ -418,12 +423,12 @@ export async function turnProcessProbe() {
     container.style.width = "800px";
 
     check(
-      bash1Row?.classList.contains("open") !== true,
+      reopenedBash?.classList.contains("open") !== true,
       "a Bash row keeps its detail closed until opened",
     );
-    click(bash1Row?.querySelector<HTMLElement>(".tool-row-header") ?? null);
+    click(reopenedBash?.querySelector<HTMLElement>(".tool-row-header") ?? null);
     check(
-      bash1Row?.classList.contains("open") === true,
+      reopenedBash?.classList.contains("open") === true,
       "a Bash row opens its own detail on request",
     );
 
@@ -604,11 +609,11 @@ export async function turnProcessProbe() {
     );
     setSettings({ showThinking: true });
     render([{ ...liveThought, status: "complete" }], false, null, "thought-on-done");
+    click(processHeaders()[0] ?? null);
     check(
       Boolean(container.querySelector(".tool-row.thinking")),
       "turning show thinking back on restores the completed reasoning row",
     );
-    click(processHeaders()[0] ?? null);
     const restoredThinking = container.querySelector<HTMLElement>(
       ".tool-row.thinking .tool-row-header",
     );
@@ -650,6 +655,8 @@ export async function turnProcessProbe() {
         container.querySelectorAll(".turn-run-row").length === 0,
       "toggling command folding keeps one process and removes standalone rows",
     );
+    const commandsHeader = groupHeader();
+    if (commandsHeader?.getAttribute("aria-expanded") === "false") click(commandsHeader);
     const foldedBash1 = row("bash1");
     const foldedBash2 = row("bash2");
     const foldedGroup = foldedBash1?.closest(".process-activity-group.grouped");
@@ -683,6 +690,8 @@ export async function turnProcessProbe() {
     // standalone run wrappers.
     setSettings({ transcriptDisplayMode: "flat" });
     render(contiguous, false, null, "flat-mode");
+    click(processHeaders()[0] ?? null);
+    check(visible(row("bash1")), "flat mode renders the command itself");
     check(
       container.querySelector(".turn-process") !== null &&
         container.querySelectorAll(".process-activity-group").length === 0 &&
@@ -759,16 +768,10 @@ export async function turnProcessProbe() {
       "the completed process still starts closed",
     );
     click(processHeaders()[0] ?? null);
-    const settledThinkingHeaders = [
-      ...container.querySelectorAll<HTMLElement>(".tool-row.thinking .tool-row-header"),
-    ];
-    const settledThinkingGroupHeader = row("read")?.closest<HTMLElement>(
-      ".process-activity-group.grouped",
-    )?.querySelector<HTMLElement>(".tool-activity-header");
+    const settledThinkingGroupHeader = groupHeader();
     check(
       settledThinkingGroupHeader?.getAttribute("aria-expanded") === "false" &&
-        settledThinkingHeaders.length === 2 &&
-        settledThinkingHeaders.every((header) => header.getAttribute("aria-expanded") === "false") &&
+        !container.querySelector(".tool-row.thinking") &&
         container.textContent?.includes("Earlier reasoning remains available.") === false &&
         !visible(row("read")),
       "a settled process settles both its group and its reasoning",
@@ -776,8 +779,12 @@ export async function turnProcessProbe() {
     // Opening the group restores each reasoning row's own answer: the rows stay
     // folded until the reader opens them, and tool payloads stay folded too.
     click(settledThinkingGroupHeader ?? null);
+    const settledThinkingHeaders = [
+      ...container.querySelectorAll<HTMLElement>(".tool-row.thinking .tool-row-header"),
+    ];
     check(
       settledThinkingGroupHeader?.getAttribute("aria-expanded") === "true" &&
+        settledThinkingHeaders.length === 2 &&
         settledThinkingHeaders.every((header) => header.getAttribute("aria-expanded") === "false"),
       "opening the group does not expand the reasoning inside it",
     );
@@ -800,10 +807,8 @@ export async function turnProcessProbe() {
       null,
       "large-completed-activity-group",
     );
-    const largeGroupHeader = row("large-group-0")?.closest<HTMLElement>(
-      ".process-activity-group.grouped",
-    )?.querySelector<HTMLElement>(".tool-activity-header");
     click(processHeaders()[0] ?? null);
+    const largeGroupHeader = groupHeader();
     check(
       largeGroupHeader?.getAttribute("aria-expanded") === "false",
       "a settled group folds whatever its size",

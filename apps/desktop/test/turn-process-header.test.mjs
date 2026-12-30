@@ -31,8 +31,8 @@ const answer = {
   },
 };
 
-test("the top-level header keeps only status, duration, tool count and an inline caret", async () => {
-  const server = await createServer({
+function createRendererServer() {
+  return createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
     configFile: false,
     server: { middlewareMode: true, hmr: false, ws: false },
@@ -40,6 +40,50 @@ test("the top-level header keeps only status, duration, tool count and an inline
     appType: "custom",
     optimizeDeps: { noDiscovery: true, include: [] },
   });
+}
+
+test("system-tailed history reveals only delegations still running after reconstruction", async () => {
+  const server = await createRendererServer();
+  try {
+    const { TranscriptHistory } = await server.ssrLoadModule("/src/features/chat/transcript/AssistantTurn.tsx");
+    const { buildTranscriptEntries } = await server.ssrLoadModule("/src/lib/assistant-turns.ts");
+    const { collectLiveDelegationEntries } = await server.ssrLoadModule("/src/lib/live-delegation-entries.ts");
+    const i18n = createInstance();
+    await i18n.init({ lng: "en", resources: { en: { translation: catalogs.en } } });
+    const task = tool("task", 1, {
+      toolName: "Task", toolCallId: "task-call", toolStatus: "success",
+      toolArgs: { agent: "explorer", task: "Inspect a module" },
+      toolResult: { details: { delegationId: "delegate", status: "running" } },
+    }).message;
+    const completed = tool("wait", 2, {
+      toolName: "TaskWait", toolCallId: "wait-call", toolStatus: "success",
+      toolResult: { details: { delegations: [{ delegationId: "delegate", status: "completed" }] } },
+    }).message;
+    const reconstruct = (isRunning, extra = []) => {
+      const { entries } = buildTranscriptEntries([
+        { ...answer.message, id: "user", role: "user", content: "Delegate" },
+        task, ...extra,
+        { ...answer.message, id: "notice", role: "system", content: "Updated" },
+      ]);
+      const history = entries.slice(0, -1);
+      const liveDelegations = collectLiveDelegationEntries(history, entries.at(-1), isRunning);
+      return renderToStaticMarkup(createElement(I18nextProvider, { i18n },
+        createElement(TranscriptHistory, { entries: history, isRunning, liveDelegations })));
+    };
+    const running = reconstruct(true);
+    assert.match(running, /class="turn-process open active"/);
+    assert.match(running, /class="tool-activity-group has-subagents [^"]*active"/);
+    for (const settled of [reconstruct(false), reconstruct(true, [completed])]) {
+      assert.match(settled, /class="turn-process"/);
+      assert.doesNotMatch(settled, /has-subagents/);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("the top-level header keeps only status, duration, tool count and an inline caret", async () => {
+  const server = await createRendererServer();
   try {
     const { TurnProcess } = await server.ssrLoadModule(
       "/src/features/chat/transcript/TurnProcess.tsx",
