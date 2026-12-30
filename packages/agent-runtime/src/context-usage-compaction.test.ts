@@ -147,6 +147,16 @@ describe("reported context occupancy and compaction", () => {
     expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
   });
 
+  it("charges a denser replacement to an anchored request", async () => {
+    const f = await fixture([], { input_tokens: 65_000, output_tokens: 10, total_tokens: 65_010 });
+    f.runtime.setPluginSkills([{ id: "fixture/large", name: "Large instructions", description: "a".repeat(35_000) }]);
+    await f.runtime.prompt("Start the task.", "user-1", "turn-1");
+    f.runtime.setPluginSkills([{ id: "fixture/large", name: "Large instructions", description: "中".repeat(35_000) }]);
+    await f.runtime.prompt("Continue the task.", "user-2", "turn-2");
+    expect(f.timeline).toEqual(["request:1", "checkpoint", "request:2"]);
+    expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
+  });
+
   it("compacts before a new request when cached input is absent from the reported total", async () => {
     const f = await fixture();
     await f.runtime.prompt("Start the task.", "user-1", "turn-1");

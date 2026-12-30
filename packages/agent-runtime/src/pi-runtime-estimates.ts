@@ -7,6 +7,7 @@ import { getCurrentSystemMessage, LocalRequestError } from "@earendil-works/pi-a
 import { validateHostedSearchMessages } from "@earendil-works/pi-ai/utils/hosted-search";
 import type { Api, Message, Model } from "@earendil-works/pi-ai";
 import { contextOccupancyTokens } from "@pi-desktop/shared";
+import { estimateOutputCapInputTokens } from "./output-cap.js";
 
 /** Keep character caps aligned with pi-ai 1.1.0's text-token estimator. */
 export const ESTIMATED_TEXT_CHARS_PER_TOKEN = 3.5;
@@ -113,7 +114,10 @@ export function estimateFoldedContextTokens(messages: AgentMessage[], model: Mod
   const estimate = estimateContextTokens(messages, model);
   const systemTokens = (items: AgentMessage[]) => {
     const system = getCurrentSystemMessage(items);
-    return system ? estimateTokens(system, model) : 0;
+    return system ? Math.max(
+      estimateTokens(system, model),
+      estimateOutputCapInputTokens({ messages: [system] }, model),
+    ) : 0;
   };
   if (estimate.lastUsageIndex === null) {
     const tokens = systemTokens(messages) + messages.reduce(
