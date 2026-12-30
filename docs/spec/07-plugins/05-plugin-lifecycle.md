@@ -77,9 +77,12 @@ Report `plugin.stall` with `TIMEOUT` and the plugin ID without inventing an
 exit code. For failed host startup, record `plugin.load.error` with the ID,
 stage (`spawn` or `init`) and a host-defined error code. Exclude raw startup
 output, exception text, paths and request payloads from these diagnostics.
-If the host replies with an initialization error and immediately exits,
-keep one sanitized `init` failure alongside the `plugin.crash` audit entry
-with the actual exit code.
+If the host reports an initialization error and exits on its own before
+the broker kills it, record one sanitized `init` failure and one
+`plugin.crash` with the actual exit code. This includes an exit while
+`lifecycle.unload` is pending. Settle the pending hook without waiting for
+its timeout. Normal unload, shutdown and broker-initiated termination do
+not produce a crash record.
 
 ## 3.1 Resident services
 

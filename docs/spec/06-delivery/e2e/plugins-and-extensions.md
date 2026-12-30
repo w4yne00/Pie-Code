@@ -3736,7 +3736,9 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   3. Repeat with a long call that keeps answering probes. Then simulate a
      hung initialization and an initialization error containing a synthetic
      secret. Have the fixture exit with code 7 immediately after reporting
-     the error. Inspect diagnostics after each failure.
+     the error. Repeat with the exit delayed until the host receives
+     `lifecycle.unload`, before it replies or the broker kills it.
+     Inspect diagnostics after each failure.
   4. Retry with a healthy fixture, check registrations and quit the desktop.
 - **Expected**: Text and scrolling respond before scans finish. Compare the
   recorded latencies with the idle baseline. Only B's markers appear after
@@ -3749,8 +3751,10 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   no loaded plugin, registered service or successful restart entry.
   The responsive host survives. Initialization failures identify the plugin,
   stage and bounded error code without secrets, local paths or call arguments.
-  The immediate exit produces one sanitized `plugin.load.error` for `init`
-  and one `plugin.crash` with exit code 7.
+  Each exit order produces one sanitized `plugin.load.error` for `init`
+  and one `plugin.crash` with exit code 7. An exit during cleanup releases
+  the pending hook immediately. Normal unload and broker-initiated kills
+  produce no crash entry.
   Retry succeeds without duplicate registrations and quit leaves no orphans.
 - **Specs linked**: [Plugin file API](../../07-plugins/03-plugin-api.md),
   [Host liveness and startup diagnostics](../../07-plugins/05-plugin-lifecycle.md#host-liveness-and-startup-diagnostics),

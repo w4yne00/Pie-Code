@@ -47,8 +47,15 @@ function fixture(t, { resident = false, mcp = false } = {}) {
         onMessage(handler) { receive = handler; },
         onLog(handler) { log = handler; },
         onExit(handler) { state.exits.push(handler); },
-        kill() { state.killed++; },
+        kill() {
+          state.killed++;
+          if (state.exitOnKill) state.exits.at(-1)(7);
+        },
         postMessage(message) {
+          if (message.method === "lifecycle.unload" && state.unloadStarted) {
+            state.unloadStarted.resolve();
+            return;
+          }
           if (message.t === "init") state.inits = (state.inits ?? 0) + 1;
           if (message.method === "service.start" && state.mode === "starting") return;
           if (state.mode === "stuck") return;
@@ -266,11 +273,56 @@ test("an init error racing an exit cannot pass off child text as a crash diagnos
   state.mode = "exit-after-error";
   await assert.rejects(load(), error => error.code === "PLUGIN_LOAD_FAILED" &&
     !error.message.includes("private-token"));
+  assertInitAndCrash(state);
+});
+
+function assertInitAndCrash(state) {
   const failures = state.audits.filter(e => e.api === "plugin.load.error");
   assert.deepEqual(failures.map(e => [e.pluginId, e.stage, e.errorCode]),
     [[id, "init", "PLUGIN_LOAD_FAILED"]]);
   const crashes = state.audits.filter(e => e.api === "plugin.crash");
   assert.deepEqual(crashes.map(e => [e.pluginId, e.errorCode, e.exitCode]),
     [[id, "PLUGIN_CRASHED", 7]]);
-  assert.doesNotMatch(JSON.stringify(state.audits), /private-token/);
+  assert.doesNotMatch(JSON.stringify(state.audits), /private-token|\/private\/user/);
+}
+
+test("exit during failed init cleanup preserves both diagnoses before kill", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { runtime, state, load } = fixture(t);
+  state.mode = "fail";
+  state.unloadStarted = Promise.withResolvers();
+  const failed = assert.rejects(load(), error => error.code === "PLUGIN_LOAD_FAILED" &&
+    !error.message.includes("private-token"));
+  await state.unloadStarted.promise;
+  assert.equal(state.killed, 0);
+  state.exits[0](7);
+  await nextTurn();
+  assertInitAndCrash(state);
+  await failed;
+  assert.equal(state.killed, 0);
+  assert.deepEqual(runtime.listLoaded(), []);
+  state.exits[0](7);
+  assertInitAndCrash(state);
+});
+
+test("a normal unload does not report a crash when the host exits during its hook", async t => {
+  const { runtime, state, load } = fixture(t);
+  await load();
+  state.unloadStarted = Promise.withResolvers();
+  const unloading = runtime.unload(id);
+  await state.unloadStarted.promise;
+  state.exits[0](0);
+  await unloading;
+  assert.equal(state.audits.some(e => e.api === "plugin.crash" || e.api === "plugin.load.error"), false);
+  assert.equal(state.killed, 0);
+});
+
+test("a kill callback during failed init cleanup is not a spontaneous exit", async t => {
+  const { state, load } = fixture(t);
+  state.mode = "fail";
+  state.exitOnKill = true;
+  await assert.rejects(load(), { code: "PLUGIN_LOAD_FAILED" });
+  assert.equal(state.killed, 1);
+  assert.equal(state.audits.filter(e => e.api === "plugin.load.error").length, 1);
+  assert.equal(state.audits.some(e => e.api === "plugin.crash"), false);
 });

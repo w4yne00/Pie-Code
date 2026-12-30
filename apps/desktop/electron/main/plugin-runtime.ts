@@ -925,7 +925,7 @@ type LoadedPlugin = {
   /** Memory-only grants created by a real panel drop gesture. */
   dropGrants: Map<string, { fullPath: string; requestPath: string }>;
   child?: PluginProcessHandle;
-  initialized: boolean;
+  initialization: "pending" | "ready" | "failed";
   watchdog?: ReturnType<typeof watchPluginHost>;
   pending: Map<string, PendingCall>;
   nextCallId: number;
@@ -2381,7 +2381,7 @@ export class PluginRuntime {
       child,
       pending: new Map(),
       nextCallId: 1,
-      initialized: false,
+      initialization: "pending",
       disposing: false,
     };
     this.loaded.set(manifest.id, loaded);
@@ -2389,7 +2389,7 @@ export class PluginRuntime {
     child.onMessage((message) => this.handleChildMessage(loaded, message));
     child.onExit((code) => this.handleChildExit(loaded, code));
     child.onLog?.((level, message) => {
-      if (!message || !loaded.initialized || loaded.disposing) return;
+      if (!message || loaded.initialization !== "ready" || loaded.disposing) return;
       this.services.audit?.({
         pluginId: manifest.id,
         api: "plugin.stdio",
@@ -2424,6 +2424,7 @@ export class PluginRuntime {
         });
       }
       if (!loaded.disposing && this.loaded.get(manifest.id) === loaded) {
+        loaded.initialization = "failed";
         await this.unloadInstance(manifest.id, restart);
       } else if (failure.code === "PLUGIN_CRASHED" || failure.code === "PLUGIN_UNLOADED") {
         throw failure;
@@ -2433,7 +2434,7 @@ export class PluginRuntime {
     }
 
     this.assertLoadingInstance(loaded);
-    loaded.initialized = true;
+    loaded.initialization = "ready";
     loaded.watchdog = watchPluginHost(
       id => child.postMessage({ t: "ping", id }),
       () => {
@@ -2508,8 +2509,11 @@ export class PluginRuntime {
         // A stuck or already-dead child must never block teardown.
       }
       this.rejectPending(loaded, apiError("PLUGIN_UNLOADED", `plugin unloaded: ${pluginId}`));
+      // Detach before kill, which can synchronously deliver the exit callback.
+      const child = loaded.child;
+      loaded.child = undefined;
       try {
-        loaded.child.kill();
+        child?.kill();
       } catch {
         // Already gone.
       }
@@ -2984,7 +2988,7 @@ export class PluginRuntime {
       return;
     }
     if (message.t === "log") {
-      if (!loaded.initialized || loaded.disposing) return;
+      if (loaded.initialization !== "ready" || loaded.disposing) return;
       this.services.audit?.({
         pluginId: loaded.manifest.id,
         api: "plugin.log",
@@ -3639,19 +3643,39 @@ export class PluginRuntime {
     }
   }
 
+  private auditHostExit(pluginId: string, code: number | null) {
+    const exitCode = code === null ? undefined : childExitUnsigned(code);
+    const exitCodeHex = code === null ? undefined : childExitHex(code);
+    const status = { exitCode, ...(exitCodeHex ? { exitCodeHex } : {}) };
+    this.services.audit?.({
+      pluginId,
+      api: code === null ? "plugin.stall" : "plugin.crash",
+      ok: false,
+      errorCode: code === null ? "TIMEOUT" : "PLUGIN_CRASHED",
+      ...status,
+      ts: Date.now(),
+    });
+    return status;
+  }
+
   private handleChildExit(loaded: LoadedPlugin, code: number | null): void {
     loaded.watchdog?.stop();
     this.toolInvocations.cancelOwner(loaded, "Plugin host process exited");
-    if (loaded.disposing) return;
-    if (this.loaded.get(loaded.manifest.id) !== loaded) return;
     const pluginId = loaded.manifest.id;
+    if (this.loaded.get(pluginId) !== loaded || !loaded.child) return;
+    loaded.child = undefined;
+    if (loaded.disposing) {
+      // Teardown owns cleanup. Release its hook without starting a second
+      // cleanup or restart, but retain a spontaneous exit after failed init.
+      this.rejectPending(loaded, apiError("PLUGIN_UNLOADED", `plugin unloaded: ${pluginId}`));
+      if (loaded.initialization === "failed" && !this.shuttingDown) this.auditHostExit(pluginId, code);
+      return;
+    }
     // The exit code is the diagnosis for a crash report: a Windows hard fault
     // (0xC0000005 and friends) and a plugin's own process.exit(1) are different
     // bugs. Do not copy plugin stdout/stderr into user-visible errors or crash
     // audit records because plugin output may contain workspace data or secrets.
     const detail = code === null ? "heartbeat timeout" : childExitLabel(code);
-    const exitCode = code === null ? undefined : childExitUnsigned(code);
-    const exitCodeHex = code === null ? undefined : childExitHex(code);
     this.rejectPending(
       loaded,
       apiError(
@@ -3663,21 +3687,12 @@ export class PluginRuntime {
     this.clearContributions(pluginId);
     this.loaded.delete(pluginId);
     void this.services.closePanel(pluginId);
-    this.services.audit?.({
-      pluginId,
-      api: code === null ? "plugin.stall" : "plugin.crash",
-      ok: false,
-      errorCode: code === null ? "TIMEOUT" : "PLUGIN_CRASHED",
-      exitCode,
-      ...(exitCodeHex ? { exitCodeHex } : {}),
-      ts: Date.now(),
-    });
+    const status = this.auditHostExit(pluginId, code);
     this.services.showToast(`Plugin stopped unexpectedly: ${loaded.manifest.name}`, "error");
     this.services.onPluginCrash?.({
       pluginId,
       name: loaded.manifest.name,
-      exitCode,
-      ...(exitCodeHex ? { exitCodeHex } : {}),
+      ...status,
     });
     this.superviseCrash(loaded, detail);
   }
