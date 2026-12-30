@@ -7,6 +7,7 @@ import { IconChevronDown, IconChevronUp } from "./icons";
 import { TodoPanel, todoProgress } from "./TodoDock";
 import { useAppStore } from "../stores/app-store";
 import { useBackgroundTasks } from "../features/chat/background-tasks/useBackgroundTasks";
+import { continuationLabel } from "../features/chat/background-tasks/continuation-label";
 import { useSessionTodosRecovery } from "../features/chat/todos/useSessionTodosRecovery";
 import { useModesStore } from "../features/modes/modes-store";
 
@@ -219,6 +220,7 @@ function TaskDockPanel({ sessionId }: { sessionId: string }) {
               onStop={(id) => void stop(id)}
               onCancelContinuation={(id) => void cancelContinuation(id)}
               onRemove={remove}
+              sessionBusy={sessionRunning}
             />
           ) : null}
         </div>
@@ -238,6 +240,7 @@ function TaskPanel({
   onStop,
   onCancelContinuation,
   onRemove,
+  sessionBusy,
 }: {
   listId: string;
   tasks: readonly BackgroundTaskSummary[];
@@ -248,6 +251,7 @@ function TaskPanel({
   onStop: (id: string) => void;
   onCancelContinuation: (id: string) => void;
   onRemove: (id: string) => boolean;
+  sessionBusy: boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -260,7 +264,7 @@ function TaskPanel({
           const meta = [
             t(`backgroundTasks.${task.state}`),
             running ? formatElapsed(task.elapsedMs) : null,
-            task.continuation ? t(`backgroundTasks.continuation${task.continuation === "pending" && !running ? "Ready" : task.continuation}`) : null,
+            task.continuation ? t(`backgroundTasks.${continuationLabel(task, sessionBusy)}`) : null,
             task.exitCode !== undefined ? String(task.exitCode) : null,
           ].filter(Boolean).join(" \u00b7 ");
           return (

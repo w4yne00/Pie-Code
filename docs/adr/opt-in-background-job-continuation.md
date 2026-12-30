@@ -23,7 +23,11 @@ state; Main owns admission through the existing AgentHost and prompt handler.
 A Symbol and WeakMap carry origin, so renderer/plugin JSON cannot forge it.
 
 Pending intents pin their original result, capped at 64 per Host. They become
-ready only after process/output settlement and the source turn completes.
+ready only after process/output settlement and the source turn is no longer
+running. An aborted or failed source turn still delivers that settled result once;
+explicit cancellation is what withdraws it. Stopping the process reports the
+stopped outcome instead of dropping the intent. While the task or its source
+turn is still running, list keeps the owning session visible as pending.
 Active work and user queues retain priority. A claim under Host state locking
 is the start boundary: settings/cancellation/result receipt that precede it win;
 disabling afterward does not interrupt that already-started turn. Dispatch

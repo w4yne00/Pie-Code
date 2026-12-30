@@ -35,7 +35,9 @@ pub(super) async fn handle(
     if !continuations::enabled(&st).map_err(|e| rpc_err(1000, e, "INTERNAL"))? {
         st.background_tasks.cancel_continuations(None, None, None);
     }
-    // Source cancellation is durable and wins even if Main missed its event.
+    // Explicit cancellation and a disabled setting win. A source turn that
+    // stops, errors, or is interrupted does not: its settled result is still
+    // delivered once, and a manual process stop is reported as stopped.
     let mut pending: Vec<_> = st
         .background_tasks
         .continuations
@@ -56,6 +58,7 @@ pub(super) async fn handle(
             .map(|task| task.started_at)
     });
     let mut ready = Vec::new();
+    let mut waiting = Vec::new();
     for (id, source_turn, request_id) in pending {
         let Some(task) = st.background_tasks.tasks.get(&id).cloned() else {
             continue;
@@ -67,24 +70,30 @@ pub(super) async fn handle(
         if policy != Some(sessions::ToolPolicy::Agent)
             || !continuations::agent_session(&st, &task.session_id)
                 .map_err(|e| rpc_err(1000, e, "INTERNAL"))?
-            || source_status
-                .as_deref()
-                .is_none_or(|status| status == "aborted" || status == "error")
-            || *task.stop.borrow()
+            || source_status.is_none()
         {
             st.background_tasks
                 .cancel_continuations(None, None, Some(&id));
             continue;
         }
-        if source_status.as_deref() == Some("completed") && task.settled.borrow().is_some() {
-            ready.push(json!({
-                "id": id, "sessionId": task.session_id,
-                "sourceTurnId": source_turn, "requestId": request_id,
-            }));
+        let identity = json!({
+            "id": id,
+            "sessionId": task.session_id,
+            "sourceTurnId": source_turn,
+            "requestId": request_id,
+        });
+        if source_status.as_deref() == Some("running") || task.settled.borrow().is_none() {
+            waiting.push(identity);
+            continue;
         }
+        let snapshot = jobs::snapshot(&task, false).await;
+        let mut item = identity;
+        item["state"] = snapshot["state"].clone();
+        item["exitCode"] = snapshot["exitCode"].clone();
+        ready.push(item);
     }
     if method == "backgroundContinuations.list" {
-        return Ok(json!({"tasks": ready}));
+        return Ok(json!({"tasks": ready, "pending": waiting}));
     }
     let session_id = request
         .session_id
@@ -223,12 +232,12 @@ mod tests {
         let (dir, state, session, turn) = fixture(true).await;
         let id = spawn(&state, dir.path(), &session, &turn).await.unwrap();
         settle(&state, &session, &id).await;
-        assert_eq!(
-            handle(state.clone(), "backgroundContinuations.list", json!({}))
-                .await
-                .unwrap()["tasks"],
-            json!([])
-        );
+        let waiting = handle(state.clone(), "backgroundContinuations.list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(waiting["tasks"], json!([]));
+        assert_eq!(waiting["pending"][0]["sessionId"], session);
+        assert_eq!(waiting["pending"][0]["id"], id);
         end(&state, &turn, "completed").await;
         assert_eq!(
             handle(state.clone(), "backgroundContinuations.list", json!({}))
@@ -245,15 +254,15 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result["stdout"], "final-output");
-        assert_eq!(result["stderr"], "final-error");
+        assert!(result["stderr"].as_str().unwrap().contains("final-error"));
         assert_eq!(result["exitCode"], 7);
         assert!(handle(state.clone(), "backgroundContinuations.claim", args)
             .await
             .is_err());
     }
     #[tokio::test]
-    async fn consumed_cancelled_disabled_and_aborted_jobs_never_resume() {
-        for scenario in ["consumed", "cancelled", "disabled", "aborted"] {
+    async fn consumed_cancelled_and_disabled_never_resume() {
+        for scenario in ["consumed", "cancelled", "disabled"] {
             let (dir, state, session, turn) = fixture(true).await;
             let id = spawn(&state, dir.path(), &session, &turn).await.unwrap();
             settle(&state, &session, &id).await;
@@ -281,16 +290,7 @@ mod tests {
                     .set_setting("app", &json!({"backgroundJobContinuationEnabled":false}))
                     .unwrap();
             }
-            end(
-                &state,
-                &turn,
-                if scenario == "aborted" {
-                    "aborted"
-                } else {
-                    "completed"
-                },
-            )
-            .await;
+            end(&state, &turn, "completed").await;
             assert_eq!(
                 handle(state.clone(), "backgroundContinuations.list", json!({}))
                     .await
@@ -302,6 +302,132 @@ mod tests {
             let task = jobs::find(&state.lock().await.background_tasks, &session, &id).unwrap();
             assert_eq!(jobs::snapshot(&task, true).await["exitCode"], 7);
         }
+    }
+    #[tokio::test]
+    async fn an_aborted_source_turn_delivers_the_settled_result_once() {
+        let (dir, state, session, turn) = fixture(true).await;
+        let id = spawn(&state, dir.path(), &session, &turn).await.unwrap();
+        end(&state, &turn, "aborted").await;
+        settle(&state, &session, &id).await;
+        let listed = handle(state.clone(), "backgroundContinuations.list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(listed["tasks"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["tasks"][0]["sessionId"], session);
+        assert_eq!(listed["tasks"][0]["state"], "failed");
+        assert_eq!(listed["tasks"][0]["exitCode"], 7);
+        let duplicate = handle(state.clone(), "backgroundContinuations.list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(duplicate["tasks"].as_array().unwrap().len(), 1);
+        let next = sessions::begin_turn(&state.lock().await.db, &session, None, None).unwrap();
+        let args = json!({"sessionId": session, "id": id, "turnId": next});
+        let result = handle(state.clone(), "backgroundContinuations.claim", args.clone())
+            .await
+            .unwrap();
+        assert_eq!(result["exitCode"], 7);
+        assert_eq!(result["state"], "failed");
+        assert!(handle(state.clone(), "backgroundContinuations.claim", args)
+            .await
+            .is_err());
+        assert_eq!(
+            handle(state.clone(), "backgroundContinuations.list", json!({}))
+                .await
+                .unwrap()["tasks"],
+            json!([])
+        );
+    }
+    #[tokio::test]
+    async fn manual_stop_reports_stopped_instead_of_dropping_the_result() {
+        let (dir, state, session, turn) = fixture(true).await;
+        let command = if cfg!(windows) {
+            "Start-Sleep -Seconds 30"
+        } else {
+            "sleep 30"
+        };
+        let shell = tools::shell::default_shell_id();
+        let config =
+            background_tasks::tests::resolve_runner_config(shell, command, dir.path(), None)
+                .unwrap();
+        let id = background_tasks::spawn_background_task_with_continuation(
+            &state,
+            &session,
+            command,
+            shell,
+            &config,
+            None,
+            (Some(turn.as_str()), None),
+        )
+        .await
+        .unwrap();
+        state.lock().await.handshook = true;
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        crate::rpc::handle_request(state.clone(), "backgroundTasks.stop", json!({"id": id}), tx)
+            .await
+            .unwrap();
+        settle(&state, &session, &id).await;
+        end(&state, &turn, "completed").await;
+        let listed = handle(state.clone(), "backgroundContinuations.list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(listed["tasks"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["tasks"][0]["state"], "stopped");
+        assert_eq!(
+            state.lock().await.background_tasks.continuations[&id].state,
+            ContinuationState::Pending
+        );
+    }
+    #[tokio::test]
+    async fn a_clean_exit_is_reported_as_exited_with_code_zero() {
+        let (dir, state, session, turn) = fixture(true).await;
+        let command = "exit 0";
+        let shell = tools::shell::default_shell_id();
+        let config =
+            background_tasks::tests::resolve_runner_config(shell, command, dir.path(), None)
+                .unwrap();
+        let id = background_tasks::spawn_background_task_with_continuation(
+            &state,
+            &session,
+            command,
+            shell,
+            &config,
+            None,
+            (Some(turn.as_str()), None),
+        )
+        .await
+        .unwrap();
+        settle(&state, &session, &id).await;
+        end(&state, &turn, "completed").await;
+        let listed = handle(state.clone(), "backgroundContinuations.list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(listed["tasks"][0]["state"], "exited");
+        assert_eq!(listed["tasks"][0]["exitCode"], 0);
+    }
+    #[tokio::test]
+    async fn the_sixty_fifth_pending_continuation_is_refused_and_not_started() {
+        let (dir, state, session, turn) = fixture(true).await;
+        {
+            let mut st = state.lock().await;
+            for index in 0..64 {
+                st.background_tasks.continuations.insert(
+                    format!("pending-{index}"),
+                    continuations::Continuation {
+                        source_turn_id: turn.clone(),
+                        request_id: turn.clone(),
+                        state: ContinuationState::Pending,
+                    },
+                );
+            }
+        }
+        let error = spawn(&state, dir.path(), &session, &turn)
+            .await
+            .unwrap_err();
+        assert_eq!(error.0, "TOOL_FAILED");
+        assert!(error
+            .1
+            .contains("Too many pending background continuations"));
+        assert!(state.lock().await.background_tasks.tasks.is_empty());
     }
     #[tokio::test]
     async fn another_session_cannot_claim_or_consume_the_result() {

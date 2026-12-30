@@ -875,6 +875,7 @@ deleteRunningSessionBlocked: "请先停止运行中的会话，再删除它。",
   backgroundTasks: {
     continuationpending: "完成后续跑",
     continuationReady: "等待会话空闲后续跑",
+    continuationIdleExit: "空闲时已退出，即将续跑",
     continuationstarted: "已启动续跑",
     continuationconsumed: "结果已接收",
     continuationcancelled: "已取消续跑",

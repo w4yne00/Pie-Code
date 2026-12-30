@@ -689,6 +689,12 @@ Host execution baseline:
   reported as its own condition so the two causes stay distinguishable. A spawn
   is refused when the session no longer exists, so a task can never start in a
   session that would not be able to show it.
+- A `notifyOnExit` intent stays with that session while the task or its source
+  turn is still running. After the task settles, the result is delivered once
+  even if the source turn was aborted or failed. Stopping the process reports
+  `stopped` and does not cancel the intent; cancelling the continuation does
+  not stop the process. A clean exit is `exited` with code 0, not a failure.
+  More than 64 pending intents is refused and does not start another process.
 - Background output is drained before a terminal state is published, including
   output queued when the process exits or is stopped. UTF-8 characters split
   across pipe reads remain intact. Shutdown signals do not acquire output locks.

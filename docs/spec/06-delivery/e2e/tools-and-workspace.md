@@ -14,7 +14,9 @@
 3. Run `node scripts/e2e-background-continuation.mjs`. Switch projects
    and turns before completion. Check both the late file and the follow-up
    edit belong to the first request exactly once. Host tests cover saturated
-   continuation capacity, repeated consumption and export.
+   continuation capacity, an aborted source turn and a duplicate claim
+   delivering one result, a manual stop reported as stopped, a clean exit
+   code of 0, repeated consumption and export.
 4. Archive and restore. Inspect count and size in session history and
    dismiss both cleanup and deletion. Reopen a version. Confirm cleanup,
    then repeat for deletion. Preserve the project, exports and other session.
