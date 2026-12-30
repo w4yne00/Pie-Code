@@ -13,19 +13,18 @@ export const useSessionSearchState = create<{
   setQuery: (query) => set({ query }),
 }));
 
-export function useSessionSearch(open: boolean, query: string) {
+export function useSessionSearch(query: string) {
   const controller = useMemo(() => new SessionSearchController(api.searchSessions), []);
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const normalized = query.trim();
   useEffect(() => {
-    if (!open) return;
     controller.reset(normalized);
     const timer = window.setTimeout(() => void controller.load(), 150);
     return () => {
       window.clearTimeout(timer);
       controller.cancel();
     };
-  }, [controller, normalized, open]);
+  }, [controller, normalized]);
   return {
     ...state,
     // Scheduled run transcripts are reached from the Scheduled page, so search

@@ -292,7 +292,7 @@ identify the platform validation still needed.
 | Quality (Session Orchestrator) | E2E-PLUGIN-session-orchestrator-real-workers |
 | C — Conversation & stream (Session list responsiveness) | E2E-SESSION-list-refresh-keeps-desktop-responsive |
 | Quality (Session list responsiveness) | E2E-SESSION-list-refresh-keeps-desktop-responsive |
-| C — Conversation & stream (Long-session cache and navigation) | E2E-SESSION-idle-transcript-budget, E2E-SESSION-preview-pressure, E2E-CONVERSATION-followed-history-trim |
+| C — Conversation & stream (Long-session cache and navigation) | E2E-SESSION-retained-performance, E2E-SESSION-idle-transcript-budget, E2E-SESSION-preview-pressure, E2E-CONVERSATION-followed-history-trim |
 | F — Persistence (Long-session cache) | E2E-SESSION-idle-transcript-budget |
 | Security (imported extension dependencies) | E2E-PLUGIN-import-extension-installs-dependencies, E2E-PLUGIN-import-extension-reports-missing-dependency |
 | Quality (imported extension dependencies) | E2E-PLUGIN-import-extension-installs-dependencies, E2E-PLUGIN-import-extension-reports-missing-dependency |
@@ -346,7 +346,7 @@ identify the platform validation still needed.
 | M6+ (MCP server timeout override) | E2E-261 |
 | M6+ (Destination loading and focus) | E2E-087b |
 | M6+ (Session list responsiveness) | E2E-SESSION-list-refresh-keeps-desktop-responsive |
-| M6+ (Long-session cache and navigation) | E2E-SESSION-idle-transcript-budget, E2E-SESSION-preview-pressure, E2E-CONVERSATION-followed-history-trim |
+| M6+ (Long-session cache and navigation) | E2E-SESSION-retained-performance, E2E-SESSION-idle-transcript-budget, E2E-SESSION-preview-pressure, E2E-CONVERSATION-followed-history-trim |
 | M6+ (Replayed tool arguments) | E2E-PROVIDER-tool-argument-replay-order |
 | M6+ (Windows updater cache) | E2E-260 |
 | M6+ (Independent session communication) | E2E-SESSION-independent-top-level-communication, E2E-SESSION-hover-card-model-and-links |

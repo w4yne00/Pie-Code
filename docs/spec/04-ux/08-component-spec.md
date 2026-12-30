@@ -189,6 +189,10 @@ Outer frame that positions Topbar, Sidebar, MainChat, and WorkPanel. Owns resize
   stay mounted but are hidden with `visibility: hidden` +
   `content-visibility: hidden` — never `display: none`, which would destroy the
   layout box and its scroll offset — and are `aria-hidden` and non-interactive.
+  Hidden panes stop observing prose layout and release measured plain Markdown
+  outside the last visible viewport. Keep height placeholders, visible rows,
+  streaming and stateful content, selection, focus and search targets intact.
+  Restore normal overscan and recheck measurements on return.
   Eviction releases the DOM, not the renderer-lifetime reading bookmark. On
   return, restore the bookmarked message and its viewport offset, loading a
   bounded historical range when necessary without search focus/highlighting.
@@ -1023,6 +1027,12 @@ thinking preference; a singleton uses its item disclosure directly, and hidden
 thinking never creates an empty wrapper. All three modes render exactly one
 top-level process disclosure and change neither what a tool received nor what is
 stored.
+
+Folded processes and groups retain their headers and disclosure choices while
+releasing their row subtrees after the reading check. Reopening or navigating to
+a search hit rebuilds the rows from current messages. Tool argument hints fit
+220 UTF-16 units including any ellipsis without splitting a surrogate pair.
+Copying a command still returns its full original text.
 
 Every group of a turn stays open while that turn is active, whether or not it
 still owns the live execution segment, so work never folds away mid-run. Once the
@@ -1889,6 +1899,8 @@ storage but compose into one assistant turn until the next user message.
 
 ### 7.5a Global session content search
 
+- Closing search releases its session subscriptions, result projections and
+  pending timers while keeping the query for the next opening.
 - The existing global search input matches session titles, project metadata,
   and indexed user/assistant message text across all host-visible sessions.
 - Group matches by session, show the complete matching-message count, and

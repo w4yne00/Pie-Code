@@ -15,6 +15,7 @@ export interface TranscriptContentGeometry {
   mounted: boolean;
   /** Streaming, selection, focus, or an explicit navigation target. */
   protected: boolean;
+  paneHidden?: boolean;
 }
 
 /**
@@ -34,6 +35,8 @@ export function shouldMountTranscriptContent(geometry: TranscriptContentGeometry
     measuredHeight === null || !Number.isFinite(measuredHeight) || measuredHeight < 0 ||
     measuredWidth === null || !Number.isFinite(measuredWidth) || measuredWidth !== width
   ) return true;
+  // Keep the last visible page warm, but release both overscan buffers.
+  if (geometry.paneHidden) return bottom >= 0 && top <= viewportHeight;
   const buffer = viewportHeight * (geometry.mounted ? 5 : 3);
   return bottom >= -buffer && top <= viewportHeight + buffer;
 }

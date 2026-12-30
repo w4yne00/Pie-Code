@@ -209,9 +209,15 @@ test("rendered Markdown and file chips map source-only hits to their visible own
         ...parent,
         id: `ordinary-${index}`,
         toolName: "Bash",
+        toolArgs: { command: "echo visible-after-reveal" },
         toolCallId: `ordinary-call-${index}`,
       },
     }));
+    assert.doesNotMatch(group(null, ordinaryItems), /visible-after-reveal/);
+    assert.match(
+      group({ ...focus, messageId: ordinaryItems[4].message.id, query: "" }, ordinaryItems),
+      /visible-after-reveal/,
+    );
     assert.match(group(null, ordinaryItems), /class="tool-activity-header" aria-expanded="false"/);
     assert.match(
       group({ ...focus, messageId: ordinaryItems[4].message.id, query: "" }, ordinaryItems),

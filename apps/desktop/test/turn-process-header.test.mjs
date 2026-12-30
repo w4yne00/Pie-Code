@@ -44,6 +44,12 @@ test("the top-level header keeps only status, duration, tool count and an inline
     const { TurnProcess } = await server.ssrLoadModule(
       "/src/features/chat/transcript/TurnProcess.tsx",
     );
+    const { TranscriptDisclosureProvider, disclosureKey } = await server.ssrLoadModule(
+      "/src/features/chat/transcript/disclosure.tsx",
+    );
+    const { sessionReadingState } = await server.ssrLoadModule(
+      "/src/lib/transcript-reading-position.ts",
+    );
     const i18n = createInstance();
     await i18n.init({ lng: "en", resources: { en: { translation: catalogs.en } } });
     const render = (props, children = "process body") =>
@@ -51,10 +57,11 @@ test("the top-level header keeps only status, duration, tool count and an inline
         createElement(
           I18nextProvider,
           { i18n },
-          createElement(TurnProcess, {
-            ...props,
-            children: createElement("span", null, children),
-          }),
+          createElement(
+            TranscriptDisclosureProvider,
+            { sessionId: "retained" },
+            createElement(TurnProcess, props, createElement("span", null, children)),
+          ),
         ),
       );
 
@@ -63,14 +70,15 @@ test("the top-level header keeps only status, duration, tool count and an inline
     );
     const processParts = [{ kind: "activity", items: tools }];
     const turnParts = [...processParts, answer];
-    const html = render({
+    const settled = {
       turnId: "turn",
       processParts,
       turnParts,
       visibleSteps: 13,
       isActive: false,
       failed: false,
-    });
+    };
+    const html = render(settled);
 
     assert.match(html, /class="tool-activity-label">Finished</);
     assert.match(html, />8s</);
@@ -83,6 +91,17 @@ test("the top-level header keeps only status, duration, tool count and an inline
       "status, duration, tool count and the caret must stay in that order",
     );
     assert.match(html, /aria-expanded="false"/);
+
+    assert.doesNotMatch(html, /process body/);
+    assert.match(render({ ...settled, isActive: true }), /process body/);
+    const choices = sessionReadingState("retained").disclosures;
+    const key = disclosureKey("turn", "turn");
+    choices.set(key, { open: true });
+    assert.match(render(settled), /process body/);
+    choices.set(key, { open: false });
+    assert.doesNotMatch(render(settled), /process body/);
+    choices.set(key, { open: true });
+    assert.match(render(settled, "updated body"), /updated body/);
 
     // A turn with recorded issues still names only its failed status: the issue
     // count no longer has a place in the top-level header.

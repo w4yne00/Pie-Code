@@ -240,5 +240,10 @@ export function DisclosureScope({
     reveal: disclosure.reveal,
     visible: open,
   }), [disclosure.claim, disclosure.reveal, open]);
+  // Keep the closing commit available for the parent's layout-phase
+  // focus/selection check. Explicit choices live above this subtree.
+  const [wasOpen, setWasOpen] = useState(open);
+  useLayoutEffect(() => { setWasOpen(open); }, [open]);
+  if (!open && !wasOpen) return null;
   return <ScopeContext.Provider value={value}>{children}</ScopeContext.Provider>;
 }
