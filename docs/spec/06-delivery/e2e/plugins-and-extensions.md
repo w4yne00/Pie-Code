@@ -3716,24 +3716,45 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   default.
 - **Status:** Contract-covered; no end-to-end driver waits out a real 70s call.
 
-## E2E-PLUGIN-scan-and-host-recovery
+## E2E-PLUGIN-scan-and-host-recovery: Keep the workbench responsive during scans and host stalls
 
-Use the installed offline desktop on Kylin ARM64 with a disposable profile.
-Start list and recursive glob requests in a large project with excluded paths,
-then type Chinese text, scroll the transcript and switch to a project with
-distinct markers. Record input, scroll and switch latency against the same
-baseline. Confirm the text and scroll position respond before scans finish.
-Complete the old requests last. Only the new markers may appear. Repeat with
-plugin disable during a scan and verify no stale listing or success audit.
-
-Freeze the fixture host after startup and leave a panel call outstanding.
-Verify only that host stops, pending work rejects, its views and registrations
-are released and the workbench remains usable. Check supervised restart and
-manual re-enable separately. Repeat with a responsive long call, a hanging
-init and a throwing init containing a synthetic secret. Check the stage,
-plugin ID and bounded error code in diagnostics without the secret, local
-paths or call arguments. Retry with a healthy fixture and quit. Check for
-orphan processes and duplicate registrations.
+- **Preconditions**: Use an offline Kylin ARM64 installation with a disposable
+  profile, a scrollable transcript and two projects with distinct markers.
+  Include thousands of files and excluded paths in project A. Use a local
+  fixture plugin with a panel, a controllable host and an optional resident
+  service. Keep a second plugin running as a control.
+- **Steps**:
+  1. Record input, scroll and project switch latency without a scan. Repeat
+     while running `fs.list` and recursive `fs.glob` in A. Type Chinese text,
+     scroll and switch to B. Let B finish before A. Repeat with the plugin
+     disabled mid-scan and inspect the audit log.
+  2. Leave a panel call pending and freeze the fixture host after startup.
+     Inspect the call, panel, registrations and audit log after the probe
+     deadline. Exercise manual re-enable and supervised restart separately.
+  3. Repeat with a long call that keeps answering probes. Then simulate a
+     hung initialization and an initialization error containing a synthetic
+     secret. Inspect diagnostics after each failure.
+  4. Retry with a healthy fixture, check registrations and quit the desktop.
+- **Expected**: Text and scrolling respond before scans finish. Compare the
+  recorded latencies with the idle baseline. Only B's markers appear after
+  switching. Excluded entries stay hidden and cancelled scans produce no
+  stale listing or success audit. Only the frozen host stops. Its pending
+  call rejects with `PLUGIN_CRASHED`, its panel and registrations disappear,
+  and the audit records `plugin.stall` with `TIMEOUT`. The workbench and
+  control plugin remain usable. Both recovery paths restore a single instance.
+  The responsive host survives. Initialization failures identify the plugin,
+  stage and bounded error code without secrets, local paths or call arguments.
+  Retry succeeds without duplicate registrations and quit leaves no orphans.
+- **Specs linked**: [Plugin file API](../../07-plugins/03-plugin-api.md),
+  [Host liveness and startup diagnostics](../../07-plugins/05-plugin-lifecycle.md#host-liveness-and-startup-diagnostics),
+  [Plugin IPC and host services](../../07-plugins/12-plugin-ipc-and-host-services.md).
+- **Acceptance criterion**: G (plugin lifecycle and isolation).
+- **Milestone**: M6+
+- **Status**: Draft. The installed desktop scenario has not run.
+- **Automation**: `apps/desktop/test/plugin-scan-recovery.test.mjs` checks
+  event-loop progress, stale scan rejection, startup errors, cleanup and
+  restart with a simulated host. `apps/desktop/test/plugin-host-lifetime.test.mjs`
+  checks a real Node child's probe response. Neither measures desktop latency.
 
 ## E2E-PLUGIN-crash-report-names-the-exit-code
 
