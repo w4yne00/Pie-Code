@@ -173,6 +173,15 @@ export function createHostSessionPort(getHost: () => HostRpc | null): SessionPor
       // project id must survive the same decoration as `session/list`.
       return (await withSessionProjectIds(host, [record]))[0] ?? null;
     },
+    async containsMessage(sessionId, messageId) {
+      const host = getHost();
+      if (!host) return false;
+      const result = await host.call<{ contains?: boolean }>("session.containsMessage", {
+        id: sessionId,
+        messageId,
+      });
+      return result.contains === true;
+    },
     async history(sessionId, { limit, beforeItemId }) {
       const host = getHost();
       if (!host) return { items: [], hasMore: false };
@@ -213,6 +222,8 @@ export type HostQueueEntry = {
   permissionMode: string;
   position: number;
   priority?: number;
+  steerAttempted?: boolean;
+  steeringMessageId?: string;
   createdAt: string;
 };
 
@@ -239,6 +250,8 @@ export function fromHostQueueEntry(entry: HostQueueEntry): QueuedTurnRecord {
     ...(entry.idempotencyKey ? { idempotencyKey: entry.idempotencyKey } : {}),
     inputHash: entry.inputHash,
     ...(entry.priority !== undefined ? { priority: entry.priority } : {}),
+    ...(typeof entry.steerAttempted === "boolean" ? { steerAttempted: entry.steerAttempted } : {}),
+    ...(entry.steeringMessageId ? { steeringMessageId: entry.steeringMessageId } : {}),
     createdAt: Date.parse(entry.createdAt) || 0,
   };
 }
@@ -287,7 +300,13 @@ export function createHostQueueStore(
       return result.removed === true;
     },
     async prioritize(id) {
-      await requireHostRpc(getHost).call("session.queuePrioritize", { id });
+      const { entry } = await requireHostRpc(getHost).call<{ entry?: HostQueueEntry }>(
+        "session.queuePrioritize",
+        { id },
+      );
+      return entry?.steeringMessageId
+        ? { steeringMessageId: entry.steeringMessageId }
+        : undefined;
     },
     async reorder(id, direction) {
       const result = await requireHostRpc(getHost).call<{ moved?: boolean }>(
@@ -298,6 +317,12 @@ export function createHostQueueStore(
         },
       );
       return result.moved === true;
+    },
+    async markSteering(id, attempted) {
+      await requireHostRpc(getHost).call("session.queueSteerAttempt", {
+        id,
+        attempted,
+      });
     },
   };
 }

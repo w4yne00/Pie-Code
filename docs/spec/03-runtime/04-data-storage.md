@@ -1,4 +1,12 @@
-# 04. Data Storage (Schema v35)
+# 04. Data Storage (Schema v36)
+
+### Promoted delivery durability (Pie 0.25.2, #134)
+
+Schema 36 backs up v35 before adding nullable `turn_queue.steer_attempted` and
+`turn_queue.steering_message_id`. Existing promoted rows keep NULL so recovery
+stays conservative; rows admitted after the upgrade start `steer_attempted = 0`.
+No other queue data is rewritten, and v36 rollback requires the pre-migration
+backup.
 
 ### Delivered file versions (Pie 0.25.2)
 
@@ -1050,6 +1058,8 @@ CREATE TABLE turn_queue (
   permission_mode  TEXT NOT NULL,
   position         INTEGER NOT NULL,
   priority         INTEGER,
+  steer_attempted  INTEGER,
+  steering_message_id TEXT,
   voice_origin_json TEXT,
   created_at       INTEGER NOT NULL
 );
@@ -1075,12 +1085,24 @@ CREATE UNIQUE INDEX idx_turn_queue_idempotency
 - `user_message_id` and `voice_origin_json` (schema v20) retain the stable
   user-message identity and optional Live Voice operation provenance across
   restart. They are metadata only: queue recovery still does not replay work.
-  `IDEMPOTENCY_CONFLICT`. A session holds at most eight entries.
+- `steering_message_id` (schema v36) is a nullable UUID minted when a row is
+  promoted with Send now. It identifies that steering message in the transcript
+  independently of the queue row id and the client `user_message_id`, so a
+  reused or remapped client id cannot claim the delivery. `steer_attempted`
+  (schema v36) distinguishes a promoted entry that entered steering from one
+  that only waited for a turn boundary; NULL marks pre-v36 rows whose recovery
+  stays uncertain for manual confirmation. `session.queuePrioritize` returns
+  the entry with this minted id and `session.queueSteerAttempt` records the
+  attempt marker.
 - `attachments_json` keeps the prompt's attachment references; bytes stay in
   the session scratch or project root like any other prompt attachment.
 - After a restart the module lists every entry, holds each session's queue
   until a controller attaches, and drains one entry after the active turn's
-  terminal event. Deleting the session cascades to its entries.
+  terminal event. A restored promoted row with an attempted steering delivery
+  stays held as uncertain until reconciliation finds its server-minted message
+  id in the transcript (or the Desktop outbox confirms the append); removing
+  that row reconciles again before resuming the rest. Deleting the session
+  cascades to its entries.
 
 **Session Todo checklist — schema v21**
 

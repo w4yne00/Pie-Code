@@ -68,6 +68,10 @@ function buildHarness({ hostCall, sidecarCall, resolveSessionMessageInput }) {
       isRpcTimeoutError: () => false,
     },
     "../composer-mcp": { expandMcpInvocation: () => null },
+    "../agent-host-bridge": {
+      STEERING_OUTCOME_UNKNOWN: Symbol("steeringOutcomeUnknown"),
+      TRUSTED_STEERING_DELIVERY: Symbol("trustedSteeringDelivery"),
+    },
     "../runtime/mode-runs": { modeContinuationOrigin: () => undefined },
     "../runtime/background-continuations": {
       backgroundContinuationOrigin: () => undefined,

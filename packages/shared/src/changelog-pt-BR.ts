@@ -7,6 +7,7 @@ export const ptBREntries: ChangelogEntry[] = [
       "A atualização mantém os plugins instalados. Você pode escolher a versão integrada para a próxima inicialização. O gerenciador de arquivos solicita separadamente as novas permissões de leitura de arquivos e de abertura de links externos.",
       "Em novas sessões, visualize e salve versões por solicitação, inclusive as de tarefas em segundo plano.",
       "Confira o espaço usado antes de limpar o histórico. Os originais e as cópias exportadas serão mantidos.",
+      "As mensagens na fila sobrevivem à troca de sessão e a reinícios, e Enviar agora mantém a linha até que a resposta seja salva com segurança; o envio imediato e as versões de resposta são preservados.",
     ],
   },
   {

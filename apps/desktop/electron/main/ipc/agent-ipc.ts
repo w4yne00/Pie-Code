@@ -18,7 +18,11 @@ import { resolveSessionReferences } from "../session-references";
 import { resolvePromptAgentMentions } from "../agent-mentions";
 import { executionFromResponse, resolveSessionMessageInput } from "@pi-desktop/host-runtime";
 import type { AgentExtensionBridge } from "../agent-extensions";
-import type { AgentHostBridge } from "../agent-host-bridge";
+import {
+  STEERING_OUTCOME_UNKNOWN,
+  TRUSTED_STEERING_DELIVERY,
+  type AgentHostBridge,
+} from "../agent-host-bridge";
 import type { AgentSidecar } from "../agent-sidecar";
 import type { HostProcess } from "../host-process";
 import type { Logger } from "../logger";
@@ -29,6 +33,18 @@ import { isAutomationRequest } from "../runtime/user-message-provenance";
 import type { PluginSessionUserMessagePersisted } from "@pi-desktop/plugin-sdk";
 
 const abortSettledByCrash = { ok: true, aborted: true, settledByCrash: true } as const;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function errorCodeOf(error: unknown): string | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const record = error as Record<string, unknown>;
+  const data = record.data;
+  if (data && typeof data === "object") {
+    const nested = (data as Record<string, unknown>).errorCode;
+    if (typeof nested === "string") return nested;
+  }
+  return typeof record.errorCode === "string" ? record.errorCode : undefined;
+}
 
 export type AgentIpcDependencies = {
   registrar: IpcRegistrar;
@@ -159,6 +175,13 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.INVALID_ARGUMENT,
       });
     }
+    const deliveryId = Reflect.get(req, TRUSTED_STEERING_DELIVERY);
+    const trustedDeliveryId = typeof deliveryId === "string" ? deliveryId : undefined;
+    if (trustedDeliveryId !== undefined && !UUID_PATTERN.test(trustedDeliveryId)) {
+      throw Object.assign(new Error("The steering delivery message ID must be a UUID"), {
+        errorCode: ErrorCodes.INVALID_ARGUMENT,
+      });
+    }
     const voiceOrigin = parseVoiceOrigin(req.voiceOrigin);
     // A steering input belongs to the turn it names: it is refused once that
     // turn was cancelled, has started finalizing, or no longer owns the session.
@@ -166,6 +189,27 @@ export function registerAgentIpc({
       throw Object.assign(new Error("The target turn has ended"), {
         errorCode: ErrorCodes.TURN_NOT_FOUND,
       });
+    }
+    if (trustedDeliveryId !== undefined) {
+      // A promoted delivery's identity was minted server-side, but another
+      // write could have claimed it before steering started. Refuse instead
+      // of reusing a transcript id or silently re-keying the delivery.
+      const [present, pending] = await Promise.all([
+        host.call<{ contains?: boolean }>("session.containsMessage", {
+          id: req.sessionId, messageId: trustedDeliveryId,
+        }),
+        persistenceOutbox.hasPendingMessage(req.sessionId, trustedDeliveryId),
+      ]);
+      if (present?.contains || pending) {
+        const error = Object.assign(new Error("The steering transcript message ID is already in use"), {
+          errorCode: ErrorCodes.CONFLICT,
+        });
+        // The occupied row may already be this delivery's transcript entry or a
+        // pending append. Treat it as an uncertain delivery so the Host holds it
+        // for reconciliation instead of re-running it at the next boundary.
+        Object.defineProperty(error, STEERING_OUTCOME_UNKNOWN, { value: true, configurable: true });
+        throw error;
+      }
     }
     const context = await sidecar.call<{ projectPath?: string; remoteWorkspace?: unknown; supportsVision: boolean }>(
       "agent.steeringContext", { sessionId: req.sessionId, expectedTurnId: req.expectedTurnId },
@@ -191,7 +235,7 @@ export function registerAgentIpc({
       id: req.sessionId, messageLimit: 1, contentLimit: 1,
     });
     const message: UiMessage = {
-      id: durableUserMessageId(req.messageId, session.session?.messages ?? []),
+      id: trustedDeliveryId ?? durableUserMessageId(req.messageId, session.session?.messages ?? []),
       role: "user",
       content: steerContent,
       ...(mcpExpansion ? { command: mcpExpansion.command } : {}),
@@ -203,12 +247,26 @@ export function registerAgentIpc({
     };
     // Revalidate inside the runtime after all file/host IO. A stale target must
     // never turn into a normal prompt or alter the next turn's configuration.
-    return sidecar.call<{ accepted: boolean; turnId: string }>("agent.steer", {
-      sessionId: req.sessionId, expectedTurnId: req.expectedTurnId, message,
-      content: appendPromptFallbackPaths(steerContent, prepared),
-      ...(mcpExpansion ? { mcpServerIds: mcpExpansion.mcpServerIds, mcpToolNames: mcpExpansion.mcpToolNames } : {}),
-      attachments: runtimePromptAttachments(prepared),
-    });
+    let result: { accepted: boolean; turnId: string };
+    try {
+      result = await sidecar.call<{ accepted: boolean; turnId: string }>("agent.steer", {
+        sessionId: req.sessionId, expectedTurnId: req.expectedTurnId, message,
+        content: appendPromptFallbackPaths(steerContent, prepared),
+        ...(mcpExpansion ? { mcpServerIds: mcpExpansion.mcpServerIds, mcpToolNames: mcpExpansion.mcpToolNames } : {}),
+        attachments: runtimePromptAttachments(prepared),
+      });
+    } catch (error) {
+      const code = errorCodeOf(error);
+      // A response lost after a non-refusal failure may belong to a steer the
+      // runtime already accepted. TURN_NOT_FOUND/AGENT_BUSY are raised before
+      // steering starts and remain ordinary refusals.
+      if (code !== ErrorCodes.TURN_NOT_FOUND && code !== ErrorCodes.AGENT_BUSY &&
+          error && typeof error === "object") {
+        Object.defineProperty(error, STEERING_OUTCOME_UNKNOWN, { value: true, configurable: true });
+      }
+      throw error;
+    }
+    return result;
   });
 
   async function queueGoal(request: AgentQueuePushRequest) {
@@ -1003,9 +1061,21 @@ export function registerAgentIpc({
     if (!agentHostBridge) throw new Error("agent host unavailable");
     return goalStartRequested(req) ? queueGoal(req) : agentHostBridge.queue.push(req);
   });
-  handle(IPC.invoke.agentQueueList, async (req: { sessionId: string }) => {
+  handle(IPC.invoke.agentQueueList, async (req: { sessionId: string; attach?: boolean }) => {
     rejectNativeAgentOperation(req.sessionId);
     if (!agentHostBridge) throw new Error("agent host unavailable");
+    if (req.attach) {
+      try {
+        await agentHostBridge.attach(req.sessionId);
+      } catch (error) {
+        if (!(error instanceof Error && "errorCode" in error && error.errorCode === "AGENT_UNAVAILABLE")) {
+          throw error;
+        }
+        logger.app("runtime", "warn", "local turn queue attach paused", {
+          data: { sessionId: req.sessionId, error: String(error) },
+        });
+      }
+    }
     return { entries: agentHostBridge.queue.list(req.sessionId) };
   });
   handle(IPC.invoke.agentQueueRemove, async (req: { turnId: string }) => {

@@ -7,6 +7,7 @@ export const frEntries: ChangelogEntry[] = [
       "La mise à jour conserve les extensions installées. Vous pouvez choisir la version intégrée pour le prochain démarrage. Le gestionnaire de fichiers demande séparément les nouvelles autorisations de lecture et d’ouverture de liens externes.",
       "Dans les nouvelles sessions, prévisualisez et enregistrez les versions par demande, y compris les résultats des tâches en arrière-plan.",
       "Consultez l’espace utilisé avant d’effacer l’historique. Les originaux et les copies exportées sont conservés.",
+      "Les messages en file d’attente survivent au changement de session et aux redémarrages, et Envoyer maintenant conserve la ligne jusqu’à l’enregistrement sûr de la réponse ; l’envoi immédiat et les versions de réponse sont préservés.",
     ],
   },
   {

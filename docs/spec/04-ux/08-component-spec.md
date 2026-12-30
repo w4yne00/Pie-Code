@@ -3544,6 +3544,11 @@ reasoning-level control.
   already started, show a conflict message directing the user to Stop.
   The row carries a distinct
   promoted surface so it is not mistaken for another waiting row.
+- If delivery is uncertain, the row stays queued, Send now is disabled and
+  reads Check before resending (`chat.sendNowUncertain`), and Remove remains
+  available. The Host holds that session's queue until the row is removed. On
+  attach, a matching server-minted steering message id removes the promoted
+  row; pre-v36 rows without one stay uncertain for manual confirmation.
 - Stop: the single submit slot is shown only while a turn is running and the
   draft is empty. It stops the running turn and cancels pending permission.
   Before any

@@ -113,7 +113,7 @@ contents, paths, secrets and traces out of public evidence.
 Stop all writers again. Reconnect the same volumes and check mount identity.
 Keep a separate snapshot of post-upgrade work. Set `digest` from the trusted
 record for each account. Run setup above if needed. Verify all backups and
-the old DEB **before** changing anything. An old binary must never open v35.
+the old DEB **before** changing anything. An old binary must never open v35 or a newer schema.
 
 ```bash
 profile verify --sha256 "${digest:?supply saved manifest digest}"

@@ -7,6 +7,7 @@ export const enEntries: ChangelogEntry[] = [
       "Keep installed plugins on upgrade or switch to a bundled copy after restart. File Manager asks separately for new file access and external links.",
       "Find, preview and save earlier file versions by turn in new sessions, even after background work finishes.",
       "Review storage use before clearing file history. Originals and exported copies are kept.",
+      "Queued messages survive session switches and restarts, and Send now keeps its row until the reply is safely stored; immediate sending and answer versions are preserved.",
     ],
   },
   {

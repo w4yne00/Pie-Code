@@ -33,8 +33,13 @@ class FakeHost implements RuntimeHostLink {
         const list = this.messages.get(String(params.sessionId)) ?? [];
         list.push(params.message as UiMessage);
         this.messages.set(String(params.sessionId), list);
-        return {} as T;
+        return { insertedUserMessageId: (params.message as UiMessage).id } as T;
       }
+      case "session.containsMessage":
+        return {
+          contains: (this.messages.get(String(params.id)) ?? [])
+            .some((message) => message.id === params.messageId),
+        } as T;
       case "session.endTurn":
         return { ok: true } as T;
       case "session.saveInflightMessage":
@@ -512,6 +517,28 @@ describe("RuntimeService prompt lifecycle", () => {
       { id: "s1", messageLimit: 1, contentLimit: 1 },
       { id: "s1", messageLimit: 1, contentLimit: 1 },
     ]);
+  });
+
+  it("uses the server-minted delivery id for steering and refuses an occupied id", async () => {
+    const { host, sidecar, service } = build();
+    await service.prompt({ sessionId: "s1", content: "hello", effectivePermissionMode: "ask", principal: owner });
+    const deliveryId = "550e8400-e29b-41d4-a716-446655440001";
+    expect(await service.steer({
+      sessionId: "s1", turnId: "turn-1", content: "send now", deliveryId, principal: owner,
+    })).toEqual({ accepted: true });
+    expect(sidecar.calls.at(-1)?.params).toMatchObject({
+      expectedTurnId: "turn-1",
+      message: expect.objectContaining({ id: deliveryId, steering: true }),
+    });
+    const calls = sidecar.calls.length;
+    host.messages.set("s1", [
+      ...(host.messages.get("s1") ?? []),
+      { id: deliveryId, role: "user", content: "send now", status: "complete", createdAt: "2026-12-30T00:00:00Z", steering: true },
+    ]);
+    await expect(service.steer({
+      sessionId: "s1", turnId: "turn-1", content: "send now", deliveryId, principal: owner,
+    })).rejects.toMatchObject({ errorCode: "CONFLICT" });
+    expect(sidecar.calls.length).toBe(calls, "occupied delivery id must not reach the sidecar");
   });
 
   it("refuses native Pi sessions and attachments the headless runtime cannot serve", async () => {

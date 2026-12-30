@@ -50,10 +50,12 @@ class FakeRuntime implements RuntimePort {
   failNext = false;
   /** When true, `steer` refuses so the promoted block must fall back. */
   refuseSteers = false;
+  /** Simulates a steering transport failure whose outcome is unknown. */
+  steerError?: Error;
+  acknowledgeSteer?: (request: TurnSteerRequest) => void;
   async prompt(request: TurnStartRequest): Promise<{ turnId: string }> {
     if (this.failNext) {
       this.failNext = false;
-      throw Object.assign(new Error("runtime rejected"), { code: "AGENT_UNAVAILABLE" });
       throw Object.assign(new Error("runtime rejected"), { code: "AGENT_UNAVAILABLE" });
     }
     this.prompts.push(request);
@@ -63,8 +65,10 @@ class FakeRuntime implements RuntimePort {
   }
 
   async steer(request: TurnSteerRequest): Promise<{ accepted: boolean }> {
+    if (this.steerError) throw this.steerError;
     if (this.refuseSteers) return { accepted: false };
     this.steers.push(request);
+    this.acknowledgeSteer?.(request);
     return { accepted: true };
   }
   async stop(sessionId: string): Promise<{ requested: boolean }> {
@@ -83,8 +87,12 @@ class FakeSessions implements SessionPort {
   summaries = new Map<string, SessionSummary>();
   items: RacpItemSummary[] = [];
   historyReads = 0;
+  messageIds = new Set<string>();
   async get(sessionId: string): Promise<SessionSummary | null> {
     return this.summaries.get(sessionId) ?? null;
+  }
+  async containsMessage(_sessionId: string, messageId: string): Promise<boolean> {
+    return this.messageIds.has(messageId) || this.items.some((item) => item.id === messageId);
   }
   async history(): Promise<{ items: RacpItemSummary[]; hasMore: boolean }> {
     this.historyReads += 1;
@@ -132,9 +140,16 @@ function envelope(sessionId: string, turnId: string | undefined, event: AgentEve
   return { sessionId, ...(turnId ? { turnId } : {}), ts: Date.parse("2026-09-10T00:00:01.000Z"), event };
 }
 
-function build(options: { permissionMode?: SessionSummary["permissionMode"]; queueStore?: MemoryQueueStore; allowRemoteSessionGrants?: boolean } = {}) {
+function build(options: {
+  permissionMode?: SessionSummary["permissionMode"];
+  queueStore?: MemoryQueueStore;
+  allowRemoteSessionGrants?: boolean;
+  sessions?: FakeSessions;
+  hasPendingTranscriptMessage?: (sessionId: string, messageId: string) => Promise<boolean>;
+  onQueueChange?: (sessionId: string, entries: import("./agent-host.js").QueueEntryView[]) => void;
+} = {}) {
   const runtime = new FakeRuntime();
-  const sessions = new FakeSessions();
+  const sessions = options.sessions ?? new FakeSessions();
   sessions.summaries.set("s1", summary("s1", options.permissionMode));
   const approvals = new FakeApprovals();
   const clock = new FixedClock();
@@ -145,9 +160,28 @@ function build(options: { permissionMode?: SessionSummary["permissionMode"]; que
     clock,
     ids: new SeqIds(),
     queueStore: options.queueStore,
+    hasPendingTranscriptMessage: options.hasPendingTranscriptMessage,
+    onQueueChange: options.onQueueChange,
     limits: { maxQueuedTurnsPerSession: 2 },
     allowRemoteSessionGrants: options.allowRemoteSessionGrants,
   });
+  runtime.acknowledgeSteer = (request) => {
+    const message: UiMessage = {
+      id: request.deliveryId ?? request.userMessageId ?? "steering-message",
+      role: "user",
+      content: request.content,
+      createdAt: "2026-09-10T00:00:01.000Z",
+      status: "complete",
+      steering: true,
+    };
+    host.ingest(envelope("s1", request.turnId, { type: "message_start", message }));
+    host.ingest(envelope("s1", request.turnId, { type: "message_end", message }));
+    host.ingest(envelope("s1", request.turnId, {
+      type: "user_message_persisted",
+      optimisticMessageId: message.id,
+      message,
+    }));
+  };
   const received: RacpEventEnvelope[] = [];
   const sub = host.subscribe(viewer, { scope: "session", sessionId: "s1" }, { deliver: (event) => received.push(event), close: () => {} });
   return { runtime, sessions, approvals, clock, host, received, sub };
@@ -614,15 +648,16 @@ describe("AgentHost turns", () => {
 
   it("folds the rest of the promoted block into the started turn, in click order", async () => {
     const { host, runtime } = build();
+    const pairedController: Principal = { ...controller, pairedDevice: true };
     runtime.refuseSteers = true;
-    const first = await host.startTurn(controller, { sessionId: "s1", input: { text: "one" }, context: { requestId: "r1" } });
+    const first = await host.startTurn(pairedController, { sessionId: "s1", input: { text: "one" }, context: { requestId: "r1" } });
     host.ingest(envelope("s1", first.turn.id, { type: "agent_start" }));
-    const second = await host.startTurn(controller, { sessionId: "s1", admission: "queue", input: { text: "two" }, context: { requestId: "r2" } });
-    const third = await host.startTurn(controller, { sessionId: "s1", admission: "queue", input: { text: "three" }, context: { requestId: "r3" } });
+    const second = await host.startTurn(pairedController, { sessionId: "s1", admission: "queue", input: { text: "two" }, context: { requestId: "r2" } });
+    const third = await host.startTurn(pairedController, { sessionId: "s1", admission: "queue", input: { text: "three" }, context: { requestId: "r3" } });
     // Send now on the later row first, then on the earlier one: click order is
     // delivery order.
-    await host.prioritizeTurn(controller, third.turn.id);
-    await host.prioritizeTurn(controller, second.turn.id);
+    await host.prioritizeTurn(pairedController, third.turn.id);
+    await host.prioritizeTurn(pairedController, second.turn.id);
     expect(host.queueEntries("s1").map((entry) => entry.content)).toEqual(["three", "two"]);
 
     runtime.refuseSteers = false;
@@ -701,6 +736,7 @@ describe("AgentHost turns", () => {
     runtime.steer = async (request) => {
       runtime.steers.push(request);
       if (request.content === "first correction") await pending;
+      runtime.acknowledgeSteer?.(request);
       return { accepted: true };
     };
     const firstSend = host.prioritizeTurn(owner, first.turn.id);
@@ -711,8 +747,11 @@ describe("AgentHost turns", () => {
     expect(runtime.steers.map((entry) => entry.content)).toEqual(["first correction"]);
     acknowledge();
     await firstSend;
-    expect(runtime.steers.map((entry) => entry.content)).toEqual(["first correction", "second correction"]);
-    expect(host.queueEntries("s1")).toEqual([]);
+    await vi.waitFor(() => expect(runtime.steers.map((entry) => entry.content)).toEqual([
+      "first correction",
+      "second correction",
+    ]));
+    await vi.waitFor(() => expect(host.queueEntries("s1")).toEqual([]));
     expect(runtime.stops).toEqual([]);
   });
 
@@ -1117,6 +1156,285 @@ describe("AgentHost queue extras", () => {
   });
 });
 
+describe("AgentHost promoted delivery durability", () => {
+  const baseRecord = {
+    sessionId: "s1",
+    principalSubject: "desktop",
+    effectivePermissionMode: "ask" as const,
+    inputHash: "input",
+  };
+
+  it("restores promoted rows that never started steering as boundary deliveries", async () => {
+    for (const extra of [
+      { steerAttempted: false, userMessageId: "boundary-1" },
+      { startGoal: true },
+      { sessionMessageId: "receipt-1" },
+    ]) {
+      const store = new MemoryQueueStore();
+      await store.push({
+        ...baseRecord,
+        id: "boundary-1",
+        content: "boundary work",
+        priority: 1,
+        createdAt: 1,
+        ...extra,
+      });
+      const { host, runtime } = build({ queueStore: store });
+      await host.start();
+      await host.attach(owner, { sessionId: "s1", role: "owner", includeSnapshot: false });
+      expect(host.queue.isHeld("s1")).toBe(false);
+      await vi.waitFor(() => expect(runtime.prompts.map((prompt) => prompt.content)).toEqual(["boundary work"]));
+      expect(host.queueEntries("s1")).toEqual([]);
+    }
+  });
+
+  it("holds a started steering attempt after restart and releases later unattempted rows", async () => {
+    const store = new MemoryQueueStore();
+    const { host, runtime } = build({ queueStore: store });
+    runtime.acknowledgeSteer = undefined;
+    await host.startTurn(owner, { sessionId: "s1", input: { text: "active" }, context: { requestId: "active" } });
+    const first = await host.startTurn(owner, {
+      sessionId: "s1", admission: "queue", input: { text: "first correction" }, context: { requestId: "first" },
+    });
+    const second = await host.startTurn(owner, {
+      sessionId: "s1", admission: "queue", input: { text: "second correction" }, context: { requestId: "second" },
+    });
+    await host.prioritizeTurn(owner, first.turn.id);
+    await host.prioritizeTurn(owner, second.turn.id);
+    const records = await store.listAll();
+    expect(records.map((record) => [record.id, record.steerAttempted])).toEqual([
+      [first.turn.id, true],
+      [second.turn.id, false],
+    ]);
+    const firstSteeringId = records.find((record) => record.id === first.turn.id)!.steeringMessageId!;
+    expect(firstSteeringId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    expect(firstSteeringId).not.toBe(first.turn.id);
+
+    const sessions = new FakeSessions();
+    const restarted = build({ queueStore: store, sessions });
+    await restarted.host.start();
+    await restarted.host.attach(owner, { sessionId: "s1", role: "owner", includeSnapshot: false });
+    expect(restarted.host.queue.isHeld("s1")).toBe(true);
+    expect(restarted.runtime.prompts).toEqual([]);
+    expect(restarted.host.queueEntries("s1").map(({ turn, deliveryUncertain }) => [turn.id, deliveryUncertain]))
+      .toEqual([[first.turn.id, true], [second.turn.id, undefined]]);
+
+    sessions.messageIds.add(firstSteeringId);
+    await restarted.host.attach(owner, { sessionId: "s1", role: "owner", includeSnapshot: false });
+    await vi.waitFor(() => expect(restarted.runtime.prompts.map((prompt) => prompt.content)).toEqual(["second correction"]));
+    expect(restarted.host.queueEntries("s1")).toEqual([]);
+  });
+
+  it("clears a refused steering attempt so a restart delivers the row at the boundary", async () => {
+    const store = new MemoryQueueStore();
+    const { host, runtime } = build({ queueStore: store });
+    runtime.refuseSteers = true;
+    await host.startTurn(owner, { sessionId: "s1", input: { text: "active" }, context: { requestId: "active" } });
+    const queued = await host.startTurn(owner, {
+      sessionId: "s1", admission: "queue", input: { text: "send now" }, context: { requestId: "queued" },
+    });
+    await host.prioritizeTurn(owner, queued.turn.id);
+    expect(runtime.steers).toEqual([]);
+    expect((await store.listAll()).map((record) => record.steerAttempted)).toEqual([false]);
+
+    const restarted = build({ queueStore: store });
+    await restarted.host.start();
+    await restarted.host.attach(owner, { sessionId: "s1", role: "owner", includeSnapshot: false });
+    await vi.waitFor(() => expect(restarted.runtime.prompts.map((prompt) => prompt.content)).toEqual(["send now"]));
+    expect(restarted.host.queueEntries("s1")).toEqual([]);
+  });
+
+  it("holds a promoted row as uncertain after a steering transport failure", async () => {
+    const store = new MemoryQueueStore();
+    const { host, runtime } = build({ queueStore: store });
+    runtime.steerError = new Error("steer response lost");
+    await host.startTurn(owner, { sessionId: "s1", input: { text: "active" }, context: { requestId: "active" } });
+    const queued = await host.startTurn(owner, {
+      sessionId: "s1", admission: "queue", input: { text: "send now" }, context: { requestId: "queued" },
+    });
+    await host.prioritizeTurn(owner, queued.turn.id);
+
+    expect(host.queue.isHeld("s1")).toBe(true);
+    expect(host.queueEntries("s1")).toMatchObject([{
+      turn: { id: queued.turn.id }, deliveryUncertain: true,
+    }]);
+    expect((await store.listAll()).map((record) => record.steerAttempted)).toEqual([true]);
+
+    const restarted = build({ queueStore: store });
+    await restarted.host.start();
+    await restarted.host.attach(owner, { sessionId: "s1", role: "owner", includeSnapshot: false });
+    expect(restarted.host.queue.isHeld("s1")).toBe(true);
+    expect(restarted.host.queueEntries("s1")).toMatchObject([{
+      turn: { id: queued.turn.id }, deliveryUncertain: true,
+    }]);
+    expect(restarted.runtime.prompts).toEqual([]);
+  });
+
+  it("keeps a promoted row as a boundary delivery when steering is refused before acceptance", async () => {
+    const store = new MemoryQueueStore();
+    const { host, runtime } = build({ queueStore: store });
+    runtime.steerError = Object.assign(new Error("The target turn has ended"), { code: "TURN_NOT_FOUND" });
+    const active = await host.startTurn(owner, {
+      sessionId: "s1", input: { text: "active" }, context: { requestId: "active" },
+    });
+    const queued = await host.startTurn(owner, {
+      sessionId: "s1", admission: "queue", input: { text: "send now" }, context: { requestId: "queued" },
+    });
+    await host.prioritizeTurn(owner, queued.turn.id);
+
+    expect(host.queue.isHeld("s1")).toBe(false);
+    expect(host.queueEntries("s1")).toMatchObject([{ turn: { id: queued.turn.id } }]);
+    expect(host.queueEntries("s1")[0]?.deliveryUncertain).toBeUndefined();
+    expect((await store.listAll()).map((record) => record.steerAttempted)).toEqual([false]);
+
+    host.endTurn("s1", active.turn.id, "completed");
+    await vi.waitFor(() => expect(runtime.prompts.map((prompt) => prompt.content)).toEqual(["active", "send now"]));
+    expect(host.queueEntries("s1")).toEqual([]);
+  });
+
+  it("pauses queue attachment while the steering append is pending, then reconciles", async () => {
+    const store = new MemoryQueueStore();
+    const steeringId = "550e8400-e29b-41d4-a716-446655440099";
+    await store.push({
+      ...baseRecord,
+      id: "pending",
+      content: "pending send",
+      priority: 1,
+      steerAttempted: true,
+      steeringMessageId: steeringId,
+      createdAt: 1,
+    });
+    const sessions = new FakeSessions();
+    let appendPending = true;
+    const { host, runtime } = build({
+      queueStore: store,
+      sessions,
+      hasPendingTranscriptMessage: async (_sessionId, messageId) => appendPending && messageId === steeringId,
+    });
+    await host.start();
+    await expect(host.attach(owner, { sessionId: "s1", role: "owner", includeSnapshot: false }))
+      .rejects.toMatchObject({ code: "AGENT_UNAVAILABLE" });
+    expect(host.queue.isHeld("s1")).toBe(true);
+    expect(host.queueEntries("s1")).toMatchObject([{ turn: { id: "pending" } }]);
+    expect(runtime.prompts).toEqual([]);
+
+    appendPending = false;
+    sessions.messageIds.add(steeringId);
+    await host.retryPendingQueueAttachment("s1");
+    expect(host.queue.isHeld("s1")).toBe(false);
+    expect(host.queueEntries("s1")).toEqual([]);
+    expect(runtime.prompts).toEqual([]);
+  });
+
+  it("holds an occupied delivery id as uncertain instead of rerunning it at the boundary", async () => {
+    const store = new MemoryQueueStore();
+    const { host, runtime } = build({ queueStore: store });
+    runtime.steerError = Object.assign(new Error("The steering transcript message ID is already in use"), {
+      code: "CONFLICT",
+    });
+    const active = await host.startTurn(owner, {
+      sessionId: "s1", input: { text: "active" }, context: { requestId: "active" },
+    });
+    const queued = await host.startTurn(owner, {
+      sessionId: "s1", admission: "queue", input: { text: "send now" }, context: { requestId: "queued" },
+    });
+    await host.prioritizeTurn(owner, queued.turn.id);
+
+    expect(host.queue.isHeld("s1")).toBe(true);
+    expect(host.queueEntries("s1")).toMatchObject([{
+      turn: { id: queued.turn.id }, deliveryUncertain: true,
+    }]);
+    host.endTurn("s1", active.turn.id, "completed");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(runtime.prompts.map((prompt) => prompt.content)).toEqual(["active"]);
+  });
+
+  it("canceling a restored uncertain promoted row resumes the remaining queue", async () => {
+    const store = new MemoryQueueStore();
+    await store.push({
+      ...baseRecord, id: "uncertain", content: "uncertain", priority: 1, steerAttempted: true, createdAt: 1,
+    });
+    await store.push({ ...baseRecord, id: "next", content: "plain next", createdAt: 2 });
+    const { host, runtime } = build({ queueStore: store });
+    await host.start();
+    await host.attach(owner, { sessionId: "s1", role: "owner", includeSnapshot: false });
+    expect(host.queue.isHeld("s1")).toBe(true);
+    expect(host.queueEntries("s1")[0]).toMatchObject({
+      turn: { id: "uncertain" }, deliveryUncertain: true,
+    });
+
+    const canceled = await host.cancelTurn(owner, "uncertain");
+    expect(canceled.status).toBe("canceled");
+    await vi.waitFor(() => expect(runtime.prompts.map((prompt) => prompt.content)).toEqual(["plain next"]));
+    expect(host.queueEntries("s1")).toEqual([]);
+  });
+
+  it("keeps the queue held when removing an uncertain row leaves another append pending", async () => {
+    const store = new MemoryQueueStore();
+    const pendingMessageId = "550e8400-e29b-41d4-a716-446655440099";
+    await store.push({
+      ...baseRecord, id: "uncertain", content: "uncertain", priority: 1, steerAttempted: true, createdAt: 1,
+    });
+    await store.push({
+      ...baseRecord, id: "pending", content: "pending", priority: 2, steerAttempted: true,
+      steeringMessageId: pendingMessageId, userMessageId: pendingMessageId, createdAt: 2,
+    });
+    await store.push({ ...baseRecord, id: "next", content: "plain next", createdAt: 3 });
+    const sessions = new FakeSessions();
+    let appendPending = true;
+    const { host, runtime } = build({
+      queueStore: store,
+      sessions,
+      hasPendingTranscriptMessage: async (_sessionId, messageId) =>
+        appendPending && messageId === pendingMessageId,
+    });
+    await host.start();
+    await expect(host.attach(owner, { sessionId: "s1", role: "owner", includeSnapshot: false }))
+      .rejects.toMatchObject({ code: "AGENT_UNAVAILABLE" });
+    expect(host.queue.isHeld("s1")).toBe(true);
+    expect(host.queueEntries("s1").map((entry) => entry.turn.id)).toEqual(["uncertain", "pending", "next"]);
+
+    const canceled = await host.cancelTurn(owner, "uncertain");
+    expect(canceled.status).toBe("canceled");
+    expect(host.queue.isHeld("s1")).toBe(true);
+    expect(host.queueEntries("s1").map((entry) => entry.turn.id)).toEqual(["pending", "next"]);
+    expect(runtime.prompts).toEqual([]);
+
+    appendPending = false;
+    sessions.messageIds.add(pendingMessageId);
+    await host.retryPendingQueueAttachment("s1");
+    await vi.waitFor(() => expect(runtime.prompts.map((prompt) => prompt.content)).toEqual(["plain next"]));
+    expect(host.queueEntries("s1")).toEqual([]);
+  });
+
+  it("marks a promoted delivery uncertain and holds the queue when persistence fails", async () => {
+    const { host, runtime } = build();
+    runtime.acknowledgeSteer = (request) => {
+      const message: UiMessage = {
+        id: request.deliveryId ?? "steering-message",
+        role: "user",
+        content: request.content,
+        createdAt: "2026-09-10T00:00:01.000Z",
+        status: "complete",
+        steering: true,
+      };
+      host.ingest(envelope("s1", request.turnId, { type: "message_start", message }));
+    };
+    await host.startTurn(owner, { sessionId: "s1", input: { text: "active" }, context: { requestId: "active" } });
+    const queued = await host.startTurn(owner, {
+      sessionId: "s1", admission: "queue", input: { text: "send now" }, context: { requestId: "queued" },
+    });
+    await host.prioritizeTurn(owner, queued.turn.id);
+    const steeringId = host.queue.list("s1")[0]?.steeringMessageId!;
+    expect(steeringId).toBeTruthy();
+    await host.failPromotedDeliveryPersistence("s1", steeringId);
+    expect(host.queue.isHeld("s1")).toBe(true);
+    expect(host.queueEntries("s1")).toMatchObject([{
+      turn: { id: queued.turn.id }, deliveryUncertain: true,
+    }]);
+  });
+});
+
 describe("AgentHost session lifetime", () => {
   function runTurn(host: AgentHost) {
     host.ingest(envelope("s1", "rt_1", { type: "agent_start" }));
@@ -1144,20 +1462,21 @@ describe("AgentHost session lifetime", () => {
 
   it("forgets queued turns after durable session deletion", async () => {
     const queueStore = new MemoryQueueStore();
-    const { host } = build({ queueStore });
-    host.ingest(envelope("s1", "busy-turn", { type: "agent_start" }));
-    const turn = await host.startTurn(owner, {
-      sessionId: "s1", admission: "queue", input: { text: "queued" }, context: { requestId: "delete-queued" },
+    await queueStore.push({
+      id: "turn_queued", sessionId: "s1", principalSubject: "desktop",
+      content: "queued", effectivePermissionMode: "ask", inputHash: "delete-queued", createdAt: 1,
     });
+    const { host } = build({ queueStore });
     await host.start();
     expect(host.queue.isHeld("s1")).toBe(true);
+    expect(host.queueEntries("s1").map((entry) => entry.turn.id)).toEqual(["turn_queued"]);
 
-    await queueStore.remove(turn.turn.id);
+    await queueStore.remove("turn_queued");
     host.forgetSession("s1");
 
     expect(host.queueEntries("s1")).toEqual([]);
     expect(host.queue.isHeld("s1")).toBe(false);
-    expect(() => host.getTurn(turn.turn.id)).toThrow(/unknown/);
+    expect(() => host.getTurn("turn_queued")).toThrow(/unknown/);
     host.dispose();
   });
 

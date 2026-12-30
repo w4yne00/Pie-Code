@@ -135,6 +135,8 @@ export type QueuedTurnSummary = {
   position: number;
   /** Set only for promoted entries; entries arrive in delivery order. */
   priority?: number;
+  /** Restored promoted row whose delivery could not be confirmed; the queue is held. */
+  deliveryUncertain?: boolean;
   createdAt: string;
 };
 

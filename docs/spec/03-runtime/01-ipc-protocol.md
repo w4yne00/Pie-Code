@@ -623,7 +623,7 @@ type AgentStatus = {
 The Host owns the per-session prompt queue; the renderer mirrors it. A
 Send-while-running pushes through `pi-desktop/agent/queue/push` and the
 headless Agent Host module admits, orders, and drains the durable entries
-(`turn_queue`, schema v18). Every change is fanned out as
+(`turn_queue`, schema v36). Every change is fanned out as
 `pi-desktop/agent/event/queueChanged`.
 
 ```ts
@@ -641,11 +641,12 @@ type QueuedTurnSummary = {
   attachments?: AgentPromptAttachment[];
   position: number;   // 1-based queue position
   priority?: number;  // set only for a promoted entry; the click order
+  deliveryUncertain?: boolean; // restored promoted delivery awaiting confirmation
   createdAt: string;
 };
 
 // pi-desktop/agent/queue/push       -> QueuedTurnSummary
-// pi-desktop/agent/queue/list       -> { entries: QueuedTurnSummary[] }
+// pi-desktop/agent/queue/list       -> { entries: QueuedTurnSummary[] } (sessionId, attach?)
 // pi-desktop/agent/queue/remove     -> { ok: true }   (turnId)
 // pi-desktop/agent/queue/prioritize -> { ok: true }   (turnId; "send now")
 // pi-desktop/agent/queue/reorder    -> { moved: boolean } (turnId, direction)
@@ -664,27 +665,54 @@ preserves the existing text and adds the attachment as a separate chip.
 `position`. `prioritize` appends an entry to the end of that priority block
 and attempts steering delivery into the active runtime turn, refuses an entry
 that already carries a priority with `CONFLICT`, and refuses a turn that is no
-longer queued. Delivery runs outside the session admission lock, reserves only
-the input being delivered, and never requests stop or abort. A queued input
+longer queued. Reserving the input and recording its steering attempt happen
+under session admission; the steering RPC itself runs outside that lock and
+never requests stop or abort. A queued input
 with a different effective permission mode stays queued so its own grants are
 preserved. Immediate promotion delivers only the paired caller's own input;
 other principals retain the existing turn-boundary delivery and queue policy.
+Promoted collaboration receipts (`sessionMessageId`) and Goal starts never
+steer; they keep their priority order and run at the next boundary.
 `reorder` swaps one non-promoted entry with its adjacent
 non-promoted neighbour and reports `moved: false` for a promoted entry, a
 missing entry, or a block/queue edge; a promoted entry is never a neighbour.
 `remove` cancels an entry that has not started. A restored queue stays held
-until the desktop attaches as the owner, so a reboot never starts work
-unattended.
+until a controller attaches, so a reboot never starts work unattended. The
+local Desktop attaches the active chat session when it refreshes the queue
+(`attach: true`); a pending transcript append leaves the restored row held
+until the append settles.
 
 The promoted block is delivered as adjacent messages rather than as separate
 turns: promoted entries join the active turn through the steering channel
 when it accepts input. With no active turn, the first promoted entry starts
 the turn and every later promoted entry is injected into that same turn
 (`pi-desktop/agent/steer` with the running turn's id), so the transcript shows
-the user rows in click order within one turn. An injected entry
-leaves the queue and its own turn is canceled because it never runs on its own.
-An entry the runtime refuses to accept stays queued and leaves at the next
-boundary as its own turn.
+the user rows in click order within one turn. Promotion mints a steering
+message id stored in `turn_queue.steering_message_id` (host-core mints it;
+an in-memory store used by isolated hosts falls back to a fresh UUID)
+independent of both the queue row id and the client-chosen message id. Main
+verifies that id is a UUID and absent from the transcript and persistence
+outbox before steering. The Host emits `user_message_persisted` and consumes
+the row only after its transcript append lands; a promoted row stays queued
+until then, so a crash before persistence cannot lose the input. A duplicate id
+or remapped receipt does not confirm the delivery and keeps the row uncertain
+for reconciliation. The Host records when a promoted row actually enters
+steering (`turn_queue.steer_attempted`). Rows that only waited for a turn
+boundary restore as ordinary promoted entries, and a refused steering attempt
+clears that marker so the row runs at the next boundary. On controller attach,
+a pending Desktop append keeps the restored row held until the outbox
+resolves; reconciliation checks the exact message id through
+`session.containsMessage`. A pre-v36 promoted row without an attempt marker
+has no minted identity and restores held as uncertain for manual confirmation.
+A restored row whose steering attempt has no matching transcript id stays held
+with `deliveryUncertain: true`, shows "Check before resending"
+(`chat.sendNowUncertain`), and remains removable. Queue moves reconcile before
+releasing a restored queue, so Send now and reordering cannot bypass a pending
+append; removing the last uncertain row reconciles again before resuming. If
+transcript persistence fails after steering is accepted, the row stays held
+for manual recovery. Immediate steering remains unchanged: Send now cancels
+local foreground shell/read calls and wakes an active `TaskWait` at once,
+without an added send delay.
 
 The queue's delivery contract is frozen by ADR 0265. A turn's own settlement is
 authoritative for the queue: the terminal event can be dropped (a terminal event

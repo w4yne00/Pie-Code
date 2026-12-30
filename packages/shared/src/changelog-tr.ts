@@ -7,6 +7,7 @@ export const trEntries: ChangelogEntry[] = [
       "Güncelleme, yüklediğiniz eklentileri korur. Bir sonraki başlatmada yerleşik sürüme geçmeyi seçebilirsiniz. Dosya yöneticisi yeni dosya okuma ve dış bağlantı açma izinlerini ayrı ayrı ister.",
       "Yeni oturumlarda arka plan görevlerinin çıktıları dahil dosya sürümlerini istek bazında önizleyip kaydedin.",
       "Geçmişi temizlemeden önce kullanılan alanı inceleyin. Asıl dosyalar ve dışa aktarılan kopyalar korunur.",
+      "Kuyruktaki iletiler oturum değişimlerinde ve yeniden başlatmalarda korunur; Şimdi gönder, yanıt güvenle kaydedilene kadar satırı tutar; anında gönderim ve yanıt sürümleri korunur.",
     ],
   },
   {

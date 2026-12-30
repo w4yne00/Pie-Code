@@ -440,3 +440,4 @@ git history.
 | file-manager-positions | [Positioned references in Pie Code File Manager](file-manager-positions.md) | Accepted |
 
 | bounded-session-context-restoration | [Bounded session context restoration](bounded-session-context-restoration.md) | Accepted |
+| turn-queue-promoted-delivery | [Preserve promoted queue delivery until its transcript append persists](turn-queue-promoted-delivery.md) | Accepted (Pie Code #134; amends ADR 0213 and ADR 0265) |

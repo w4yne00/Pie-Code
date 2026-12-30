@@ -7,15 +7,23 @@ import type {
   RacpSessionStatus,
   RacpTurn,
 } from "@pi-desktop/shared";
+import type { Principal } from "./ports.js";
 
 export type TurnRecord = RacpTurn & {
   /** A queued input consumed by another turn cannot be canceled retroactively. */
   deliveredIntoTurnId?: string;
-  /** Only this input is reserved while runtime delivery is in flight. */
+  /** This input is being delivered or awaits its durable transcript acknowledgement. */
   deliveryPending?: boolean;
+  /** Runtime accepted promoted input; queue removal awaits transcript durability. */
+  deliveryObserved?: boolean;
+  /** Target turn has ended the user message; persistence acknowledgement may follow. */
+  deliveryFinished?: boolean;
+  deliveryTurnId?: string;
   /** The runtime's own turn id when it differs from the RACP id (queued turns). */
   runtimeTurnId?: string;
   principalSubject?: string;
+  /** Caller allowed to deliver this promoted input into the active turn. */
+  priorityPrincipal?: Pick<Principal, "subject" | "pairedDevice">;
 };
 
 /** What the Agent Host keeps in memory for one session it has seen. */

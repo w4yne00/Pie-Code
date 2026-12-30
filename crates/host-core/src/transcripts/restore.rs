@@ -85,6 +85,20 @@ pub(crate) fn history_page(
     })
 }
 
+pub(crate) fn contains_message(
+    data_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+) -> Result<bool> {
+    layout::with_layout_recovery(data_dir, session_id, |layout| {
+        Ok(layout
+            .message_ids
+            .iter()
+            .flatten()
+            .any(|id| id == message_id))
+    })
+}
+
 pub(super) fn check_generation(
     reader: &File,
     path: &Path,
@@ -233,5 +247,36 @@ mod tests {
         write_transcript(dir.path(), "s1", date, &latest.messages[..2]).unwrap();
         let after_rewrite = history_page(dir.path(), "s1", Some("C"), 1).unwrap();
         assert_eq!(after_rewrite.messages[0].id, "B");
+    }
+
+    #[test]
+    fn contains_message_finds_ids_outside_the_history_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let date = "2026-07-26T00:00:00Z";
+        for id in ["accepted-steering", "later"] {
+            append_message(
+                dir.path(),
+                "s1",
+                date,
+                &MessageRecord {
+                    id: id.into(),
+                    role: "user".into(),
+                    tool_name: None,
+                    is_error: false,
+                    blocks: json!([{ "type": "text", "text": id }]),
+                    meta: None,
+                    created_at: date.into(),
+                },
+            )
+            .unwrap();
+        }
+
+        assert!(!history_page(dir.path(), "s1", None, 1)
+            .unwrap()
+            .messages
+            .iter()
+            .any(|message| message.id == "accepted-steering"));
+        assert!(contains_message(dir.path(), "s1", "accepted-steering").unwrap());
+        assert!(!contains_message(dir.path(), "s1", "missing").unwrap());
     }
 }

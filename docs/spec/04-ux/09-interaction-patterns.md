@@ -1025,7 +1025,9 @@ may be retained while exactly one workspace supplies the visible shell context.
   The turn waits for tool settlement before delivering the input.
   An idle Send now dispatches immediately. Refused input or an input admitted
   under a different permission mode stays queued for the next turn. Promoted
-  rows retain Remove until delivery and show Waiting to send. Removal
+  rows retain Remove until persistence confirms delivery and show Waiting to
+  send. A restored promoted row without a matching transcript id stays held
+  and shows Check before resending (`chat.sendNowUncertain`). Removal
   waits for Host acknowledgement; if delivery wins the race, report that the
   message has already started and direct the user to Stop. With the composer
   empty, the steering shortcut in §3.5 promotes the first waiting row the same
@@ -1035,7 +1037,9 @@ may be retained while exactly one workspace supplies the visible shell context.
   persistence releases the session; finalization must wake the queue again
   after releasing ownership. No additional send or session switch is required.
 - Abort remains immediate and never clears the queue. Queued prompts survive
-  application restart and remain held until a controller attaches (ADR 0213).
+  application restart and remain held until a controller attaches (ADR 0213);
+  the local Desktop attaches the visible chat's queue when it refreshes and
+  reconciles pending or unconfirmed promoted deliveries before releasing it.
   Finalization during application shutdown must not start another queued turn.
 
 ### 3.5 Steer the current turn

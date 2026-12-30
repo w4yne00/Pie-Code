@@ -89,6 +89,63 @@ for (const delegate of [false, true]) {
 }
 
 
+describe("steering delivery persistence", () => {
+  const steering: UiMessage = {
+    id: "steer-1", role: "user", content: "send now", status: "complete",
+    createdAt: "2026-12-30T00:00:00Z", steering: true,
+  };
+
+  it("emits user_message_persisted only after the steering append lands", async () => {
+    const gate = Promise.withResolvers<{ insertedUserMessageId?: string }>();
+    const confirmed: Array<[string, string, boolean]> = [];
+    const emitted: AgentEventEnvelope[] = [];
+    const pipeline = new TurnEventPipeline({
+      getHost: () => ({
+        async call<T>(): Promise<T> {
+          return (await gate.promise) as T;
+        },
+      }),
+      ownership: { activeTurnId: () => "turn-1", isStaleTerminalEvent: () => false, finishTurn: async () => undefined },
+      emit: (event) => emitted.push(event),
+      steeringPersistence: (sessionId, messageId, persisted) => confirmed.push([sessionId, messageId, persisted]),
+      log: () => undefined,
+    });
+    pipeline.handle({ sessionId: "s", turnId: "turn-1", ts: 1, event: { type: "message_end", message: steering } });
+    await nextTurn();
+    expect(emitted.some((event) => event.event.type === "user_message_persisted")).toBe(false);
+    expect(confirmed).toEqual([]);
+
+    gate.resolve({ insertedUserMessageId: steering.id });
+    await nextTurn();
+    await nextTurn();
+    expect(confirmed).toEqual([["s", steering.id, true]]);
+    expect(emitted.some((event) => event.event.type === "user_message_persisted")).toBe(true);
+    await pipeline.dispose();
+  });
+
+  it("reports failure without a delivery acknowledgement when the append did not insert its id", async () => {
+    const confirmed: Array<[string, string, boolean]> = [];
+    const emitted: AgentEventEnvelope[] = [];
+    const pipeline = new TurnEventPipeline({
+      getHost: () => ({
+        async call<T>(): Promise<T> {
+          return { insertedUserMessageId: "remapped" } as T;
+        },
+      }),
+      ownership: { activeTurnId: () => "turn-1", isStaleTerminalEvent: () => false, finishTurn: async () => undefined },
+      emit: (event) => emitted.push(event),
+      steeringPersistence: (sessionId, messageId, persisted) => confirmed.push([sessionId, messageId, persisted]),
+      log: () => undefined,
+    });
+    pipeline.handle({ sessionId: "s", turnId: "turn-1", ts: 1, event: { type: "message_end", message: steering } });
+    await nextTurn();
+    await nextTurn();
+    expect(confirmed).toEqual([["s", steering.id, false]]);
+    expect(emitted.some((event) => event.event.type === "user_message_persisted")).toBe(false);
+    await pipeline.dispose();
+  });
+});
+
 describe("usage ledger ingress", () => {
   it("unions child reports and parent aggregates, replays idempotently, and isolates late turns", async () => {
     const writes: Array<{ method: string; params: unknown }> = [];

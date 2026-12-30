@@ -48,6 +48,7 @@ export type TurnEventPipelineOptions = {
   ownership: TurnOwnership;
   /** Fan-out of every live event, after the stale-terminal guard. */
   emit: (envelope: AgentEventEnvelope) => void;
+  steeringPersistence?: (sessionId: string, messageId: string, persisted: boolean) => void;
   log: TurnEventLogger;
   now?: () => number;
   checkpointIntervalMs?: number;
@@ -141,6 +142,10 @@ export class TurnEventPipeline {
 
   pendingWrites(): number {
     return this.persistence.size();
+  }
+
+  hasPendingMessage(sessionId: string, messageId: string): boolean {
+    return this.persistence.hasPendingMessage(sessionId, messageId);
   }
 
   async dispose(): Promise<void> {
@@ -291,7 +296,21 @@ export class TurnEventPipeline {
       if (preceding) this.steeringReplies.add(preceding.id);
       for (const row of [preceding, message]) {
         if (!row) continue;
-        void this.persistence.append({ sessionId, message: row, turnId: envelope.turnId ?? turnId });
+        const steering = row === message && message.steering === true;
+        const append = this.persistence.append(
+          { sessionId, message: row, turnId: envelope.turnId ?? turnId },
+          steering ? { duplicateIsSuccess: false } : undefined,
+        );
+        if (steering) {
+          void append.then((persisted) => {
+            this.options.steeringPersistence?.(sessionId, message.id, persisted);
+            if (!persisted) return;
+            this.options.emit({
+              ...envelope,
+              event: { type: "user_message_persisted", optimisticMessageId: message.id, message },
+            });
+          });
+        }
       }
       return;
     }
