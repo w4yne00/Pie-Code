@@ -2680,7 +2680,7 @@ These installed checks remain pending for #118.
 ## Trusted extension scenarios (R7 v1)
 
 The following scenarios are the acceptance targets of D387 / ADR 0214 and
-`07-plugins/16-trusted-extensions.md`. The headless runner generates its six
+`07-plugins/16-trusted-extensions.md`. The headless runner generates its seven
 plugin-form fixtures in an isolated temporary directory at runtime.
 
 ## E2E-241: Discovery lists trusted extensions and enablement is explicit
@@ -3494,12 +3494,15 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   model has `thinkingLevels: ["off", "low", "high"]` and
   `defaultThinkingLevel: "high"`. Its `onProviderOAuth` callback uses only a
   local OAuth fixture and host-rendered `pi.providers.oauth` interactions.
+  Use the product's `desktopFeatures.onlineServices` setting for steps 5–7.
 - **Steps**: 1) Enable the plugin and open Settings → Providers. 2) Inspect
   the model binding and Composer thinking selector, then select the row as the
   session model and run a turn. 3) Change the session thinking level and run a
   second turn. 4) Try to edit the provider, then delete it, through the user
-  path. 5) Open Vendor accounts, sign in to the plugin OAuth provider using its
-  host-rendered prompt/device-code step, then select that provider and run a
+  path. Offline, replace the login actions in steps 5–7 with opening Add
+  provider and invoking OAuth start and response with fixture identifiers.
+  5) With online services enabled, open Vendor accounts, sign in to the plugin
+  OAuth provider using its host-rendered prompt/device-code step, then select it and run a
   turn. 6) Expire the fixture access token and run another turn to exercise the
   plugin refresh callback. 7) Cancel a second login and confirm the callback's
   abort signal fires; sign out and then disable/re-enable the plugin. 8)
@@ -3517,7 +3520,9 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   starts the session at `high`; the turn uses that choice. Step 3 persists and
   uses the changed session level without changing the provider declaration.
   Step 4 refuses both actions with an error whose message begins
-  `PROVIDER_OWNED_BY_PLUGIN` and leaves the row unchanged. Step 5 completes
+  `PROVIDER_OWNED_BY_PLUGIN` and leaves the row unchanged. Offline, the custom
+  endpoint remains available without sign-in options or an OAuth dialog.
+  Both OAuth invocations return `PERMISSION_DENIED`. Online, step 5 completes
   login through the native OAuth dialog and stores one encrypted credential
   under `secret:provider:<plugin-row-id>:oauth`; the renderer sees only status
   and the non-secret account label. Step 6 invokes the refresh callback with
@@ -3539,11 +3544,11 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Acceptance**: B (model config), E (tools & permissions), F (persistence),
   G (plugins), Security, Quality
 - **Milestone**: Post-MVP (R7 v1)
-- **Status**: Runs in the Linux CI integration candidate through
-  `pnpm test:e2e:trusted-extensions` under Xvfb, using local
-  synthetic OAuth credentials: the API-key and OAuth declared rows, permission
-  projection, Settings sign-in picker, Host-rendered device-code and secret
-  prompt, encrypted-credential handoff, refresh, model request auth,
+- **Status**: Partially automated. `pnpm test:e2e:trusted-extensions` checks
+  the declared rows and permission projection in both editions. The offline
+  picker and IPC checks await candidate validation. The online journey uses
+  synthetic OAuth credentials. The Settings sign-in picker, Host-rendered
+  device-code and secret prompt, encrypted-credential handoff, refresh, model request auth,
   cancellation, and sign-out are exercised through the real Electron renderer
   and plugin process. Ownership refusal, disable/enable, cleanup, and malformed
   manifest cases remain covered by host-core checks. No live identity provider

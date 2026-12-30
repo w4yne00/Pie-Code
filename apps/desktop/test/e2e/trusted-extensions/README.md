@@ -15,7 +15,7 @@ optional `PI_DESKTOP_HOST_BIN` environment variable selects a host binary.
 Use `E2E_KEEP_ARTIFACTS=1` to retain the generated run directory for debugging;
 use `DEBUG_E2E=1` to stream child-process output.
 
-The seed creates six plugin-form fixtures in an isolated temporary directory;
+The seed creates seven plugin-form fixtures in an isolated temporary directory;
 it does not read or write the user's `~/.pi` profile. The driver prints one
 `PASS` / `FAIL` line per assertion and a `SUMMARY` before the runner reports
 its final exit status.
@@ -34,10 +34,13 @@ What the automated run proves:
   `sendUserMessage` through the Host-owned queue (E2E-243);
 - a throwing module and unsupported terminal-UI imports degrading to
   diagnostics while the remaining extensions continue to run (E2E-244).
-- plugin-declared OAuth permission projection, the real Settings sign-in picker
-  and Host-rendered device-code/secret prompt, provider-scoped refresh, model
-  request auth, cancellation, and sign-out against a local fixture (E2E-PLUGIN
-  declared-provider scenario).
+- plugin-declared OAuth permission projection and provider ownership in both
+  editions. With `desktopFeatures.onlineServices` enabled, the driver checks
+  the Settings sign-in picker, Host-rendered device-code/secret prompt,
+  provider-scoped refresh, model request auth, cancellation and sign-out.
+  Offline, the custom endpoint picker must open without sign-in options and
+  the Host must deny both OAuth start and response with `PERMISSION_DENIED`.
+  Both editions continue through the command, queue and model transport checks.
 
 The native picker/import journey and explicit enable/disable UI flow in
 E2E-241 are not faked by this headless driver. The 30-second stalled-handler
