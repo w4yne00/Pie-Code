@@ -140,6 +140,34 @@ old read. The caller receives history while the session cache keeps the newer
 snapshot. Coverage: `full-transcript-refresh-race.test.mjs` plus existing
 session-runtime update regressions. No provider execution is required.
 
+### E2E-SESSION-retained-performance: Long session resource use (#132)
+
+- **Preconditions**: Use the same Kylin V10 SP1 (2403) ARM64 machine, display,
+  long-session fixture, scroll trace and idle interval on Pie 0.25.0 and the
+  candidate. Record package hashes, fixture ID, repetitions and measurement tools.
+- **Steps**: Open a finished process and a nested group, expand a command with
+  a long multiline Unicode argument, copy it, fold the process and reopen it.
+  Manually collapse the process, scroll away and search for its commentary.
+  Verify the first hit opens, scrolls into view and highlights the commentary.
+  Collapse the hit with find still open, evict the pane and remount the
+  same session. Enter the same term in one edit. Verify the first hit again
+  expands, scrolls into view and highlights. Collapse it while the query
+  remains active, then request the hit again with Enter.
+  Close find, check that the process stays open, then collapse it again.
+  Scroll to an older answer, switch to another session
+  and back, then close global search and update recent sessions while idle.
+  Reopen search and check the query. Reconstruct a running Task followed by
+  a system notice, then repeat with a completed TaskWait before the notice.
+- **Expected**: Explicit choices, complete copied text, search reveal and the
+  reading offset survive. The running Task card remains active after
+  reconstruction and the completed process folds by default.
+  Hints stay bounded and Unicode remains intact.
+  Folded rows and hidden offscreen prose release their renderers. Closed search
+  performs no list projection or delayed query. Compare peak process-tree memory,
+  idle CPU, scroll input-to-paint and switch-to-visible latency. Record regressions
+  and investigate before release. Missing hardware or baseline leaves this untested.
+- **Specs linked**: [Components](../../04-ux/08-component-spec.md).
+
 ### E2E-SESSION-idle-transcript-budget: Reclaim durable idle snapshots
 
 - **Preconditions**: Six local sessions have 100 replies of 32 KiB each. The

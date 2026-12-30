@@ -20,9 +20,8 @@ import { DisclosureCollapseRail } from "./shared";
 import {
   disclosureKey,
   useAutomaticDisclosure,
-  type DisclosureScopeValue,
+  DisclosureScope,
 } from "./disclosure";
-import { ScopeContext } from "./disclosure-scope";
 
 /**
  * Live stages that rate their own wording.
@@ -101,10 +100,6 @@ export function TurnProcess({
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [isActive]);
-  const scope = useMemo<DisclosureScopeValue>(
-    () => ({ claim: disclosure.claim, reveal: disclosure.reveal, visible: disclosure.open }),
-    [disclosure.claim, disclosure.open, disclosure.reveal],
-  );
   // With nothing to reveal there is no disclosure - but the rows still have to
   // render. Hidden reasoning superseded by a separate answer is exactly this
   // case: the reader gets the answer, and the process does not exist.
@@ -179,7 +174,7 @@ export function TurnProcess({
         {...disclosure.bodyEvents}
       >
         <DisclosureCollapseRail label={t("chat.collapseTurnProcess")} onCollapse={disclosure.collapse} />
-        <ScopeContext.Provider value={scope}>{children}</ScopeContext.Provider>
+        <DisclosureScope disclosure={disclosure}>{children}</DisclosureScope>
       </div>
     </section>
   );

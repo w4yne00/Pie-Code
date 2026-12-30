@@ -17,7 +17,9 @@ import { flushSync } from "react-dom";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@pi-desktop/i18n";
+import { SearchDialog } from "./src/components/SearchDialog";
 import { SessionPane } from "./src/components/SessionPane";
+import { TRANSCRIPT_SETTLE_STABLE_FRAMES } from "./src/lib/transcript-settle";
 import { installAppShortcuts } from "./src/features/app/app-shortcuts";
 import { useAppStore } from "./src/stores/app-store";
 import "./src/styles/tokens.css";
@@ -247,7 +249,7 @@ async function probeLongConversation() {
 
 async function probeFoldedProcess() {
   const commentary = "折叠过程里的中文提示 checker";
-  const answer = "Folded answer English.";
+  const answer = "Folded answer English." + " More detail.".repeat(650);
   const signature = (phase) => JSON.stringify({ v: 1, id: "msg_" + phase, phase });
   const messages = [
     { id: "folded-user", role: "user", content: "请检查折叠内容", createdAt: at(0) },
@@ -281,20 +283,59 @@ async function probeFoldedProcess() {
   check(header().getAttribute("aria-expanded") === "false", "settled process started open");
   const commentaryBubble = () =>
     document.querySelector('[data-message-id="folded-assistant:commentary:0"]');
-  check(commentaryBubble(), "folded commentary anchor missing");
-  check(commentaryBubble().closest("[hidden]"), "commentary was not folded before search");
-  press("f", { metaKey: true });
-  type("折叠过程");
-  await until(
-    () => header()?.getAttribute("aria-expanded") === "true" && highlight() === "折叠过程",
-    "folded Chinese hit did not expand/highlight: " + header()?.getAttribute("aria-expanded") + "/" + highlight(),
-  );
-  const foldedRange = highlightRanges()[0];
-  check(foldedRange && foldedRange.startContainer.parentElement?.closest(
-    '[data-message-id="folded-assistant:commentary:0"]'),
-    "folded hit did not highlight its commentary part");
-  check(document.querySelector(".transcript-search-target")?.contains(commentaryBubble()),
-    "folded target is outside the process row");
+  const folded = () => header()?.getAttribute("aria-expanded") === "false" &&
+    document.getElementById(header().getAttribute("aria-controls"))?.hidden && !commentaryBubble();
+  check(folded(), "settled process retained its folded commentary");
+  flushSync(() => header().click());
+  await until(() => commentaryBubble() && !commentaryBubble().closest("[hidden]"),
+    "manual expansion did not restore commentary");
+  flushSync(() => header().click());
+  await until(folded, "manual collapse did not release commentary");
+  async function findCommentary() {
+    const thread = document.querySelector(".thread-scroll");
+    thread.scrollTop = thread.scrollHeight;
+    await until(() => header().getBoundingClientRect().bottom < thread.getBoundingClientRect().top,
+      "folded process did not start outside the viewport");
+    document.querySelector("textarea").focus({ preventScroll: true });
+    press("f", { metaKey: true });
+    await until(() => field() && !field().value, "expected a fresh find field");
+    type("折叠过程");
+    await until(
+      () => header()?.getAttribute("aria-expanded") === "true" && highlight() === "折叠过程",
+      "folded Chinese hit did not expand/highlight: " + header()?.getAttribute("aria-expanded") + "/" + highlight(),
+    );
+    const foldedRange = highlightRanges()[0];
+    check(foldedRange && foldedRange.startContainer.parentElement?.closest(
+      '[data-message-id="folded-assistant:commentary:0"]'),
+      "folded hit did not highlight its commentary part");
+    check(document.querySelector(".transcript-search-target")?.contains(commentaryBubble()),
+      "folded target is outside the process row");
+    await until(() => {
+      const rect = highlightRanges()[0]?.getBoundingClientRect();
+      const viewport = thread.getBoundingClientRect();
+      return rect && rect.height > 0 && rect.top >= viewport.top && rect.bottom <= viewport.bottom;
+    }, "first search did not scroll the folded match into view");
+  }
+  async function collapseCurrentHit() {
+    flushSync(() => header().click());
+    await until(folded, "manual collapse lost to the current search request");
+    check(field()?.value === "折叠过程", "collapse dismissed or changed the current search");
+  }
+
+  await findCommentary();
+  await collapseCurrentHit();
+  // Evict the actual pane while keeping its session and disclosure choices.
+  const previousPane = header().closest("[data-session-pane]");
+  render([], null);
+  check(!previousPane.isConnected && !field() && !highlight(), "old pane or search survived eviction");
+  render(["folded"], "folded");
+  await until(folded, "remounted process did not preserve the manual collapse");
+  await findCommentary();
+  await collapseCurrentHit();
+  field().focus();
+  press("Enter");
+  await until(() => commentaryBubble() && highlight() === "折叠过程",
+    "a fresh navigation request did not reopen the manually collapsed hit");
   type("Folded answer");
   await until(() => highlight() === "Folded answer", "reply hit did not highlight: " + highlight());
   const replyRange = highlightRanges()[0];
@@ -304,6 +345,10 @@ async function probeFoldedProcess() {
   press("Escape");
   await until(() => !field() && !highlight(), "Escape did not close folded find");
   check(active() === composer, "folded close did not restore composer focus");
+  check(commentaryBubble() && header().getAttribute("aria-expanded") === "true",
+    "closing find discarded the revealed process");
+  flushSync(() => header().click());
+  await until(folded, "revealed process could not be collapsed again");
 }
 
 async function probeSessionIsolation() {
@@ -499,6 +544,125 @@ async function probeGlobalFocus() {
   await until(() => highlight() === "row 0", "new global request was suppressed");
 }
 
+async function probeRetainedProse() {
+  const history = Array.from({ length: 32 }, (_, i) => ({
+    id: "history-" + i, role: i % 2 ? "assistant" : "user",
+    content: "History row " + i + " with plain text.", createdAt: at(i),
+  }));
+  const panes = ["history", "other"];
+  const show = (id) => {
+    useAppStore.setState({
+      ...baseState, activeSessionId: id, retainedSessionIds: panes,
+      retainedTranscripts: { history, other: [] }, messages: id === "history" ? history : [],
+    });
+    render(panes, id);
+  };
+  show("history");
+  const thread = document.querySelector('[data-session-pane="history"] .thread-scroll');
+  const above = () => [...thread.querySelectorAll('[data-transcript-content="mounted"]')]
+    .find((row) => {
+      const distance = thread.getBoundingClientRect().top - row.getBoundingClientRect().bottom;
+      return distance > 0 && distance < thread.clientHeight && row.offsetHeight > 0;
+    });
+  await until(above, "no measured overscan row");
+  await frames(3);
+  // During cold hydration the pinned bottom can move as Chromium replaces
+  // intrinsic row estimates. Exercise that early switch as well as stable
+  // absolute offsets, including a reader who has scrolled away from the tail.
+  const bottomGap = () => thread.scrollHeight - thread.clientHeight - thread.scrollTop;
+  async function switchBack() {
+    const row = above();
+    check(row && row.textContent, "missing offscreen text before switching");
+    const text = row.textContent;
+    const height = row.offsetHeight;
+    const offset = thread.scrollTop;
+    show("other");
+    await until(() => row.isConnected && row.dataset.transcriptContent === "placeholder",
+      "hidden pane retained offscreen prose");
+    check(!row.textContent && row.offsetHeight === height, "hidden placeholder changed height");
+    show("history");
+    check(Math.abs(thread.scrollTop - offset) < 2, "returning moved the reading position before paint");
+    await until(() => row.isConnected && row.dataset.transcriptContent === "mounted" &&
+      row.textContent === text, "returning did not restore the measured prose");
+  }
+  check(Math.abs(bottomGap()) < 2, "initial transcript was not pinned");
+  await switchBack();
+  check(Math.abs(bottomGap()) < 2, "early switch lost the pinned bottom");
+
+  async function settle() {
+    let previous;
+    let stable = 0;
+    await until(() => {
+      const geometry = [thread.scrollHeight, thread.clientHeight, thread.scrollTop].join("/");
+      stable = geometry === previous ? stable + 1 : 0;
+      previous = geometry;
+      return stable >= TRANSCRIPT_SETTLE_STABLE_FRAMES && above();
+    }, "retained transcript did not reach a stable reading position");
+  }
+  async function checkOffset() {
+    await settle();
+    const offset = thread.scrollTop;
+    await switchBack();
+    check(Math.abs(thread.scrollTop - offset) < 2, "returning moved the reading position");
+    await settle();
+    check(Math.abs(thread.scrollTop - offset) < 2, "restored reading position drifted");
+  }
+  await checkOffset();
+  flushSync(() => {
+    thread.dispatchEvent(new WheelEvent("wheel", { deltaY: -240, bubbles: true }));
+    thread.scrollTop -= 240;
+    thread.dispatchEvent(new Event("scroll"));
+  });
+  await until(() => bottomGap() > 200 && thread.closest(".thread-wrap").querySelector(".jump-latest-btn"),
+    "did not scroll away from the tail");
+  await checkOffset();
+  check(bottomGap() > 200, "returning unexpectedly followed the tail");
+}
+
+async function probeClosedSearch() {
+  flushSync(() => root.render(null));
+  const refreshSessions = useAppStore.getState().refreshSessions;
+  useAppStore.setState({ ...baseState, refreshSessions: async () => {} });
+  const input = () => document.querySelector(".search-input");
+  const show = (open) => root.render(<SearchDialog open={open} onClose={() => show(false)} />);
+  const schedule = window.setTimeout;
+  const cancel = window.clearTimeout;
+  const pending = new Set();
+  // Hold both debounces until close, without relying on elapsed wall time.
+  let nextId = 0;
+  window.setTimeout = () => {
+    const id = --nextId;
+    pending.add(id);
+    return id;
+  };
+  window.clearTimeout = (id) => { if (!pending.delete(id)) cancel(id); };
+  try {
+    flushSync(() => show(true));
+    flushSync(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input(), "retained");
+      input().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    check(pending.size >= 2, "search debounces never started");
+    press("Escape");
+    await until(() => !input() && !pending.size, "closed search kept pending work");
+    let reads = 0;
+    const state = useAppStore.getState();
+    const sessions = [];
+    flushSync(() => useAppStore.setState({
+      ...state, get sessions() { reads++; return sessions; },
+    }, true));
+    check(reads === 0, "closed search still read session updates");
+    flushSync(() => show(true));
+    check(reads > 0 && input()?.value === "retained", "search did not resume with its query");
+    press("Escape");
+    await until(() => !input() && !pending.size, "reopened search leaked pending work");
+  } finally {
+    window.setTimeout = schedule;
+    window.clearTimeout = cancel;
+    useAppStore.setState({ sessions: [], refreshSessions });
+  }
+}
+
 window.chatFindProbe = async () => {
   await probeGlobalFocus();
   removeShortcuts();
@@ -507,6 +671,8 @@ window.chatFindProbe = async () => {
   await probeFoldedProcess();
   await probeSessionIsolation();
   await probePaging();
+  await probeRetainedProse();
+  await probeClosedSearch();
   removeShortcuts();
   flushSync(() => root.unmount());
   return { passed: true };

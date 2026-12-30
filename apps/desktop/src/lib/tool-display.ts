@@ -39,10 +39,24 @@ const SUMMARY_KEYS: Record<ToolAction, string[]> = {
   ],
 };
 function compact(value: string, limit = 220) {
-  const singleLine = value.replace(/\s+/g, " ").trim();
-  return singleLine.length > limit
-    ? `${singleLine.slice(0, Math.max(0, limit - 1)).trimEnd()}…`
-    : singleLine;
+  if (value.length <= limit) return value.replace(/\s+/g, " ").trim();
+  // Stop as soon as truncation is certain, even for a single huge token.
+  let line = "";
+  let space = false;
+  for (const character of value) {
+    if (/\s/.test(character)) {
+      space = line.length > 0;
+      continue;
+    }
+    if (space) line += " ";
+    space = false;
+    line += character;
+    if (line.length > limit) {
+      const prefix = line.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "");
+      return `${prefix.trimEnd()}…`;
+    }
+  }
+  return line;
 }
 
 export function formatToolValue(value: unknown): string {

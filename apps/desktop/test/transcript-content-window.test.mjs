@@ -47,6 +47,18 @@ test("streaming, focused, selected, and navigation-owned content stays mounted",
   assert.equal(shouldMountTranscriptContent(sample({ protected: true })), true);
 });
 
+test("hiding a retained pane releases measured prose and returning restores visible rows", () => {
+  const row = sample({ top: 900, bottom: 1100 });
+  assert.equal(shouldMountTranscriptContent(row), true);
+  const hidden = { ...row, paneHidden: true };
+  assert.equal(shouldMountTranscriptContent(hidden), false);
+  assert.equal(shouldMountTranscriptContent({ ...hidden, top: 10, bottom: 210 }), true);
+  assert.equal(shouldMountTranscriptContent({ ...hidden, top: -100, bottom: 210 }), true);
+  assert.equal(shouldMountTranscriptContent({ ...hidden, protected: true }), true);
+  assert.equal(shouldMountTranscriptContent({ ...hidden, measuredHeight: null }), true);
+  assert.equal(shouldMountTranscriptContent({ ...row, mounted: false }), true);
+});
+
 test("a hidden retained pane does not evict its existing contents", () => {
   assert.equal(shouldMountTranscriptContent(sample({ viewportHeight: 0 })), true);
   assert.equal(shouldMountTranscriptContent(sample({ viewportHeight: 0, mounted: false })), false);

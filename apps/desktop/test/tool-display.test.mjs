@@ -11,6 +11,14 @@ import {
   isDelegationStartTool,
 } from "../src/lib/tool-display.ts";
 
+test("long command previews preserve Unicode boundaries and the full copy value", () => {
+  const command = "  " + "a".repeat(218) + "🚀" + "  tail\n".repeat(100000);
+  assert.equal(getToolSummary("Bash", { command }), "a".repeat(218) + "…");
+  assert.equal(getToolSummaryValue("Bash", { command }), command);
+  assert.equal(getToolSummary("Bash", { command: "a".repeat(218) + "🚀" }), "a".repeat(218) + "🚀");
+  assert.equal(getToolSummary("Bash", { command: "a" + " ".repeat(10000) + "b" }), "a b");
+});
+
 test("maps built-in tools to concise Codex-style actions", () => {
   assert.equal(getToolAction("Read"), "read");
   assert.equal(getToolAction("list_files"), "list");

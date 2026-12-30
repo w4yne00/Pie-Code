@@ -10,6 +10,10 @@ type FindState = { text: string; messageId?: string; requestId: number };
 
 const CHAT_FIND_EVENT = "find-in-chat";
 
+// Disclosure choices outlive pane mounts. Keep local IDs unique for the
+// renderer lifetime and separate from positive global search IDs.
+let localRequestId = 0;
+
 function blockingDialogOpen() {
   return Boolean(document.querySelector('[aria-modal="true"]:not([hidden]), dialog[open]'));
 }
@@ -37,8 +41,6 @@ export function useChatFind(
   const restore = useRef<HTMLElement | null>(null);
   const [findState, setFindState] = useState<FindState | null>(null);
   const [supersededRequest, setSupersededRequest] = useState<number>();
-  // Keep local requests distinct from positive global-search request IDs.
-  const sequence = useRef(0);
   useLayoutEffect(() => {
     const node = pane.current;
     if (!visible || !node) {
@@ -52,7 +54,7 @@ export function useChatFind(
         return;
       }
       restore.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setFindState({ text: "", requestId: --sequence.current });
+      setFindState({ text: "", requestId: --localRequestId });
     };
     node.addEventListener(CHAT_FIND_EVENT, open);
     return () => {
@@ -109,7 +111,7 @@ export function useChatFind(
   const move = (delta: number) => {
     if (!matches.length) return;
     const messageId = matches[moveConversationFindIndex(index, matches.length, delta)].id;
-    setFindState({ text: findState.text, messageId, requestId: --sequence.current });
+    setFindState({ text: findState.text, messageId, requestId: --localRequestId });
     input.current?.focus();
   };
   const bar = (
@@ -122,7 +124,7 @@ export function useChatFind(
       close={close}
       onChange={(text) => {
         setSupersededRequest(globalTarget?.requestId);
-        setFindState({ text, requestId: --sequence.current });
+        setFindState({ text, requestId: --localRequestId });
       }}
       loading={transcript.loading}
       earlier={transcript.hasMoreBefore ? loadOlder : undefined}
