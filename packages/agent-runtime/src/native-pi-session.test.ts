@@ -629,7 +629,7 @@ describe("native continuation review regressions", () => {
       await service.prompt(summary.id, "check native client identity", () => {});
       await expect.poll(() => service.detail(summary.id)?.messages.at(-1)?.content).toBe("ok");
       expect(requests).toHaveLength(1);
-      expect(requests[0].get("user-agent")).toMatch(/^pi\/1\.10\.0 /);
+      expect(requests[0].get("user-agent")).toMatch(/^pi\/1\.11\.0 /);
       expect(requests[0].get("http-referer")).toBe(attributed ? "https://pi.dev" : null);
       expect(requests[0].get("x-openrouter-title")).toBe(attributed ? "pi" : null);
       expect(requests[0].get("x-openrouter-categories")).toBe(attributed ? "cli-agent" : null);

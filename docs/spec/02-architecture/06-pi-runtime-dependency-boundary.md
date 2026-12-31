@@ -9,7 +9,7 @@ boundaries must keep that split clear as upstream packages evolve.
 ## 2. Current ownership
 
 The sidecar pins `@earendil-works/pi-agent-core`, `pi-ai`, `pi-codemode` and
-`pi-coding-agent` to 1.10.0. Desktop's `pi-ai` and `pi-mcp` and the transitive
+`pi-coding-agent` to 1.11.0. Desktop's `pi-ai` and `pi-mcp` and the transitive
 schema, telemetry and TUI packages follow the same release. The sidecar build
 checks its emitted chunks for a single Pi AI and Undici (8.12.4) instance.
 Desktop tooling may resolve other peer contexts outside those chunks.
@@ -31,7 +31,8 @@ hosted search, memory or Codemode feature is enabled by this upgrade.
   behavior, and forwarding `serviceTier` through `streamSimple` for Fast mode
   (ADR 0334), remain covered by PI-Desktop's pi-ai patch and contract tests.
 - Agent Runtime and subagents pass an explicit client identity: pi-ai keeps its
-  detailed versioned `User-Agent`, while `attribution: null` suppresses
+  detailed versioned `User-Agent`. An empty `client` omits the default client
+  suffix on first-party requests, and `attribution: null` suppresses
   pi-agent-core's default Pi attribution headers for OpenRouter, NVIDIA, and
   OpenCode requests.
 - `@earendil-works/pi-codemode` (same release) supplies only the QuickJS-WASI
@@ -56,7 +57,7 @@ hosted search, memory or Codemode feature is enabled by this upgrade.
   Other Native sessions retain the SDK identity. The Desktop-owned
   main and delegated Agent paths use the explicit identity above.
 
-The extension shim is a versioned compatibility subset, not the full 1.10.0
+The extension shim is a versioned compatibility subset, not the full 1.11.0
 coding-agent API. Its legacy `VERSION` marker remains sourced from
 `TRUSTED_EXTENSION_KERNEL_VERSION` and intentionally identifies the modeled
 0.87.1 extension surface.
