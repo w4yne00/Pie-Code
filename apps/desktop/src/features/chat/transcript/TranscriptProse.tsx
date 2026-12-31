@@ -1,8 +1,14 @@
-import { memo, useContext, useLayoutEffect, useRef, useState } from "react";
+import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "../../../components/Markdown";
 import { observeTranscriptContent } from "../../../lib/transcript-content-observer";
-import { hasStatefulTranscriptContent, shouldMountTranscriptContent } from "../../../lib/transcript-content-window";
+import {
+  type TranscriptContentGeometry,
+  hasStatefulTranscriptContent,
+  shouldMountTranscriptContent,
+} from "../../../lib/transcript-content-window";
 import { ScopeContext } from "./disclosure-scope";
+
+export const TranscriptPaneVisible = createContext(true);
 
 /** Keep the existing prose shell and message anchors while releasing its renderer. */
 export const TranscriptProse = memo(function TranscriptProse({ source, streaming }: {
@@ -12,15 +18,37 @@ export const TranscriptProse = memo(function TranscriptProse({ source, streaming
   const elementRef = useRef<HTMLDivElement>(null);
   const { visible } = useContext(ScopeContext);
   const [window, setWindow] = useState({ source, mounted: true, height: 0 });
+  const paneVisible = useContext(TranscriptPaneVisible);
+  const measurement = useRef<{ source: string; geometry: TranscriptContentGeometry } | null>(null);
+  const canWindow = useMemo(
+    () => !streaming && !hasStatefulTranscriptContent(source),
+    [source, streaming],
+  );
   const mounted = visible && (streaming || window.source !== source || window.mounted);
   const mountedRef = useRef(mounted);
   useLayoutEffect(() => { mountedRef.current = mounted; });
   useLayoutEffect(() => {
     const element = elementRef.current;
     const viewport = element?.closest<HTMLElement>(".thread-scroll");
-    if (!element || !viewport || streaming || !visible || hasStatefulTranscriptContent(source)) return;
-    let measuredHeight: number | null = null;
-    let measuredWidth: number | null = null;
+    if (!element || !viewport || !visible || !canWindow) return;
+    const last = measurement.current?.source === source ? measurement.current.geometry : null;
+    const isProtected = () => {
+      const selection = element.ownerDocument.getSelection();
+      return element.contains(element.ownerDocument.activeElement) ||
+        Boolean(selection && !selection.isCollapsed && selection.containsNode(element, true)) ||
+        Boolean(element.closest(".transcript-search-target"));
+    };
+    if (!paneVisible) {
+      // Hidden panes skip layout. Use the last visible geometry, then stop observing.
+      if (last && mountedRef.current && !shouldMountTranscriptContent({
+        ...last, paneHidden: true, protected: isProtected(),
+      })) {
+        setWindow({ source, mounted: false, height: last.measuredHeight ?? 0 });
+      }
+      return;
+    }
+    let measuredHeight = last?.measuredHeight ?? null;
+    let measuredWidth = last?.measuredWidth ?? null;
     return observeTranscriptContent(element, () => {
       if (!element.isConnected || viewport.clientHeight === 0) return;
       const rect = element.getBoundingClientRect();
@@ -29,11 +57,7 @@ export const TranscriptProse = memo(function TranscriptProse({ source, streaming
         measuredHeight = rect.height;
         measuredWidth = rect.width;
       }
-      const selection = element.ownerDocument.getSelection();
-      const protectedContent = element.contains(element.ownerDocument.activeElement) ||
-        Boolean(selection && !selection.isCollapsed && selection.containsNode(element, true)) ||
-        Boolean(element.closest(".transcript-search-target"));
-      const next = shouldMountTranscriptContent({
+      const geometry = {
         top: rect.top - viewportRect.top,
         bottom: rect.bottom - viewportRect.top,
         viewportHeight: viewport.clientHeight,
@@ -41,13 +65,15 @@ export const TranscriptProse = memo(function TranscriptProse({ source, streaming
         measuredHeight,
         measuredWidth,
         mounted: mountedRef.current,
-        protected: protectedContent,
-      });
+        protected: isProtected(),
+      };
+      measurement.current = { source, geometry };
+      const next = shouldMountTranscriptContent(geometry);
       if (next !== mountedRef.current) {
         setWindow({ source, mounted: next, height: measuredHeight ?? 0 });
       }
     });
-  }, [source, streaming, visible]);
+  }, [source, canWindow, visible, paneVisible]);
   return <div
     ref={elementRef}
     className="prose-chat"

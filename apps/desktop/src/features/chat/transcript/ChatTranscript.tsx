@@ -25,6 +25,7 @@ import {
   RunActivityIndicator,
   WorkingIndicator,
 } from "./ActivityGroup";
+import { TranscriptPaneVisible } from "./TranscriptProse";
 import { TranscriptHistory, TranscriptTail } from "./AssistantTurn";
 import { collectLiveDelegationEntries } from "../../../lib/live-delegation-entries";
 import { reuseReadonlyMap } from "../../../lib/assistant-turns";
@@ -85,7 +86,7 @@ type ChatTranscriptProps = {
 };
 
 /**
- * The transcript facade only mounts the right-click menu provider: the
+ * The facade supplies pane visibility and the right-click menu provider: the
  * scroller's own background menu has to consume that context, and a component
  * cannot read a provider it renders itself.
  */
@@ -94,7 +95,9 @@ export const ChatTranscript = memo(function ChatTranscript(
 ) {
   return (
     <TranscriptMenuProvider sessionId={props.paneVisible === false ? undefined : props.sessionId}>
-      <TranscriptBody {...props} />
+      <TranscriptPaneVisible.Provider value={props.paneVisible !== false}>
+        <TranscriptBody {...props} />
+      </TranscriptPaneVisible.Provider>
     </TranscriptMenuProvider>
   );
 });

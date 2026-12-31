@@ -8,7 +8,7 @@ import { catalogs } from "@pi-desktop/i18n";
 import { createServer } from "vite";
 import { fileURLToPath } from "node:url";
 
-test("session result rendering keeps literal snippets safe and selectable in every locale", async () => {
+test("closed search ignores session updates and open results keep literal snippets selectable", async () => {
   const server = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
     configFile: false,
@@ -18,6 +18,16 @@ test("session result rendering keeps literal snippets safe and selectable in eve
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   try {
+    const { SearchDialog } = await server.ssrLoadModule("/src/components/SearchDialog.tsx");
+    const { useAppStore } = await server.ssrLoadModule("/src/stores/app-store.ts");
+    const initial = useAppStore.getInitialState();
+    const sessions = Object.getOwnPropertyDescriptor(initial, "sessions");
+    try {
+      Object.defineProperty(initial, "sessions", { get() { throw new Error("closed search read sessions"); } });
+      assert.equal(renderToStaticMarkup(createElement(SearchDialog, { open: false, onClose() {} })), "");
+    } finally {
+      Object.defineProperty(initial, "sessions", sessions);
+    }
     const { SearchSessionResults } = await server.ssrLoadModule(
       "/src/components/SearchSessionResults.tsx",
     );

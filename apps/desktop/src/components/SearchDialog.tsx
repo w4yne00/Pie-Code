@@ -1,6 +1,6 @@
 import { desktopFeatures } from "../../product-features.ts";
 import { OverlayBackdrop } from "./ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../lib/api";
 import { listableSessions } from "../lib/session-origin";
@@ -72,6 +72,10 @@ function highlightMatch(text: string, query: string) {
 }
 
 export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return open ? <OpenSearchDialog onClose={onClose} /> : null;
+}
+
+function OpenSearchDialog({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const sessions = useAppStore((s) => s.sessions);
   const sessionMeta = useAppStore((s) => s.sessionMeta);
@@ -92,11 +96,11 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
 
   const query = useSessionSearchState((state) => state.query);
   const setQuery = useSessionSearchState((state) => state.setQuery);
-  const search = useSessionSearch(open, query);
+  const search = useSessionSearch(query);
   const selectionRequest = useRef(0);
-  useEffect(() => {
-    selectionRequest.current += 1;
-  }, [open, query]);
+  useLayoutEffect(() => {
+    return () => { selectionRequest.current += 1; };
+  }, [query]);
   const [active, setActive] = useState(0);
   const [commandResult, setCommandResult] = useState<{
     query: string;
@@ -105,17 +109,13 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
   const commandHits = commandResult.query === query ? commandResult.hits : [];
 
   useEffect(() => {
-    if (!open) return;
-    setActive(0);
-    setCommandResult((result) => ({ ...result, hits: [] }));
     // Catch sessions renamed/created since the last store refresh.
     void refreshSessions().catch(() => undefined);
-  }, [open, refreshSessions]);
+  }, [refreshSessions]);
 
   // Surface command-palette commands inside global search so a single
   // surface covers sessions, pages, settings, and commands.
   useEffect(() => {
-    if (!open) return;
     let cancelled = false;
     const handle = window.setTimeout(() => {
       void api
@@ -131,7 +131,7 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
       cancelled = true;
       window.clearTimeout(handle);
     };
-  }, [query, open]);
+  }, [query]);
 
   const projectNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -241,13 +241,10 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
   }, [optionCount]);
 
   useEffect(() => {
-    if (!open) return;
     document
       .getElementById(`global-search-option-${active}`)
       ?.scrollIntoView({ block: "nearest" });
-  }, [active, open]);
-
-  if (!open) return null;
+  }, [active]);
 
   const run = async (row: SearchRow | null, messageId?: string) => {
     const request = ++selectionRequest.current;
@@ -269,6 +266,7 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
           sessionId: row.session.id, messageId: targetId, query: query.trim(),
         });
       } else await newSession();
+      if (request !== selectionRequest.current) return;
       onClose();
       requestAnimationFrame(() => {
         document.querySelector<HTMLTextAreaElement>(".composer-input")?.focus({ preventScroll: true });
