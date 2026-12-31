@@ -1855,10 +1855,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (base `cea6e02c`): `pnpm test:e2e:layout` 167/167 including the 450px
   model-chip assertion; `pnpm test:e2e:composer-autocomplete` and
   `pnpm test:e2e:composer-paste` passed. Source-covered by
-  `composer-responsive.test.mjs`. The docked 450px input, toolbar, send and
-  permission actions are also covered by
-  `narrow-composer-permission-user-path.test.mjs` using a simulated backend;
-  system input method and installed-app validation remain separate.
+  `composer-responsive.test.mjs`. The isolated Electron test
+  `narrow-composer-permission-user-path.test.mjs` exercises both variants
+  at 560, 480 and 450px, Chromium composition events, and send and permission
+  actions through the renderer's IPC client. The backend is a fixture.
+  System IME and installed-app qualification on Kylin remain unverified.
 
 ## E2E-090: Transcript bottom reserve tracks the docked composer height
 

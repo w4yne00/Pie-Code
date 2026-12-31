@@ -22,12 +22,25 @@ import { Composer } from "./components/Composer";
 import { PermissionCard } from "./components/PermissionCard";
 import { useAppStore } from "./stores/app-store";
 
-const outcomes = { sends: [], decisions: [] };
+const outcomes = { sends: [], decisions: [], compositions: [] };
+for (const type of ["compositionstart", "compositionend"]) {
+  document.addEventListener(type, (event) => {
+    if (event.target.matches(".composer-input")) outcomes.compositions.push(type);
+  });
+}
 window.piDesktop = {
   platform: "linux",
   channels: IPC,
   on() { return () => {}; },
-  async invoke(channel) {
+  async invoke(channel, args) {
+    if (channel === IPC.invoke.agentPrompt) {
+      outcomes.sends.push({ sessionId: args.sessionId, content: args.content });
+      useAppStore.getState().handleAgentEvent({
+        sessionId: args.sessionId, ts: Date.now(),
+        event: { type: "tool_permission_request", request: permission },
+      });
+    }
+    if (channel === IPC.invoke.toolResolvePermission) outcomes.decisions.push(args);
     if (channel.includes("composerCommands")) return { ok: true, data: { commands: [] } };
     if (channel.includes("providerCatalog")) return { ok: true, data: [] };
     if (channel.includes("todos/get")) return { ok: true, data: { todos: [], revision: 0, updatedAt: 0 } };
@@ -51,24 +64,27 @@ const provider = {
   models: [{ id: "fixture-model", thinkingLevels: ["off"] }], defaultModelId: "fixture-model",
 };
 const session = {
-  id: "fixture", title: "Fixture", mode: "agent", providerId: "fixture",
+  id: "fixture", title: "Fixture session", mode: "agent", providerId: "fixture",
   modelId: "fixture-model", permissionMode: "ask",
 };
 useAppStore.setState({
   providers: [provider], providerModels: { fixture: [] }, sessions: [session],
   activeSessionId: "fixture", messages: [],
-  sendPrompt: async (text) => { outcomes.sends.push(text); return true; },
-  resolvePermission: async (_session, _request, decision) => { outcomes.decisions.push(decision); },
+  settings: { ...useAppStore.getState().settings, enterToSend: true },
 });
 const permission = {
   sessionId: "fixture", requestId: "approval", toolCallId: "call", toolName: "Write",
   argsPreview: { path: "test.txt" }, risk: "high", reason: "测试授权",
 };
-createRoot(document.getElementById("root")).render(
-  <div className="chat-surface"><div className="narrow-fixture">
-    <PermissionCard permission={permission} /><Composer />
-  </div></div>,
-);
+const root = createRoot(document.getElementById("root"));
+function Surface({ variant }) {
+  const pending = useAppStore((state) => state.pendingPermissions.fixture?.[0]);
+  return <div className="chat-surface"><div className="narrow-fixture">
+    {pending && <PermissionCard permission={pending} />}<Composer variant={variant} />
+  </div></div>;
+}
+window.renderComposer = (variant) => root.render(<Surface key={variant} variant={variant} />);
+window.renderComposer("docked");
 window.narrowProbe = () => {
   const container = document.querySelector(".narrow-fixture").getBoundingClientRect();
   const toolbar = [...document.querySelectorAll(".composer-toolbar button")];
@@ -86,8 +102,9 @@ window.narrowProbe = () => {
   });
   return { toolbar: toolbar.length, actions: actions.length, input: !!input,
     sendEnabled: !!send && !send.disabled, container: { left: container.left, right: container.right },
-    controls, outcomes };
+    controls, outcomes, variant: document.querySelector("[data-composer-dock]")?.dataset.composerDock };
 };
+window.allowOnceLabel = i18n.t("permission.allowOnce");
 `;
 
 const runner = String.raw`
@@ -111,32 +128,56 @@ app.whenReady().then(async () => {
     await win.loadFile(path.join(__dirname, "index.html"));
     await wait('Boolean(window.narrowProbe && document.querySelector(".composer-input"))');
     win.webContents.focus();
-    await js('document.querySelector(".composer-input").focus()');
     win.webContents.debugger.attach("1.3");
     const input = (method, params) => win.webContents.debugger.sendCommand("Input." + method, params);
-    await input("insertText", { text: "你好" });
-    await wait("window.narrowProbe().sendEnabled");
-    const state = await js("window.narrowProbe()");
-    assert(state.toolbar >= 4);
-    assert.equal(state.actions, 3);
-    assert(state.input);
-    for (const rect of state.controls) {
-      assert(rect.left >= state.container.left && rect.right <= state.container.right &&
-        rect.top >= 0 && rect.bottom <= 700 && rect.width > 0 && rect.height > 0 && rect.hit,
-        JSON.stringify(rect));
-    }
-    const click = async (selector) => {
-      const point = await js('(() => { const element = document.querySelector(' + JSON.stringify(selector) +
-        '); const rect = element.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }; })()');
+    const checkTargets = (state) => {
+      for (const rect of state.controls) {
+        assert(rect.left >= state.container.left && rect.right <= state.container.right &&
+          rect.top >= 0 && rect.bottom <= 700 && rect.width > 0 && rect.height > 0 && rect.hit,
+          JSON.stringify(rect));
+      }
+    };
+    const click = async (element) => {
+      const point = await js('(() => { const rect = (' + element +
+        ').getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }; })()');
       await input("dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 });
       await input("dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 });
     };
-    await click(".send-btn");
-    await wait("window.narrowProbe().outcomes.sends.length === 1");
-    assert.equal((await js("window.narrowProbe()")).outcomes.sends[0], "你好");
-    await click(".permission-card-actions button:last-child");
-    await wait("window.narrowProbe().outcomes.decisions.length === 1");
-    assert.equal((await js("window.narrowProbe()")).outcomes.decisions[0], "allow-once");
+    for (const variant of ["home", "docked"]) {
+      await js('window.renderComposer(' + JSON.stringify(variant) + ')');
+      await wait('window.narrowProbe().variant === ' + JSON.stringify(variant));
+      for (const width of [560, 480, 450]) {
+        win.setContentSize(width, 700);
+        await wait('window.innerWidth === ' + width);
+        await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+        const state = await js("window.narrowProbe()");
+        assert(state.toolbar >= 4);
+        assert(state.input);
+        checkTargets(state);
+        const modelTrigger = 'document.querySelector(".composer-model-thinking-chip")';
+        await click(modelTrigger);
+        await wait('Boolean(document.querySelector(".composer-model-thinking-menu"))');
+        await input("dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+        await wait('!document.querySelector(".composer-model-thinking-menu")');
+      }
+    }
+
+    await js('document.querySelector(".composer-input").focus()');
+    await input("imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });
+    await wait('window.narrowProbe().outcomes.compositions.includes("compositionstart")');
+    await input("dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    await input("dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    assert.equal((await js("window.narrowProbe()")).outcomes.sends.length, 0, "Enter during composition must not send");
+    await input("insertText", { text: "你好" });
+    await wait('window.narrowProbe().sendEnabled && window.narrowProbe().outcomes.compositions.includes("compositionend")');
+    await click('document.querySelector(".send-btn")');
+    await wait("window.narrowProbe().outcomes.sends.length === 1 && window.narrowProbe().actions === 3");
+    const pending = await js("window.narrowProbe()");
+    assert.deepEqual(pending.outcomes.sends, [{ sessionId: "fixture", content: "你好" }]);
+    checkTargets(pending);
+    await click('[...document.querySelectorAll(".permission-card-actions button")].find(button => button.textContent.trim() === window.allowOnceLabel)');
+    await wait("window.narrowProbe().outcomes.decisions.length === 1 && window.narrowProbe().actions === 0");
+    assert.deepEqual((await js("window.narrowProbe()")).outcomes.decisions, [{ requestId: "approval", decision: "allow-once" }]);
     console.log("PASS narrow composer send and approval");
     app.exit(0);
   } catch (error) {
@@ -178,12 +219,14 @@ test("narrow composer accepts Chinese text and reaches send and permission actio
     const cssPath = builtHtml.match(/href="([^" ]+\.css)"/)?.[1];
     assert.ok(cssPath, "Build the app with pnpm build:js first");
     await writeFile(join(temp, "fixture.css"), await readFile(join(renderer, cssPath)));
-    await writeFile(join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>body{margin:0}.chat-surface{height:700px}.narrow-fixture{width:430px;margin:0 auto}</style><div id="root"></div><script type="module" src="renderer.js"></script>');
+    await writeFile(join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>body{margin:0}.chat-surface{height:700px}.narrow-fixture{width:100%}</style><div id="root"></div><script type="module" src="renderer.js"></script>');
     await writeFile(join(temp, "main.cjs"), runner);
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
-    const result = await promisify(execFile)(resolveElectronBinary(root).electronBinary, [join(temp, "main.cjs")], { env, timeout: 45000 }).catch((error) => error);
-    assert.match(result.stdout ?? "", /PASS narrow composer send and approval/, `${result.stdout ?? ""}\n${result.stderr ?? ""}`);
+    const result = await promisify(execFile)(resolveElectronBinary(root).electronBinary, [join(temp, "main.cjs")], {
+      env, timeout: 45000,
+    });
+    assert.match(result.stdout, /PASS narrow composer send and approval/, result.stderr);
   } finally {
     await rm(temp, { recursive: true, force: true, maxRetries: 5 });
   }
