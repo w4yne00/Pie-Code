@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { TFunction } from "i18next";
-import { automaticCompactionThresholdFor, contextBudgetLimitsFor, effectiveContextWindow } from "@pi-desktop/shared";
-import { Button, Input } from "../../../components/ui";
-import { api } from "../../../lib/api";
-import { composerModelBinding, composerModelMetadata, sameComposerModelId } from "../../../lib/composer-models";
+import { automaticCompactionThresholdFor, contextBudgetLimitsFor, effectiveContextWindow, type ProviderPublic } from "@pi-desktop/shared";
+import { Button, Field, Input } from "../../../components/ui";
+import { useComposerContextBudget } from "./hooks/useComposerContextBudget";
+import { composerModelBinding, composerModelMetadata } from "../../../lib/composer-models";
 import { useAppStore } from "../../../stores/app-store";
 
 export function ComposerContextBudget({ t, providerId, modelId, disabled }: {
@@ -12,22 +12,18 @@ export function ComposerContextBudget({ t, providerId, modelId, disabled }: {
   modelId: string;
   disabled: boolean;
 }) {
-  const provider = useAppStore((state) => state.providers.find((item) => item.id === providerId));
+  const { provider, saving, save } = useComposerContextBudget(providerId, modelId, t);
   const metadata = useAppStore((state) => composerModelMetadata(state.providerModels[providerId], modelId));
-  const binding = provider && composerModelBinding(provider, modelId);
-  const showToast = useAppStore((state) => state.showToast);
-  const [request, setRequest] = useState("");
-  const [threshold, setThreshold] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState<{ provider: ProviderPublic; request: string; threshold: string }>();
   const [invalid, setInvalid] = useState(false);
 
-  useEffect(() => {
-    setRequest(binding?.requestBudget?.toString() ?? "");
-    setThreshold(binding?.compactionThreshold?.toString() ?? "");
-    setInvalid(false);
-  }, [providerId, modelId, binding?.requestBudget, binding?.compactionThreshold]);
-
-  if (!provider || !binding || provider.ownerPluginId) return null;
+  if (!provider || provider.ownerPluginId) return null;
+  // Keep the values and their revision together until the draft is resolved.
+  const snapshot = draft?.provider ?? provider;
+  const binding = composerModelBinding(snapshot, modelId);
+  if (!binding) return null;
+  const request = draft?.request ?? binding.requestBudget?.toString() ?? "";
+  const threshold = draft?.threshold ?? binding.compactionThreshold?.toString() ?? "";
   const limits = contextBudgetLimitsFor({
     contextWindow: effectiveContextWindow(metadata?.contextWindow, binding.contextWindow, binding.contextWindowSource),
     catalogContextWindow: metadata?.catalogSource === "models.dev" ? metadata.contextWindow : undefined,
@@ -39,7 +35,7 @@ export function ComposerContextBudget({ t, providerId, modelId, disabled }: {
   const isValid = (value: string, parsed: number | undefined) =>
     value === "" || (/^[0-9]+$/.test(value) && parsed !== undefined && Number.isSafeInteger(parsed) && parsed > 0);
 
-  async function save(reset: boolean) {
+  async function submit(reset: boolean) {
     const nextRequest = reset ? undefined : requestValue;
     const nextThreshold = reset ? undefined : thresholdValue;
     const hardLimit = nextRequest ?? limits.hardLimit;
@@ -48,26 +44,12 @@ export function ComposerContextBudget({ t, providerId, modelId, disabled }: {
       setInvalid(true);
       return;
     }
-    setSaving(true);
     setInvalid(false);
     try {
-      const latest = (await api.listProviders()).providers.find((item) => item.id === providerId);
-      if (!latest || !composerModelBinding(latest, modelId)) throw new Error(t("chat.modelBudgetMissing"));
-      const models = latest.models.map((item) => sameComposerModelId(item.id, modelId)
-        ? { ...item, requestBudget: nextRequest, compactionThreshold: nextThreshold }
-        : item);
-      const result = await api.updateProvider({ id: providerId, models, expectedUpdatedAt: latest.updatedAt });
-      if (!result.provider) throw new Error(t("chat.modelBudgetMissing"));
-      const updated = result.provider;
-      useAppStore.setState((state) => ({
-        providers: state.providers.map((item) => item.id === providerId ? updated : item),
-      }));
-      if (reset) { setRequest(""); setThreshold(""); }
+      await save(snapshot, nextRequest, nextThreshold);
+      setDraft(undefined);
     } catch (error) {
-      const code = error instanceof Error && "code" in error ? error.code : undefined;
-      showToast(code === "PROVIDER_CONFLICT" ? t("chat.modelBudgetConflict") : error instanceof Error ? error.message : String(error), { variant: "error" });
-    } finally {
-      setSaving(false);
+      useAppStore.getState().showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
     }
   }
 
@@ -75,23 +57,21 @@ export function ComposerContextBudget({ t, providerId, modelId, disabled }: {
     <div className="composer-context-budget" onKeyDown={(event) => {
       if (event.key !== "Escape") event.stopPropagation();
     }}>
-      <label>
-        <span>{t("chat.modelRequestBudget")}</span>
+      <Field label={t("chat.modelRequestBudget")}>
         <Input aria-label={t("chat.modelRequestBudget")} aria-invalid={invalid} inputMode="numeric" value={request}
           placeholder={String(limits.hardLimit)} disabled={disabled || saving}
-          onChange={(event) => { setRequest(event.target.value); setInvalid(false); }} />
-      </label>
-      <label>
-        <span>{t("chat.modelCompactionThreshold")}</span>
+          onChange={(event) => { setDraft({ provider: snapshot, request: event.target.value, threshold }); setInvalid(false); }} />
+      </Field>
+      <Field label={t("chat.modelCompactionThreshold")}>
         <Input aria-label={t("chat.modelCompactionThreshold")} aria-invalid={invalid} inputMode="numeric" value={threshold}
           placeholder={String(automaticCompactionThresholdFor({ hardLimit: requestValue && requestValue <= limits.hardLimit ? requestValue : limits.hardLimit }))}
-          disabled={disabled || saving} onChange={(event) => { setThreshold(event.target.value); setInvalid(false); }} />
-      </label>
+          disabled={disabled || saving} onChange={(event) => { setDraft({ provider: snapshot, request, threshold: event.target.value }); setInvalid(false); }} />
+      </Field>
       <p>{t("chat.modelBudgetHint", { max: limits.hardLimit })}</p>
       {invalid ? <p role="alert">{t("chat.modelBudgetInvalid")}</p> : null}
       <div>
-        <Button type="button" size="sm" disabled={disabled || saving} onClick={() => void save(false)}>{t("chat.modelBudgetSave")}</Button>
-        <Button type="button" size="sm" disabled={disabled || saving} onClick={() => void save(true)}>{t("chat.modelBudgetReset")}</Button>
+        <Button type="button" size="sm" disabled={disabled || saving} onClick={() => void submit(false)}>{t("chat.modelBudgetSave")}</Button>
+        <Button type="button" size="sm" disabled={disabled || saving} onClick={() => void submit(true)}>{t("chat.modelBudgetReset")}</Button>
       </div>
     </div>
   );

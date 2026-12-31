@@ -37,6 +37,7 @@ import {
   hostedSearchReplayProjection,
   type HostedSearchReplayOptions,
 } from "@earendil-works/pi-ai/utils/hosted-search";
+import { contextBudgetLimitsFor } from "./context-budget.js";
 import { truncateTextWithMarker } from "./agent-messages.js";
 
 /** Structural view of the request context; assignable from pi-ai's `Context`. */
@@ -152,6 +153,22 @@ export function countCjkChars(text: string): number {
     }
   }
   return count;
+}
+
+/** Check the final request once and reuse its estimate for payload hook growth. */
+export function checkRequestBudget(
+  context: OutputCapContext,
+  model: Model<Api>,
+  requestBudget: number | undefined,
+  overflowMessage: string,
+) {
+  if (requestBudget === undefined) return undefined;
+  const limits = contextBudgetLimitsFor({ ...model, requestBudget });
+  const tokens = estimateOutputCapInputTokens(context, model);
+  if (tokens >= limits.hardLimit) {
+    throw new Error(`CONTEXT_TOO_LARGE: ${overflowMessage}`);
+  }
+  return { ...limits, tokens };
 }
 
 /** Estimate serialized payload growth while charging inline images as images. */

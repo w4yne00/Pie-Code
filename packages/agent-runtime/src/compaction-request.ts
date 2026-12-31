@@ -37,8 +37,7 @@ import {
   withSessionPromptCacheKey,
 } from "./session-affinity.js";
 import { compactionRequestShape, type CompactionRequestShape } from "./compaction-diagnostics.js";
-import { contextBudgetLimitsFor } from "./context-budget.js";
-import { estimateOutputCapInputTokens } from "./output-cap.js";
+import { checkRequestBudget } from "./output-cap.js";
 import { compactionSummaryOutputBudget } from "./compaction-summary-input.js";
 
 /**
@@ -132,18 +131,19 @@ export function withCompactionRequestHeaders(
   onRequestShape?: (shape: CompactionRequestShape) => void,
 ): Models {
   const completeSimple: Models["completeSimple"] = async (model, context, options) => {
-    if (provider.modelConfig?.requestBudget !== undefined &&
-        estimateOutputCapInputTokens(context, model) >= contextBudgetLimitsFor({
-          ...model, requestBudget: provider.modelConfig.requestBudget,
-        }).hardLimit) {
-      throw new Error("CONTEXT_TOO_LARGE: summary input token count exceeds the configured request budget");
-    }
+    const requestBudget = provider.modelConfig?.requestBudget;
+    const budget = checkRequestBudget(
+      context, model, requestBudget,
+      "summary input token count exceeds the configured request budget",
+    );
     const identity = { ...requestUsageIdentity(model, provider.id), costStatus: nativeCostStatus(provider.modelConfig?.nativeCost) };
     const requestOptions = compactionRequestOptions({ provider, sessionId, model, context, options });
-    if (provider.modelConfig?.requestBudget !== undefined) {
-      const budget = contextBudgetLimitsFor({ ...model, requestBudget: provider.modelConfig.requestBudget });
-      const outputBudget = compactionSummaryOutputBudget({ requestHeadroom: budget.requestHeadroom,
-        modelMaxTokens: model.maxTokens, requestBudget: provider.modelConfig.requestBudget });
+    if (budget) {
+      const outputBudget = compactionSummaryOutputBudget({
+        requestHeadroom: budget.requestHeadroom,
+        modelMaxTokens: model.maxTokens,
+        requestBudget,
+      });
       requestOptions.maxTokens = Math.min(requestOptions.maxTokens ?? outputBudget, outputBudget);
     }
     const previousOnPayload = requestOptions.onPayload;

@@ -2605,12 +2605,15 @@ Image-model marking explains chat/default-menu exclusion and distinguishes gener
   budget and a lower compaction threshold, send a request, switch models, set
   different values, restart and revisit each model. Try zero, non-numeric,
   above-window and reversed values; then restore defaults. Exercise a long
-  context across the threshold and the hard boundary.
+  context across the threshold and the hard boundary. Repeat the same turns
+  after reset and compare summary requests. In another window, change a saved
+  value before the first window submits a save or reset.
 - **Expected**: Search finds the configured provider. Values persist per model;
   invalid values do not save. Requests use the selected model's limits,
   compaction begins at the threshold, and an over-budget request is protected.
   Effective limits never exceed the current model window less output reserve.
   Reset restores the automatic limits without changing another model.
+  A stale save or reset reports the conflict and reloads the latest values.
 - **Specs**: `03-runtime/02-agent-runtime.md`, `03-runtime/12-provider-config-schema.md`,
   `04-ux/08-component-spec.md`.
 - **Acceptance**: component interaction, provider persistence, and runtime

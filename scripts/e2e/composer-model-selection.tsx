@@ -67,7 +67,11 @@ Object.defineProperty(window, "piDesktop", { value: {
       if (input.expectedUpdatedAt !== persistedProvider.updatedAt) {
         return { ok: false, error: { code: "PROVIDER_CONFLICT", message: "conflict" } };
       }
-      persistedProvider = { ...persistedProvider, models: input.models ?? persistedProvider.models };
+      persistedProvider = {
+        ...persistedProvider,
+        updatedAt: new Date(Date.parse(persistedProvider.updatedAt) + 1).toISOString(),
+        models: input.models ?? persistedProvider.models,
+      };
       return { ok: true, data: { provider: persistedProvider } };
     }
     throw new Error(`Unexpected IPC ${channel}`);
@@ -235,12 +239,32 @@ globalThis.composerModelSelectionProbe = async () => {
   edit(input("Request budget"), "12000");
   edit(input("Compaction threshold"), "10000");
   await settle();
+  // Another window commits after the form opens, before this window saves.
+  persistedProvider = {
+    ...persistedProvider,
+    updatedAt: "2026-01-01T12:00:00.000Z",
+    models: persistedProvider.models.map((model) => model.id === "model-b"
+      ? { ...model, compactionThreshold: 9000 } : model),
+  };
+  button("Save budgets").click();
+  await settle();
+  if (!toasts.some((message) => message.includes("another window")) ||
+      persistedProvider.models[3].compactionThreshold !== 9000 || input("Compaction threshold").value !== "9000") {
+    throw new Error("A stale budget form must report the conflict and reload the other window's values");
+  }
+  edit(input("Request budget"), "12000");
+  edit(input("Compaction threshold"), "10000");
+  await settle();
+  toasts.length = 0;
   conflictNext = true;
   button("Save budgets").click();
   await settle();
   if (!toasts.some((message) => message.includes("another window")) || persistedProvider.models[3].requestBudget !== undefined) {
     throw new Error("A conflicting provider update must be reported without overwriting it");
   }
+  edit(input("Request budget"), "12000");
+  edit(input("Compaction threshold"), "10000");
+  await settle();
   button("Save budgets").click();
   await settle();
   if (persistedProvider.models[3].requestBudget !== 12000 || persistedProvider.models[3].compactionThreshold !== 10000) {
@@ -257,6 +281,19 @@ globalThis.composerModelSelectionProbe = async () => {
   await settle();
   if (input("Request budget").value !== "12000" || input("Compaction threshold").value !== "10000") {
     throw new Error("Switching back must restore the selected model's saved budgets");
+  }
+  toasts.length = 0;
+  persistedProvider = {
+    ...persistedProvider,
+    updatedAt: "2026-01-04T00:00:00.000Z",
+    models: persistedProvider.models.map((model) => model.id === "model-b"
+      ? { ...model, requestBudget: 14000 } : model),
+  };
+  button("Reset budgets").click();
+  await settle();
+  if (!toasts.some((message) => message.includes("another window")) ||
+      persistedProvider.models[3].requestBudget !== 14000 || input("Request budget").value !== "14000") {
+    throw new Error("A stale reset must reload the new budget before clearing it");
   }
   button("Reset budgets").click();
   await settle();

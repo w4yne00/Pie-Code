@@ -21,6 +21,7 @@ import {
   type ProviderPublic,
 } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { providerEditError } from "../../lib/provider-edit-error";
 import { useAppStore } from "../../stores/app-store";
 import { pairsToRecord, recordToPairs } from "../extensions/KeyValueRows";
 import { OverlayBackdrop, Button, Field, HelpIcon, Input, portalOverlay } from "../ui";
@@ -413,10 +414,7 @@ export function ProviderSetupDialog({
         await onSaved(result.provider, persisted, imageModelIdsToSave);
       }
     } catch (cause) {
-      showToast(cause instanceof Error && "code" in cause && cause.code === "PROVIDER_CONFLICT"
-        ? t("chat.providerEditConflict") : cause instanceof Error ? cause.message : String(cause), {
-        variant: "error",
-      });
+      showToast(providerEditError(cause, t), { variant: "error" });
     } finally {
       setSaving(false);
     }

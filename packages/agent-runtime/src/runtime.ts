@@ -245,6 +245,7 @@ import {
   clampOutputToContext,
   effectiveModelContextWindow,
   estimateOutputCapInputTokens,
+  checkRequestBudget,
   estimateProviderPayloadTokens,
   requestTranscript,
   supportsMidConversationSystemMessages,
@@ -2305,25 +2306,21 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           // Extensions and retry-time plugin context can change the request
           // after preflight. Enforce the configured input limit on that final
           // payload, including system instructions and tool declarations.
-          if (binding.provider.modelConfig?.requestBudget !== undefined &&
-              estimateOutputCapInputTokens(input, m) >= contextBudgetLimitsFor({
-                ...m, requestBudget: binding.provider.modelConfig.requestBudget,
-              }).hardLimit) {
-            throw new Error("CONTEXT_TOO_LARGE: transformed input token count exceeds the configured request budget");
-          }
+          const budget = checkRequestBudget(
+            input, m, binding.provider.modelConfig?.requestBudget,
+            "transformed input token count exceeds the configured request budget",
+          );
           // Each network attempt owns its idle clock and abort signal.
           const stallAbort = new AbortController();
           const onPayload = retryOptions.onPayload;
           const timedOptions = {
             ...retryOptions,
-            ...(binding.provider.modelConfig?.requestBudget !== undefined && onPayload ? {
+            ...(budget && onPayload ? {
               onPayload: async (payload: unknown, payloadModel: typeof m) => {
                 const before = estimateProviderPayloadTokens(payload);
                 const replacement = await onPayload(payload, payloadModel);
                 const growth = Math.max(0, estimateProviderPayloadTokens(replacement ?? payload) - before);
-                if (estimateOutputCapInputTokens(input, m) + growth >= contextBudgetLimitsFor({
-                  ...m, requestBudget: binding.provider.modelConfig?.requestBudget,
-                }).hardLimit) {
+                if (budget.tokens + growth >= budget.hardLimit) {
                   throw new Error("CONTEXT_TOO_LARGE: transformed provider payload exceeds the configured input token count");
                 }
                 return replacement;
