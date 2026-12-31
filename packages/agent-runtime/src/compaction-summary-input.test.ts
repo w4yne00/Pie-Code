@@ -293,6 +293,15 @@ describe("planSummaryChunks", () => {
     expect(chunks![0]![0]!.role).toBe("user");
   });
 
+  it("preserves oversized text across chunks for a configured request budget", () => {
+    const text = "start" + "中abc".repeat(3_000) + "end";
+    const chunks = planSummaryChunks(input([user(text)]), { summaryInputLimit: 2_000, reserveTokens: 500, splitOversizedMessages: true });
+    expect(chunks!.length).toBeGreaterThan(1);
+    const parts = chunks!.flat().map((message) => (message as { content: Array<{ text: string }> }).content[0].text);
+    expect(parts.join("")).toBe(text);
+    expect(chunks!.every((chunk) => estimateSummaryPromptTokens(input(chunk)) < 1_500)).toBe(true);
+  });
+
   it("plans nothing for an empty range", () => {
     expect(planSummaryChunks(input([]), options)).toBeUndefined();
   });

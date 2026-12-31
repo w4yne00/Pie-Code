@@ -144,7 +144,7 @@ try {
   await page.evaluate("document.querySelector('.composer-model-thinking-chip').click()");
   await until(() => page.evaluate("!!document.querySelector('[aria-label=\"Request budget\"]')"), "budget editor");
   await page.evaluate(`(() => {
-    for (const [label, value] of [["Request budget", "30000"], ["Compaction threshold", "25000"]]) {
+    for (const [label, value] of [["Request budget", "30000"], ["Compaction threshold", ""]]) {
       const input = document.querySelector('[aria-label="' + label + '"]');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -156,7 +156,7 @@ try {
     return saved?.models.find(item => item.id === "model-a")?.requestBudget === 30000;
   }, "budget persisted by host");
   const saved = (await invoke("providersList")).providers.find(item => item.id === provider.id);
-  assert.equal(saved.models.find(item => item.id === "model-a").compactionThreshold, 25000);
+  assert.equal(saved.models.find(item => item.id === "model-a").compactionThreshold, undefined);
   assert.equal(saved.models.find(item => item.id === "model-b").requestBudget, undefined);
   main.ws.close();
   await invoke("appQuit");
@@ -181,7 +181,7 @@ try {
   await page.evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(session.id)})`);
   await until(() => page.evaluate("!!document.querySelector('.composer-model-thinking-chip')"), "restored composer");
   await page.evaluate("document.querySelector('.composer-model-thinking-chip').click()");
-  await until(() => page.evaluate("document.querySelector('[aria-label=\"Request budget\"]')?.value === '30000' && document.querySelector('[aria-label=\"Compaction threshold\"]')?.value === '25000'"), "restored budgets");
+  await until(() => page.evaluate("document.querySelector('[aria-label=\"Request budget\"]')?.value === '30000' && document.querySelector('[aria-label=\"Compaction threshold\"]')?.value === ''"), "restored budgets");
   await page.evaluate("document.querySelector('.composer-model-thinking-chip').click()");
   const listen = () => page.evaluate("window.__hotSwitchEvents = []; window.__hotSwitchUnsubscribe = piDesktop.on(piDesktop.channels.event.agentMessage, e => window.__hotSwitchEvents.push(e));");
   await listen();

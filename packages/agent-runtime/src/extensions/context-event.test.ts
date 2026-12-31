@@ -93,7 +93,7 @@ it("emits context before every provider request without persisting the replaceme
   }
 });
 
-it.each(["context", "before_provider_request"])("blocks an oversized %s extension request", async (hook) => {
+it.each(["context", "before_provider_request", "unchanged image", "image with added text"])("checks the %s extension request", async (hook) => {
   const root = mkdtempSync(join(tmpdir(), "pi-context-budget-"));
   let requests = 0;
   const server = createServer((_request, response) => {
@@ -110,8 +110,10 @@ it.each(["context", "before_provider_request"])("blocks an oversized %s extensio
     const entry = join(root, "context.ts");
     const body = hook === "context"
       ? `({ messages: [...event.messages, { role: "user", content: "x".repeat(160000), timestamp: 0 }] })`
+      : hook === "unchanged image" ? "event.payload"
       : `({ ...event.payload, messages: [...event.payload.messages, { role: "user", content: "x".repeat(160000) }] })`;
-    writeFileSync(entry, `export default function (pi) { pi.on(${JSON.stringify(hook)}, (event) => ${body}); }`);
+    const eventName = hook.includes("image") ? "before_provider_request" : hook;
+    writeFileSync(entry, `export default function (pi) { pi.on(${JSON.stringify(eventName)}, (event) => ${body}); }`);
     const baseUrl = `http://127.0.0.1:${address.port}/v1`;
     runtime = new DesktopAgentRuntime({
       host: { call: async <T>() => undefined as T, onNotification: () => () => {} },
@@ -119,16 +121,25 @@ it.each(["context", "before_provider_request"])("blocks an oversized %s extensio
       compactionSettings: { enabled: false, reserveTokens: 0, keepRecentTokens: 0 },
       provider: { id: "fixture", name: "Fixture", apiKey: "", authKind: "none", baseUrl, modelId: "fixture",
         supportsReasoning: false, supportedThinkingLevels: ["off"],
-        modelConfig: { source: "generic", name: "Fixture", baseUrl, reasoning: false, input: ["text"],
+        modelConfig: { source: "generic", name: "Fixture", baseUrl, reasoning: false, input: ["text", "image"],
           contextWindow: 128_000, maxTokens: 8_192, requestBudget: 30_000 } },
       commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
       trustedExtensions: [{ id: "context-budget", entry, label: "Context", root, source: "plugin" }],
       onEvent: (event) => events.push(event),
     });
     await runtime.loadTrustedExtensions();
-    await runtime.prompt("Short input.");
-    expect(requests).toBe(0);
-    expect(events.some(({ event }) => event.type === "error" && event.error?.code === "CONTEXT_TOO_LARGE")).toBe(true);
+    if (hook.includes("image")) {
+      await runtime.prompt({ text: "Describe this image.", attachments: [{ kind: "image", path: "/fixture.png",
+        name: "fixture.png", mimeType: "image/png", data: "A".repeat(1_000_000) }] });
+      expect(requests).toBe(hook === "unchanged image" ? 1 : 0);
+      if (hook !== "unchanged image") {
+        expect(events.some(({ event }) => event.type === "error" && event.error?.code === "CONTEXT_TOO_LARGE")).toBe(true);
+      }
+    } else {
+      await runtime.prompt("Short input.");
+      expect(requests).toBe(0);
+      expect(events.some(({ event }) => event.type === "error" && event.error?.code === "CONTEXT_TOO_LARGE")).toBe(true);
+    }
   } finally {
     await runtime?.dispose();
     server.closeAllConnections();

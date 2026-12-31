@@ -245,6 +245,7 @@ import {
   clampOutputToContext,
   effectiveModelContextWindow,
   estimateOutputCapInputTokens,
+  estimateProviderPayloadTokens,
   requestTranscript,
   supportsMidConversationSystemMessages,
   truncateTextWithinOutputCap,
@@ -2276,7 +2277,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             this.withExtensionProviderHooks(
               withCodexCacheableInstructions(requestOptions, m),
               m,
-              binding.provider.modelConfig?.requestBudget,
             ),
             {
               provider: binding.provider,
@@ -2313,8 +2313,22 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           }
           // Each network attempt owns its idle clock and abort signal.
           const stallAbort = new AbortController();
+          const onPayload = retryOptions.onPayload;
           const timedOptions = {
             ...retryOptions,
+            ...(binding.provider.modelConfig?.requestBudget !== undefined && onPayload ? {
+              onPayload: async (payload: unknown, payloadModel: typeof m) => {
+                const before = estimateProviderPayloadTokens(payload);
+                const replacement = await onPayload(payload, payloadModel);
+                const growth = Math.max(0, estimateProviderPayloadTokens(replacement ?? payload) - before);
+                if (estimateOutputCapInputTokens(input, m) + growth >= contextBudgetLimitsFor({
+                  ...m, requestBudget: binding.provider.modelConfig?.requestBudget,
+                }).hardLimit) {
+                  throw new Error("CONTEXT_TOO_LARGE: transformed provider payload exceeds the configured input token count");
+                }
+                return replacement;
+              },
+            } : {}),
             signal: AbortSignal.any([
               ...(retryOptions.signal ? [retryOptions.signal] : []),
               stallAbort.signal,
@@ -8090,6 +8104,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return planSummaryChunks(reduced, {
       summaryInputLimit: this.summaryInputLimit(budget),
       reserveTokens,
+      splitOversizedMessages: this.provider.modelConfig?.requestBudget !== undefined,
     });
   }
 
@@ -9881,7 +9896,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private withExtensionProviderHooks(
     options: SimpleStreamOptions,
     model: Model<any>,
-    requestBudget?: number,
   ): SimpleStreamOptions {
     const runner = this.extensionRunner;
     if (!runner) return options;
@@ -9896,11 +9910,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const base = await options.onPayload?.(payload, payloadModel);
         const current = base ?? payload;
         const replaced = await runner.emitBeforeProviderRequest(current, { contextRequestId });
-        if (requestBudget !== undefined && estimateOutputCapInputTokens({
-          messages: [{ role: "user", content: JSON.stringify(replaced ?? current) }],
-        }, model) >= contextBudgetLimitsFor({ ...model, requestBudget }).hardLimit) {
-          throw new Error("CONTEXT_TOO_LARGE: transformed provider payload exceeds the configured input token count");
-        }
         return replaced ?? base;
       };
     }

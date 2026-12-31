@@ -62,7 +62,7 @@ it("uses per-model budgets for real requests to a local provider", async () => {
     expect(JSON.stringify(compactedRequests.at(-1)?.messages)).toContain("Continue the task.");
 
     const largeHistory: UiMessage[] = [
-      { id: "long-user", role: "user", content: "x".repeat(45_000), createdAt: "2026-01-01T00:00:00Z", status: "complete" },
+      { id: "long-user", role: "user", content: "x".repeat(45_000) + "history-tail-marker", createdAt: "2026-01-01T00:00:00Z", status: "complete" },
       { id: "long-answer", role: "assistant", content: "Earlier answer", createdAt: "2026-01-01T00:00:01Z", status: "complete" },
     ];
     const limitedSummary = runtime("summary-model", 12_000, 5_000, largeHistory);
@@ -78,6 +78,7 @@ it("uses per-model budgets for real requests to a local provider", async () => {
     await smallSummary.prompt("Continue after summarizing.");
     const smallRequests = requests.filter((request) => request.model === "small-summary-model");
     expect(smallRequests.length).toBeGreaterThanOrEqual(2);
+    expect(JSON.stringify(smallRequests.slice(0, -1))).toContain("history-tail-marker");
     expect(smallRequests[0].max_tokens ?? smallRequests[0].max_completion_tokens).toBeLessThanOrEqual(1_317);
     for (const request of smallRequests) {
       expect(Math.ceil(JSON.stringify(request.messages).length / 3.5)).toBeLessThan(6_000);

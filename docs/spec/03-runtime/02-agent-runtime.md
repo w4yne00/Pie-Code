@@ -693,6 +693,9 @@ fit an explicitly configured request budget according to the local token
 estimator. Provider tokenization and multimodal accounting can differ, so this
 does not guarantee the provider's actual input count. Summary planning reserves room
 for its prompt template; an oversized summary fails before provider dispatch.
+With a configured request budget, an oversized plain-text message is split
+across summary requests without dropping its tail. An oversized structured
+message that cannot be split safely follows the existing degraded recovery path.
 Headroom is the maximum of a 16,384-token reserve floor, model
 maximum output capped at 25% of the context window, and a 5% safety margin. The
 reserve floor is itself capped at half the window. The cut-point target used by

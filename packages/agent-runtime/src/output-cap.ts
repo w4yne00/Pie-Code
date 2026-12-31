@@ -154,6 +154,21 @@ export function countCjkChars(text: string): number {
   return count;
 }
 
+/** Estimate serialized payload growth while charging inline images as images. */
+export function estimateProviderPayloadTokens(payload: unknown): number {
+  const encoded = JSON.stringify(payload, function (key, value: unknown) {
+    if (typeof value !== "string") return value;
+    const parent = this as Record<string, unknown>;
+    const mime = parent?.media_type ?? parent?.mime_type ?? parent?.mimeType;
+    if (/^data:image\/[^;]+;base64,/i.test(value) ||
+        (key === "data" && typeof mime === "string" && mime.startsWith("image/"))) {
+      return "i".repeat(ESTIMATED_CHARS_PER_IMAGE);
+    }
+    return value;
+  }) ?? "";
+  return Math.ceil(encoded.length / CHARS_PER_TOKEN) + Math.ceil(countCjkChars(encoded) * 0.75);
+}
+
 function stringifyForEstimate(value: unknown): string {
   try {
     const serialized = JSON.stringify(value);

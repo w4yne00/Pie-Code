@@ -318,6 +318,7 @@ async function compactDelegateContext(
       // chunk planner splits it into requests that each fit, the same
       // machinery the session compaction uses (issue #827).
       const chunks = planSummaryChunks(summaryInput, {
+        splitOversizedMessages: (input.model as ContextBudgetModel).requestBudget !== undefined,
         summaryInputLimit: compactionSummaryInputLimit({
           hardLimit: budget.hardLimit,
           requestHeadroom: budget.requestHeadroom,
