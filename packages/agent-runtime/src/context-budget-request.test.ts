@@ -5,7 +5,7 @@ import { DesktopAgentRuntime } from "./runtime.js";
 import { genericModelConfig, modelConfigWithBinding } from "./model-capabilities.js";
 
 it("uses per-model budgets for real requests to a local provider", async () => {
-  const requests: Array<{ model: string; messages: unknown[] }> = [];
+  const requests: Array<{ model: string; messages: unknown[]; max_tokens?: number; max_completion_tokens?: number }> = [];
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -72,6 +72,15 @@ it("uses per-model budgets for real requests to a local provider", async () => {
     for (const request of summaryRequests) {
       // This ASCII fixture is conservatively counted at 3.5 characters per token.
       expect(Math.ceil(JSON.stringify(request.messages).length / 3.5)).toBeLessThan(12_000);
+    }
+
+    const smallSummary = runtime("small-summary-model", 6_000, 4_000, largeHistory);
+    await smallSummary.prompt("Continue after summarizing.");
+    const smallRequests = requests.filter((request) => request.model === "small-summary-model");
+    expect(smallRequests.length).toBeGreaterThanOrEqual(2);
+    expect(smallRequests[0].max_tokens ?? smallRequests[0].max_completion_tokens).toBeLessThanOrEqual(1_317);
+    for (const request of smallRequests) {
+      expect(Math.ceil(JSON.stringify(request.messages).length / 3.5)).toBeLessThan(6_000);
     }
   } finally {
     for (const item of runtimes) await item.dispose();

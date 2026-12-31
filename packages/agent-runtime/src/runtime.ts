@@ -2276,6 +2276,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             this.withExtensionProviderHooks(
               withCodexCacheableInstructions(requestOptions, m),
               m,
+              binding.provider.modelConfig?.requestBudget,
             ),
             {
               provider: binding.provider,
@@ -8083,6 +8084,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       outputBudget: compactionSummaryOutputBudget({
         requestHeadroom: budget.requestHeadroom,
         modelMaxTokens: this.model.maxTokens,
+        requestBudget: this.provider.modelConfig?.requestBudget,
       }),
     });
     return planSummaryChunks(reduced, {
@@ -8397,6 +8399,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           outputBudget: compactionSummaryOutputBudget({
             requestHeadroom: budget.requestHeadroom,
             modelMaxTokens: this.model.maxTokens,
+            requestBudget: this.provider.modelConfig?.requestBudget,
           }),
           plannedChunks: 0,
         },
@@ -8429,6 +8432,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       outputBudget: compactionSummaryOutputBudget({
         requestHeadroom: budget.requestHeadroom,
         modelMaxTokens: this.model.maxTokens,
+        requestBudget: this.provider.modelConfig?.requestBudget,
       }),
       plannedChunks: chunks?.length ?? 1,
     };
@@ -8444,6 +8448,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           outputBudget: compactionSummaryOutputBudget({
             requestHeadroom: budget.requestHeadroom,
             modelMaxTokens: this.model.maxTokens,
+            requestBudget: this.provider.modelConfig?.requestBudget,
           }),
           plannedChunks: 0,
         },
@@ -9876,6 +9881,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private withExtensionProviderHooks(
     options: SimpleStreamOptions,
     model: Model<any>,
+    requestBudget?: number,
   ): SimpleStreamOptions {
     const runner = this.extensionRunner;
     if (!runner) return options;
@@ -9890,6 +9896,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const base = await options.onPayload?.(payload, payloadModel);
         const current = base ?? payload;
         const replaced = await runner.emitBeforeProviderRequest(current, { contextRequestId });
+        if (requestBudget !== undefined && estimateOutputCapInputTokens({
+          messages: [{ role: "user", content: JSON.stringify(replaced ?? current) }],
+        }, model) >= contextBudgetLimitsFor({ ...model, requestBudget }).hardLimit) {
+          throw new Error("CONTEXT_TOO_LARGE: transformed provider payload exceeds the configured input token count");
+        }
         return replaced ?? base;
       };
     }

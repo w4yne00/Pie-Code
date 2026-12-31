@@ -209,10 +209,12 @@ function boundToolResultText(text: string): string {
 export function compactionSummaryOutputBudget(input: {
   requestHeadroom: number;
   modelMaxTokens?: number;
+  requestBudget?: number;
 }): number {
   return Math.min(
     Math.floor(input.requestHeadroom * 0.8),
     Math.max(1, Math.round(input.modelMaxTokens || DEFAULT_MAX_TOKENS)),
+    input.requestBudget === undefined ? Infinity : Math.max(1, Math.floor((input.requestBudget - COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS) / 3)),
   );
 }
 

@@ -63,12 +63,12 @@ import {
 import type { RuntimeProviderConfig } from "./provider-binding.js";
 import { clampThinkingLevel } from "./thinking-level.js";
 import { subagentModelBinding, type SubagentProviderRetryState } from "./subagent-model-binding.js";
-import { contextBudgetFor } from "./context-budget.js";
 import { convertToLlm } from "./pi-runtime-messages.js";
 import {
   delegateRetentionMode,
   delegateSummaryModels,
   prepareDelegateTurnContext,
+  delegateContextBudgetFor,
   subagentContextOverflowError,
   type DelegateTurnUpdate,
 } from "./subagent-context.js";
@@ -590,7 +590,7 @@ export class SubagentRun {
       // An alternative whose window cannot hold the carried context would fail
       // identically to the model it replaces; skip it with the reason recorded
       // instead of burning the slot on the same overflow.
-      const budget = contextBudgetFor(binding.model, carried);
+      const budget = delegateContextBudgetFor(binding.model, carried, [], this.agent.state.systemPrompt, this.agent.state.tools);
       if (budget.tokens >= budget.hardLimit) {
         this.recordModelFailure(identity, {
           code: "SUBAGENT_CONTEXT_OVERFLOW",

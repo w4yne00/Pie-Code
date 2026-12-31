@@ -29,6 +29,7 @@ export type VendorAccountForm = {
   modelId: string;
   models: ModelBinding[];
   headers: Record<string, string>;
+  expectedUpdatedAt: string;
 };
 
 export function VendorAccountDialog({
@@ -46,6 +47,7 @@ export function VendorAccountDialog({
 }) {
   const { t } = useTranslation();
   const [name, setName] = useState(initialName);
+  const [initialUpdatedAt] = useState(provider.updatedAt);
   const [headerPairs, setHeaderPairs] = useState(() => recordToPairs(provider.headers));
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [models, setModels] = useState<ModelBinding[]>(
@@ -99,6 +101,7 @@ export function VendorAccountDialog({
       modelId: persisted[0].id,
       models: persisted,
       headers,
+      expectedUpdatedAt: initialUpdatedAt,
     });
   };
 

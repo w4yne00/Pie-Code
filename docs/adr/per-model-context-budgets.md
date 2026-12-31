@@ -19,6 +19,9 @@ defaults, except that a published window smaller than a user-pinned window now
 also caps the derived guard, matching the existing output safety ceiling. The
 Composer exposes both values and a reset action for editable
 providers; switching models uses the selected binding.
+The request guard uses local token estimates; generic providers do not expose
+an authoritative tokenizer, so their actual input count can differ and may
+exceed the configured value. The Composer states this limitation.
 
 ## Consequences
 

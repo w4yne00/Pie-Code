@@ -39,6 +39,7 @@ import {
 import { compactionRequestShape, type CompactionRequestShape } from "./compaction-diagnostics.js";
 import { contextBudgetLimitsFor } from "./context-budget.js";
 import { estimateOutputCapInputTokens } from "./output-cap.js";
+import { compactionSummaryOutputBudget } from "./compaction-summary-input.js";
 
 /**
  * The header set `streamFn` puts on a turn, applied to a summary request.
@@ -139,6 +140,12 @@ export function withCompactionRequestHeaders(
     }
     const identity = { ...requestUsageIdentity(model, provider.id), costStatus: nativeCostStatus(provider.modelConfig?.nativeCost) };
     const requestOptions = compactionRequestOptions({ provider, sessionId, model, context, options });
+    if (provider.modelConfig?.requestBudget !== undefined) {
+      const budget = contextBudgetLimitsFor({ ...model, requestBudget: provider.modelConfig.requestBudget });
+      const outputBudget = compactionSummaryOutputBudget({ requestHeadroom: budget.requestHeadroom,
+        modelMaxTokens: model.maxTokens, requestBudget: provider.modelConfig.requestBudget });
+      requestOptions.maxTokens = Math.min(requestOptions.maxTokens ?? outputBudget, outputBudget);
+    }
     const previousOnPayload = requestOptions.onPayload;
     if (
       SUMMARY_CONVERSATION_APIS.has(model.api) ||

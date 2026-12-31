@@ -109,10 +109,14 @@ const env = { ...systemEnv, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join
   PI_DESKTOP_PLUGIN_MARKET_URL: pathToFileURL(join(scratch, "missing-marketplace-catalog.json")).href,
   PI_DESKTOP_START_MAXIMIZED: "0", ELECTRON_RENDERER_URL: "" };
 if (process.platform === "win32") { env.APPDATA = join(scratch, "roaming"); env.LOCALAPPDATA = join(scratch, "local"); }
-const child = spawn(resolveElectronBinary(root).electronBinary, [
-  `--remote-debugging-port=${ports[0]}`, `--inspect=${ports[1]}`, `--user-data-dir=${join(scratch, "profile")}`, ".",
-], { cwd: join(root, "apps/desktop"), env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
-child.stdout.on("data", chunk => { output += chunk; }); child.stderr.on("data", chunk => { output += chunk; });
+function launch() {
+  const instance = spawn(resolveElectronBinary(root).electronBinary, [
+    `--remote-debugging-port=${ports[0]}`, `--inspect=${ports[1]}`, `--user-data-dir=${join(scratch, "profile")}`, ".",
+  ], { cwd: join(root, "apps/desktop"), env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
+  instance.stdout.on("data", chunk => { output += chunk; }); instance.stderr.on("data", chunk => { output += chunk; });
+  return instance;
+}
+let child = launch();
 let main, page, passed = false, ownedPids = [], cleaned = false;
 const receipt = { scratch, started: new Date().toISOString(), electronPid: child.pid };
 try {
@@ -132,7 +136,7 @@ try {
     contextWindow: id === "model-a" ? 128000 : 64000, maxTokens: 8192, thinkingLevels: ["off"], defaultThinkingLevel: "off" })) });
   await invoke("settingsSet", { language: "en", defaultPermissionMode: "auto",
     ...(process.platform === "win32" ? { defaultCommandShell: "windows-powershell" } : {}) });
-  const { session } = await invoke("sessionCreate", { title: "Model hot switch local fixture", mode: "agent",
+  let { session } = await invoke("sessionCreate", { title: "Model hot switch local fixture", mode: "agent",
     providerId: provider.id, modelId: "model-a", projectPath: workspace, permissionMode: "auto" });
   receipt.sessionId = session.id;
   await page.evaluate(`window.__PI_DESKTOP__.refreshProviders().then(() => window.__PI_DESKTOP__.selectSession(${JSON.stringify(session.id)}))`);
@@ -154,8 +158,25 @@ try {
   const saved = (await invoke("providersList")).providers.find(item => item.id === provider.id);
   assert.equal(saved.models.find(item => item.id === "model-a").compactionThreshold, 25000);
   assert.equal(saved.models.find(item => item.id === "model-b").requestBudget, undefined);
-  await page.call("Page.reload", {});
-  await until(() => page.evaluate("!!window.__PI_DESKTOP__ && !!document.querySelector('.composer-input')").catch(() => false), "reloaded renderer");
+  main.ws.close();
+  await invoke("appQuit");
+  await until(async () => {
+    if (child.exitCode !== null || child.signalCode !== null || output.includes('"event":"app.shutdown"')) return true;
+    return page.evaluate(`(() => {
+      const dialog = document.querySelector('[aria-labelledby="lifecycle-confirmation-title"]');
+      const quit = [...(dialog?.querySelectorAll("button") ?? [])].find(button => button.textContent.trim() === "Quit");
+      if (quit) quit.click();
+      return false;
+    })()`).catch(() => false);
+  }, "application shutdown before restart");
+  if (child.exitCode === null && child.signalCode === null) {
+    const exited = new Promise(resolve => child.once("exit", (code, signal) => resolve({ code, signal })));
+    await stopChildProcess(child, exited, { output: () => output });
+  }
+  page.ws.close();
+  child = launch();
+  main = await connect(ports[1], "node"); page = await connect(ports[0], "page");
+  await until(() => page.evaluate("!!window.__PI_DESKTOP__ && !!document.querySelector('.composer-input')").catch(() => false), "restarted renderer");
   await page.evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
   await page.evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(session.id)})`);
   await until(() => page.evaluate("!!document.querySelector('.composer-model-thinking-chip')"), "restored composer");
@@ -163,6 +184,15 @@ try {
   await until(() => page.evaluate("document.querySelector('[aria-label=\"Request budget\"]')?.value === '30000' && document.querySelector('[aria-label=\"Compaction threshold\"]')?.value === '25000'"), "restored budgets");
   await page.evaluate("document.querySelector('.composer-model-thinking-chip').click()");
   const listen = () => page.evaluate("window.__hotSwitchEvents = []; window.__hotSwitchUnsubscribe = piDesktop.on(piDesktop.channels.event.agentMessage, e => window.__hotSwitchEvents.push(e));");
+  await listen();
+  await page.evaluate(`piDesktop.invoke(piDesktop.channels.invoke.agentPrompt, { sessionId: ${JSON.stringify(session.id)}, content: 'x'.repeat(150000) })`);
+  await until(() => page.evaluate("window.__hotSwitchEvents.some(({event}) => event.type === 'error' && ['CONTEXT_TOO_LARGE', 'CONTEXT_COMPACTION_FAILED'].includes(event.error?.code))"), "configured budget rejects oversized prompt");
+  assert.equal(requests.length, 0, "an over-budget prompt must not reach the local provider");
+  await page.evaluate("window.__hotSwitchUnsubscribe()");
+  ({ session } = await invoke("sessionCreate", { title: "Model hot switch follow-up", mode: "agent",
+    providerId: provider.id, modelId: "model-a", projectPath: workspace, permissionMode: "auto" }));
+  receipt.sessionId = session.id;
+  await page.evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(session.id)})`);
   await listen();
   // Session selection can replace the startup editor or restore an empty
   // draft. Only type into an empty editor and submit the exact prompt once.
@@ -181,7 +211,7 @@ try {
   await until(() => toolStarts === 1, "actual Bash tool reached barrier");
   assert.equal(requests.length, 1, "switch barrier precedes the second model request");
   await page.evaluate("document.querySelector('.composer-model-thinking-chip').click()");
-  await page.evaluate("document.querySelector('.composer-model-rail-item[title=\"Hot switch local fixture\"]').click()");
+  await page.evaluate("document.querySelector('.composer-model-rail-item[title=\"Hot switch local fixture\"]')?.click()");
   await until(() => page.evaluate("!!document.querySelector('.composer-model-list [role=menuitemradio][title=\"model-b\"]')"), "model B menu item");
   await page.evaluate("document.querySelector('.composer-model-list [role=menuitemradio][title=\"model-b\"]').click()");
   const queued = () => page.evaluate("Array.from(document.querySelectorAll('[role=status]')).some(e => e.textContent === 'Queued')");

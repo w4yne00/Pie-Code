@@ -689,7 +689,9 @@ window minus headroom; the effective threshold is at most that hard limit. An
 absent value keeps its automatic default, and lowering the model window later
 clamps saved values without rewriting them. The final provider-bound context,
 including extension and retry contributions, and every summary request must
-fit an explicitly configured request budget. Summary planning reserves room
+fit an explicitly configured request budget according to the local token
+estimator. Provider tokenization and multimodal accounting can differ, so this
+does not guarantee the provider's actual input count. Summary planning reserves room
 for its prompt template; an oversized summary fails before provider dispatch.
 Headroom is the maximum of a 16,384-token reserve floor, model
 maximum output capped at 25% of the context window, and a 5% safety margin. The

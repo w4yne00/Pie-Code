@@ -93,7 +93,7 @@ it("emits context before every provider request without persisting the replaceme
   }
 });
 
-it("blocks a transformed request that exceeds the selected input budget", async () => {
+it.each(["context", "before_provider_request"])("blocks an oversized %s extension request", async (hook) => {
   const root = mkdtempSync(join(tmpdir(), "pi-context-budget-"));
   let requests = 0;
   const server = createServer((_request, response) => {
@@ -108,9 +108,10 @@ it("blocks a transformed request that exceeds the selected input budget", async 
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing fixture address");
     const entry = join(root, "context.ts");
-    writeFileSync(entry, `export default function (pi) {
-      pi.on("context", (event) => ({ messages: [...event.messages, { role: "user", content: "x".repeat(160000), timestamp: 0 }] }));
-    }`);
+    const body = hook === "context"
+      ? `({ messages: [...event.messages, { role: "user", content: "x".repeat(160000), timestamp: 0 }] })`
+      : `({ ...event.payload, messages: [...event.payload.messages, { role: "user", content: "x".repeat(160000) }] })`;
+    writeFileSync(entry, `export default function (pi) { pi.on(${JSON.stringify(hook)}, (event) => ${body}); }`);
     const baseUrl = `http://127.0.0.1:${address.port}/v1`;
     runtime = new DesktopAgentRuntime({
       host: { call: async <T>() => undefined as T, onNotification: () => () => {} },

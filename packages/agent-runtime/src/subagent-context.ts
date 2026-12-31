@@ -230,7 +230,7 @@ function outputCapReplayTarget(
   return { api: model.api, provider: model.provider, id: model.id };
 }
 
-function delegateContextBudgetFor(
+export function delegateContextBudgetFor(
   model: Model<Api>,
   messages: AgentMessage[],
   additionalMessages: AgentMessage[] = [],
@@ -329,6 +329,7 @@ async function compactDelegateContext(
           outputBudget: compactionSummaryOutputBudget({
             requestHeadroom: budget.requestHeadroom,
             modelMaxTokens: input.model.maxTokens,
+            requestBudget: (input.model as ContextBudgetModel).requestBudget,
           }),
         }),
       });
