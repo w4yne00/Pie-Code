@@ -125,6 +125,17 @@ provider or model resolution; UI naming and clearing rules are specified in
 alias, drops a blank one, and enforces the 60-character limit by rejecting an
 over-long alias with `MODEL_ALIAS_TOO_LONG`.
 
+`models[].requestBudget` and `models[].compactionThreshold` are optional
+positive integer token counts. They belong to the provider/model binding;
+omission uses the derived defaults. Host writes reject zero and a threshold
+above an explicitly saved request budget. Runtime clamps the effective values
+to the current model window and output reserve. Existing provider JSON reads
+without migration; an older client can discard these new keys if it rewrites a
+provider, so users who roll back should retain a profile backup. The Composer
+sends the revision associated with the edited values as `expectedUpdatedAt`
+on save and reset. Host-core rejects a stale revision before any side effect.
+On conflict, the editor reloads the saved values for review before retrying.
+
 `models[].contextWindowSource` and `models[].maxTokensSource` independently
 record where their corresponding limit came from. `catalog` marks a models.dev
 snapshot that a later correction may replace (a lookup that falls back to the

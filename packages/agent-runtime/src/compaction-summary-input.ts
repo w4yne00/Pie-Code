@@ -209,10 +209,12 @@ function boundToolResultText(text: string): string {
 export function compactionSummaryOutputBudget(input: {
   requestHeadroom: number;
   modelMaxTokens?: number;
+  requestBudget?: number;
 }): number {
   return Math.min(
     Math.floor(input.requestHeadroom * 0.8),
     Math.max(1, Math.round(input.modelMaxTokens || DEFAULT_MAX_TOKENS)),
+    input.requestBudget === undefined ? Infinity : Math.max(1, Math.floor((input.requestBudget - COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS) / 3)),
   );
 }
 
@@ -225,14 +227,18 @@ export function compactionSummaryInputLimit(input: {
   hardLimit: number;
   requestHeadroom: number;
   modelMaxTokens?: number;
+  requestBudget?: number;
 }): number {
-  return Math.max(
+  const limit = Math.max(
     1,
     input.hardLimit +
       input.requestHeadroom -
       compactionSummaryOutputBudget(input) -
       COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS,
   );
+  return input.requestBudget !== undefined && Number.isSafeInteger(input.requestBudget) && input.requestBudget > 0
+    ? Math.max(0, Math.min(limit, input.hardLimit, input.requestBudget - COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS))
+    : limit;
 }
 
 /**
@@ -297,8 +303,9 @@ function chunkTruncationChars(message: AgentMessage, budgetTokens: number): numb
 
 export function planSummaryChunks(
   input: CompactionSummaryInput,
-  options: { summaryInputLimit: number; reserveTokens: number },
+  options: { summaryInputLimit: number; reserveTokens: number; splitOversizedMessages?: boolean },
 ): AgentMessage[][] | undefined {
+  if (options.summaryInputLimit <= Math.max(0, options.reserveTokens)) return undefined;
   const range = [
     ...input.messagesToSummarize,
     ...(input.isSplitTurn ? input.turnPrefixMessages : []),
@@ -321,6 +328,31 @@ export function planSummaryChunks(
       if (chunks.length >= COMPACTION_SUMMARY_MAX_CHUNKS) return undefined;
       current = [];
       tokens = 0;
+    }
+    if (cost > budget && options.splitOversizedMessages) {
+      const content: unknown = (message as { content?: unknown }).content;
+      const block = Array.isArray(content) && content.length === 1 && content[0]?.type === "text" ? content[0] : undefined;
+      const text = typeof content === "string" ? content : block?.text;
+      if (typeof text !== "string") return undefined;
+      for (let start = 0; start < text.length;) {
+        const fragmentFor = (end: number) => {
+          const part = text.slice(start, end);
+          return { ...message, content: block ? [{ ...block, text: part }] : part } as AgentMessage;
+        };
+        let low = start;
+        let high = Math.min(text.length, start + Math.ceil(budget * ESTIMATED_TEXT_CHARS_PER_TOKEN));
+        while (low < high) {
+          const mid = low + Math.ceil((high - low) / 2);
+          if (estimateChunkMessageTokens(fragmentFor(mid)) <= budget) low = mid;
+          else high = mid - 1;
+        }
+        let end = low;
+        if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1]) && /[\uDC00-\uDFFF]/.test(text[end])) end--;
+        if (end <= start || chunks.length >= COMPACTION_SUMMARY_MAX_CHUNKS) return undefined;
+        chunks.push([fragmentFor(end)]);
+        start = end;
+      }
+      continue;
     }
     current.push(
       cost > budget

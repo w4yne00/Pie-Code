@@ -18,6 +18,8 @@ const scratch = await mkdtemp(join(process.env.PI_SCRATCH_DIR || tmpdir(), "pi-m
 const workspace = join(scratch, "workspace"), home = join(scratch, "home");
 await mkdir(workspace); await mkdir(home);
 const requests = [];
+const budgetRequests = [];
+let probingBudgets = true;
 let toolStarts = 0, toolResponse, sequence = 0, output = "", providerFailure;
 const run = promisify(execFile);
 const server = createServer(async (req, res) => {
@@ -30,7 +32,7 @@ const server = createServer(async (req, res) => {
     assert.equal(req.url, "/v1/chat/completions");
     let raw = ""; for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw);
-    requests.push({ body, authorization: req.headers.authorization });
+
     assert.equal(req.headers.authorization, "Bearer local-fixture");
     assert.ok(["model-a", "model-b"].includes(body.model));
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -38,6 +40,14 @@ const server = createServer(async (req, res) => {
       id: `fixture-${++sequence}`, object: "chat.completion.chunk", created: 1, model: body.model,
       choices: [{ index: 0, delta: value, finish_reason: finish }], ...(usage ? { usage } : {}),
     })}\n\n`);
+    if (probingBudgets) {
+      budgetRequests.push(body);
+      delta({ role: "assistant", content: "Budget fixture reply." });
+      delta({}, "stop", { prompt_tokens: 18000, completion_tokens: 8, total_tokens: 18008 });
+      res.end("data: [DONE]\n\n");
+      return;
+    }
+    requests.push({ body, authorization: req.headers.authorization });
     if (body.model === "model-a") {
       assert.equal(requests.length, 1, "A must never be replayed");
       assert.ok(body.tools.some(tool => tool.function?.name === "Bash"));
@@ -109,10 +119,14 @@ const env = { ...systemEnv, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join
   PI_DESKTOP_PLUGIN_MARKET_URL: pathToFileURL(join(scratch, "missing-marketplace-catalog.json")).href,
   PI_DESKTOP_START_MAXIMIZED: "0", ELECTRON_RENDERER_URL: "" };
 if (process.platform === "win32") { env.APPDATA = join(scratch, "roaming"); env.LOCALAPPDATA = join(scratch, "local"); }
-const child = spawn(resolveElectronBinary(root).electronBinary, [
-  `--remote-debugging-port=${ports[0]}`, `--inspect=${ports[1]}`, `--user-data-dir=${join(scratch, "profile")}`, ".",
-], { cwd: join(root, "apps/desktop"), env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
-child.stdout.on("data", chunk => { output += chunk; }); child.stderr.on("data", chunk => { output += chunk; });
+function launch() {
+  const instance = spawn(resolveElectronBinary(root).electronBinary, [
+    `--remote-debugging-port=${ports[0]}`, `--inspect=${ports[1]}`, `--user-data-dir=${join(scratch, "profile")}`, ".",
+  ], { cwd: join(root, "apps/desktop"), env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
+  instance.stdout.on("data", chunk => { output += chunk; }); instance.stderr.on("data", chunk => { output += chunk; });
+  return instance;
+}
+let child = launch();
 let main, page, passed = false, ownedPids = [], cleaned = false;
 const receipt = { scratch, started: new Date().toISOString(), electronPid: child.pid };
 try {
@@ -132,11 +146,107 @@ try {
     contextWindow: id === "model-a" ? 128000 : 64000, maxTokens: 8192, thinkingLevels: ["off"], defaultThinkingLevel: "off" })) });
   await invoke("settingsSet", { language: "en", defaultPermissionMode: "auto",
     ...(process.platform === "win32" ? { defaultCommandShell: "windows-powershell" } : {}) });
-  const { session } = await invoke("sessionCreate", { title: "Model hot switch local fixture", mode: "agent",
+  let { session } = await invoke("sessionCreate", { title: "Model hot switch local fixture", mode: "agent",
     providerId: provider.id, modelId: "model-a", projectPath: workspace, permissionMode: "auto" });
   receipt.sessionId = session.id;
   await page.evaluate(`window.__PI_DESKTOP__.refreshProviders().then(() => window.__PI_DESKTOP__.selectSession(${JSON.stringify(session.id)}))`);
+  await until(() => page.evaluate("!!document.querySelector('.composer-model-thinking-chip')"), "composer model selector");
+  await page.evaluate("document.querySelector('.composer-model-thinking-chip').click()");
+  await until(() => page.evaluate("!!document.querySelector('[aria-label=\"Request budget\"]')"), "budget editor");
+  const toggleMenu = () => page.evaluate("document.querySelector('.composer-model-thinking-chip').click()");
+  async function editBudgets(modelId, requestBudget, compactionThreshold) {
+    if (requestBudget !== undefined) {
+      await page.evaluate(`(() => {
+        for (const [label, value] of [["Request budget", "${requestBudget}"], ["Compaction threshold", "${compactionThreshold}"]]) {
+          const input = document.querySelector('[aria-label="' + label + '"]');
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      })()`);
+    }
+    const action = requestBudget === undefined ? "Reset budgets" : "Save budgets";
+    await page.evaluate(`[...document.querySelectorAll('button')].find(button => button.textContent.trim() === '${action}').click()`);
+    await until(async () => {
+      const saved = (await invoke("providersList")).providers.find(item => item.id === provider.id);
+      const model = saved?.models.find(item => item.id === modelId);
+      return model && model.requestBudget === requestBudget && model.compactionThreshold === compactionThreshold;
+    }, action + " for " + modelId);
+  }
+  async function openBudgets({ id, modelId }, request, threshold) {
+    await page.evaluate(`window.__PI_DESKTOP__.refreshProviders().then(() => window.__PI_DESKTOP__.selectSession(${JSON.stringify(id)}))`);
+    await until(() => page.evaluate(`document.querySelector('.composer-model-thinking-chip')?.textContent.includes('${modelId}')`), "restored composer " + modelId);
+    await toggleMenu();
+    await until(() => page.evaluate(`document.querySelector('[aria-label="Request budget"]')?.value === '${request}' &&
+      document.querySelector('[aria-label="Compaction threshold"]')?.value === '${threshold}'`), "restored budgets " + id);
+  }
+  const createB = async title => (await invoke("sessionCreate", { title, mode: "agent",
+    providerId: provider.id, modelId: "model-b", projectPath: workspace, permissionMode: "auto" })).session;
+  await editBudgets("model-a", 30000, 25000);
+  await toggleMenu();
+  const second = await createB("Custom budget");
+  await openBudgets(second, "", "");
+  await editBudgets("model-b", 45000, 12000);
+  await toggleMenu();
+  main.ws.close();
+  await invoke("appQuit");
+  await until(async () => {
+    if (child.exitCode !== null || child.signalCode !== null || output.includes('"event":"app.shutdown"')) return true;
+    return page.evaluate(`(() => {
+      const dialog = document.querySelector('[aria-labelledby="lifecycle-confirmation-title"]');
+      const quit = [...(dialog?.querySelectorAll("button") ?? [])].find(button => button.textContent.trim() === "Quit");
+      if (quit) quit.click();
+      return false;
+    })()`).catch(() => false);
+  }, "application shutdown before restart");
+  if (child.exitCode === null && child.signalCode === null) {
+    const exited = new Promise(resolve => child.once("exit", (code, signal) => resolve({ code, signal })));
+    await stopChildProcess(child, exited, { output: () => output });
+  }
+  page.ws.close();
+  child = launch();
+  main = await connect(ports[1], "node"); page = await connect(ports[0], "page");
+  await until(() => page.evaluate("!!window.__PI_DESKTOP__ && !!document.querySelector('.composer-input')").catch(() => false), "restarted renderer");
+  await page.evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
+  await openBudgets(session, 30000, 25000);
+  await toggleMenu();
+  await openBudgets(second, 45000, 12000);
+  await toggleMenu();
   const listen = () => page.evaluate("window.__hotSwitchEvents = []; window.__hotSwitchUnsubscribe = piDesktop.on(piDesktop.channels.event.agentMessage, e => window.__hotSwitchEvents.push(e));");
+  // The same two turns cross B's custom threshold but fit its automatic limit.
+  async function probeThreshold(id, expectedSummary) {
+    await page.evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(id)})`);
+    const start = budgetRequests.length;
+    for (const content of ["x".repeat(65000), "Continue the budget probe."]) {
+      await invoke("agentPrompt", { sessionId: id, content });
+      await until(async () => !(await invoke("agentGetStatus", id)).status.isRunning, "budget probe finished");
+    }
+    const sent = budgetRequests.slice(start);
+    assert.equal(sent.length, expectedSummary ? 3 : 2, "two ordinary turns plus any threshold summary");
+    assert.ok(sent.every(body => body.model === "model-b"));
+    assert.ok(sent.some(body => JSON.stringify(body.messages).includes("Continue the budget probe.")));
+    assert.equal(sent.some(body => JSON.stringify(body.messages).includes("context summarization assistant")), expectedSummary);
+    receipt.budgetRequests = [...(receipt.budgetRequests ?? []), sent.length];
+  }
+  await probeThreshold(second.id, true);
+  await openBudgets(second, 45000, 12000);
+  await editBudgets("model-b");
+  await toggleMenu();
+  const reset = await createB("Automatic budget");
+  await openBudgets(reset, "", "");
+  await toggleMenu();
+  await probeThreshold(reset.id, false);
+  await openBudgets(session, 30000, 25000);
+  await toggleMenu();
+  probingBudgets = false;
+  await listen();
+  await page.evaluate(`piDesktop.invoke(piDesktop.channels.invoke.agentPrompt, { sessionId: ${JSON.stringify(session.id)}, content: 'x'.repeat(150000) })`);
+  await until(() => page.evaluate("window.__hotSwitchEvents.some(({event}) => event.type === 'error' && ['CONTEXT_TOO_LARGE', 'CONTEXT_COMPACTION_FAILED'].includes(event.error?.code))"), "configured budget rejects oversized prompt");
+  assert.equal(requests.length, 0, "an over-budget prompt must not reach the local provider");
+  await page.evaluate("window.__hotSwitchUnsubscribe()");
+  ({ session } = await invoke("sessionCreate", { title: "Model hot switch follow-up", mode: "agent",
+    providerId: provider.id, modelId: "model-a", projectPath: workspace, permissionMode: "auto" }));
+  receipt.sessionId = session.id;
+  await page.evaluate(`window.__PI_DESKTOP__.selectSession(${JSON.stringify(session.id)})`);
   await listen();
   // Session selection can replace the startup editor or restore an empty
   // draft. Only type into an empty editor and submit the exact prompt once.
@@ -155,7 +265,7 @@ try {
   await until(() => toolStarts === 1, "actual Bash tool reached barrier");
   assert.equal(requests.length, 1, "switch barrier precedes the second model request");
   await page.evaluate("document.querySelector('.composer-model-thinking-chip').click()");
-  await page.evaluate("document.querySelector('.composer-model-rail-item[title=\"Hot switch local fixture\"]').click()");
+  await page.evaluate("document.querySelector('.composer-model-rail-item[title=\"Hot switch local fixture\"]')?.click()");
   await until(() => page.evaluate("!!document.querySelector('.composer-model-list [role=menuitemradio][title=\"model-b\"]')"), "model B menu item");
   await page.evaluate("document.querySelector('.composer-model-list [role=menuitemradio][title=\"model-b\"]').click()");
   const queued = () => page.evaluate("Array.from(document.querySelectorAll('[role=status]')).some(e => e.textContent === 'Queued')");

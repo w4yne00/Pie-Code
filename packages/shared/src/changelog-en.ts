@@ -4,6 +4,7 @@ export const enEntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
     highlights: [
+      "Search configured services and set each model’s request budget and compaction threshold from the Composer.",
       "Plugin file scans run asynchronously. Unresponsive plugin hosts are stopped so you can enable the plugin again.",
       "Keep installed plugins on upgrade or switch to a bundled copy after restart. File Manager asks separately for new file access and external links.",
       "Find, preview and save earlier file versions by turn in new sessions, even after background work finishes.",

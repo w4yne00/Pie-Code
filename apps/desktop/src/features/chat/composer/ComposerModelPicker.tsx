@@ -6,6 +6,7 @@ import { IconBot, IconChevronDown, IconZap } from "../../../components/icons";
 import { TooltipButton } from "../../../components/ui";
 import type { useComposerModelMenu } from "./hooks/useComposerModelMenu";
 import { ThinkingLevelSlider } from "./ThinkingLevelSlider";
+import { ComposerContextBudget } from "./ComposerContextBudget";
 
 type ModelMenuController = ReturnType<typeof useComposerModelMenu>;
 
@@ -24,6 +25,8 @@ export type ComposerModelPickerProps = {
   rootActions?: ReactNode;
   /** Opens the Models settings destination; omitted where Settings is the host. */
   onOpenModelSettings?: () => void;
+  allowContextBudget?: boolean;
+  contextBudgetDisabled?: boolean;
 };
 
 /** Model/reasoning picker with its keyboard and focus contract intact. */
@@ -40,6 +43,8 @@ export function ComposerModelPicker({
   onCloseOtherMenus,
   rootActions,
   onOpenModelSettings,
+  allowContextBudget = false,
+  contextBudgetDisabled = false,
 }: ComposerModelPickerProps) {
   const {
     open,
@@ -129,6 +134,10 @@ export function ComposerModelPicker({
             onOpenModelSettings();
           } : undefined}
         />
+        {allowContextBudget && selectedProviderId && selectedModelId ? (
+          <ComposerContextBudget key={`${selectedProviderId}:${selectedModelId}`} t={t}
+            providerId={selectedProviderId} modelId={selectedModelId} disabled={controlsBlocked || contextBudgetDisabled} />
+        ) : null}
         {thinkingMenuLevels.length > 1 ? (
           <div className="composer-model-reasoning">
             <span className="composer-model-reasoning-label" aria-hidden="true">

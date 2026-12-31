@@ -245,6 +245,8 @@ import {
   clampOutputToContext,
   effectiveModelContextWindow,
   estimateOutputCapInputTokens,
+  checkRequestBudget,
+  estimateProviderPayloadTokens,
   requestTranscript,
   supportsMidConversationSystemMessages,
   truncateTextWithinOutputCap,
@@ -2301,10 +2303,29 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         };
         const usageTurnId = this.turnId;
         const openAttempt = (retryOptions: SimpleStreamOptions, input = requestContext) => {
+          // Extensions and retry-time plugin context can change the request
+          // after preflight. Enforce the configured input limit on that final
+          // payload, including system instructions and tool declarations.
+          const budget = checkRequestBudget(
+            input, m, binding.provider.modelConfig?.requestBudget,
+            "transformed input token count exceeds the configured request budget",
+          );
           // Each network attempt owns its idle clock and abort signal.
           const stallAbort = new AbortController();
+          const onPayload = retryOptions.onPayload;
           const timedOptions = {
             ...retryOptions,
+            ...(budget && onPayload ? {
+              onPayload: async (payload: unknown, payloadModel: typeof m) => {
+                const before = estimateProviderPayloadTokens(payload);
+                const replacement = await onPayload(payload, payloadModel);
+                const growth = Math.max(0, estimateProviderPayloadTokens(replacement ?? payload) - before);
+                if (budget.tokens + growth >= budget.hardLimit) {
+                  throw new Error("CONTEXT_TOO_LARGE: transformed provider payload exceeds the configured input token count");
+                }
+                return replacement;
+              },
+            } : {}),
             signal: AbortSignal.any([
               ...(retryOptions.signal ? [retryOptions.signal] : []),
               stallAbort.signal,
@@ -8017,6 +8038,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       hardLimit: budget.hardLimit,
       requestHeadroom: budget.requestHeadroom,
       modelMaxTokens: this.model.maxTokens,
+      requestBudget: this.provider.modelConfig?.requestBudget,
     });
   }
 
@@ -8073,11 +8095,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       outputBudget: compactionSummaryOutputBudget({
         requestHeadroom: budget.requestHeadroom,
         modelMaxTokens: this.model.maxTokens,
+        requestBudget: this.provider.modelConfig?.requestBudget,
       }),
     });
     return planSummaryChunks(reduced, {
       summaryInputLimit: this.summaryInputLimit(budget),
       reserveTokens,
+      splitOversizedMessages: this.provider.modelConfig?.requestBudget !== undefined,
     });
   }
 
@@ -8387,6 +8411,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           outputBudget: compactionSummaryOutputBudget({
             requestHeadroom: budget.requestHeadroom,
             modelMaxTokens: this.model.maxTokens,
+            requestBudget: this.provider.modelConfig?.requestBudget,
           }),
           plannedChunks: 0,
         },
@@ -8419,6 +8444,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       outputBudget: compactionSummaryOutputBudget({
         requestHeadroom: budget.requestHeadroom,
         modelMaxTokens: this.model.maxTokens,
+        requestBudget: this.provider.modelConfig?.requestBudget,
       }),
       plannedChunks: chunks?.length ?? 1,
     };
@@ -8434,6 +8460,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           outputBudget: compactionSummaryOutputBudget({
             requestHeadroom: budget.requestHeadroom,
             modelMaxTokens: this.model.maxTokens,
+            requestBudget: this.provider.modelConfig?.requestBudget,
           }),
           plannedChunks: 0,
         },

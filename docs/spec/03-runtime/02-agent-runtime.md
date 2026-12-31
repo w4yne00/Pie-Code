@@ -682,8 +682,21 @@ or persist in history. Neither form appears in the visible transcript or
 triggers a separate request.
 
 The hard boundary is the model context window minus request headroom. Automatic
-compaction starts at 90% of `hardLimit`; this deterministic margin is not
-configurable. Headroom is the maximum of a 16,384-token reserve floor, model
+compaction starts by default at 90% of `hardLimit`. A model binding may
+independently specify an input request budget and compaction threshold in tokens.
+The effective hard limit is the lesser of the configured budget and the model
+window minus headroom; the effective threshold is at most that hard limit. An
+absent value keeps its automatic default, and lowering the model window later
+clamps saved values without rewriting them. The final provider-bound context,
+including extension and retry contributions, and every summary request must
+fit an explicitly configured request budget according to the local token
+estimator. Provider tokenization and multimodal accounting can differ, so this
+does not guarantee the provider's actual input count. Summary planning reserves room
+for its prompt template; an oversized summary fails before provider dispatch.
+With a configured request budget, an oversized plain-text message is split
+across summary requests without dropping its tail. An oversized structured
+message that cannot be split safely follows the existing degraded recovery path.
+Headroom is the maximum of a 16,384-token reserve floor, model
 maximum output capped at 25% of the context window, and a 5% safety margin. The
 reserve floor is itself capped at half the window. The cut-point target used by
 the runtime-owned preparation is derived from the model window as 20% of the hard budget clamped to
@@ -693,7 +706,7 @@ boundary falls, not what survives it. The active-user retention limit is
 small window and leave the summary no room. A fallback's window is capped by
 25% of the hard budget and by the room the carried-forward summary and the
 recovery notice leave, so recovery cannot install a checkpoint the guard
-rejects. None of these values are configurable.
+rejects. Retention and reserve values remain derived.
 
 **Estimate calibration (D606).** Every threshold above is compared against one
 number, corrected against observed request usage. The runtime estimator anchors

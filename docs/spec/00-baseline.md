@@ -207,7 +207,7 @@
      naked historical user messages after a completed turn), durable host
      checkpoints, and one overflow retry. The model can request a new window through
      `new_context`; every compaction adds a transcript row and one warning.
-     No user-facing settings**
+     Per-model request and compaction token limits are editable in the Composer**
 44. Plan tools and policy: **Read / Glob / Grep / BrowserPreview / Bash plus
     `EnterPlanMode` and `SubmitPlan`; Write/Edit/plugin and
     unknown tools are denied. Bash follows `ask`, `accept-edits`, or `auto`, so

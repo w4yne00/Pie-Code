@@ -191,6 +191,21 @@ pub(crate) fn validate_model_aliases(bindings: &[ModelBinding]) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn validate_model_context_budgets(bindings: &[ModelBinding]) -> Result<()> {
+    for binding in bindings {
+        if binding.request_budget == Some(0)
+            || binding.compaction_threshold == Some(0)
+            || matches!((binding.compaction_threshold, binding.request_budget), (Some(threshold), Some(budget)) if threshold > budget)
+        {
+            bail!(
+                "MODEL_CONTEXT_BUDGET_INVALID: invalid context budget for model \"{}\"",
+                binding.id
+            );
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn config_limit_u32(raw: &str, key: &str) -> Option<u32> {
     let value = config_value(raw)?.get("limits")?.get(key)?.as_u64()?;
     u32::try_from(value).ok().filter(|v| *v > 0)

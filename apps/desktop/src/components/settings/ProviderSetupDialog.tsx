@@ -21,6 +21,7 @@ import {
   type ProviderPublic,
 } from "@pi-desktop/shared";
 import { api } from "../../lib/api";
+import { providerEditError } from "../../lib/provider-edit-error";
 import { useAppStore } from "../../stores/app-store";
 import { pairsToRecord, recordToPairs } from "../extensions/KeyValueRows";
 import { OverlayBackdrop, Button, Field, HelpIcon, Input, portalOverlay } from "../ui";
@@ -130,6 +131,7 @@ export function ProviderSetupDialog({
   const [headerPairs, setHeaderPairs] = useState(() => recordToPairs(provider?.headers));
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [models, setModels] = useState<ModelBinding[]>(initialDraft?.models ?? provider?.models ?? []);
+  const [initialUpdatedAt] = useState(provider?.updatedAt);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const showToast = useAppStore((state) => state.showToast);
@@ -379,6 +381,7 @@ export function ProviderSetupDialog({
       if (provider) {
         const result = await api.updateProvider({
           id: provider.id,
+          expectedUpdatedAt: initialUpdatedAt,
           name: providerName,
           // A row whose stored wire format differs from the published preset is
           // no longer that preset, but its catalog identity is still its own.
@@ -411,9 +414,7 @@ export function ProviderSetupDialog({
         await onSaved(result.provider, persisted, imageModelIdsToSave);
       }
     } catch (cause) {
-      showToast(cause instanceof Error ? cause.message : String(cause), {
-        variant: "error",
-      });
+      showToast(providerEditError(cause, t), { variant: "error" });
     } finally {
       setSaving(false);
     }

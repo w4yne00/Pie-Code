@@ -2594,3 +2594,28 @@ Image-model marking explains chat/default-menu exclusion and distinguishes gener
   DEB hashes, installed worker and WASM loading, clean install, both upgrade
   profiles, rollback, UKUI and process-tree network traces separately on
   Kylin V10 SP1 2403 ARM64. Local fixture results do not qualify the DEB.
+
+
+## E2E-MODEL-context-budgets: Search a service and tune its model budgets
+
+- **Goal**: configure independent input and compaction limits per saved model.
+- **Preconditions**: a manually configured provider with two models and a
+  controlled local model endpoint; the provider has no real credentials.
+- **Steps**: Search for the provider in the Composer model menu. Set a request
+  budget and a lower compaction threshold, send a request, switch models, set
+  different values, restart and revisit each model. Try zero, non-numeric,
+  above-window and reversed values; then restore defaults. Exercise a long
+  context across the threshold and the hard boundary. Repeat the same turns
+  after reset and compare summary requests. In another window, change a saved
+  value before the first window submits a save or reset.
+- **Expected**: Search finds the configured provider. Values persist per model;
+  invalid values do not save. Requests use the selected model's limits,
+  compaction begins at the threshold, and an over-budget request is protected.
+  Effective limits never exceed the current model window less output reserve.
+  Reset restores the automatic limits without changing another model.
+  A stale save or reset reports the conflict and reloads the latest values.
+- **Specs**: `03-runtime/02-agent-runtime.md`, `03-runtime/12-provider-config-schema.md`,
+  `04-ux/08-component-spec.md`.
+- **Acceptance**: component interaction, provider persistence, and runtime
+  loopback request checks; Kylin offline acceptance remains a release gate.
+- **Milestone**: M6+. **Status**: implemented candidate.

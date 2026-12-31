@@ -37,6 +37,7 @@ import {
   hostedSearchReplayProjection,
   type HostedSearchReplayOptions,
 } from "@earendil-works/pi-ai/utils/hosted-search";
+import { contextBudgetLimitsFor } from "./context-budget.js";
 import { truncateTextWithMarker } from "./agent-messages.js";
 
 /** Structural view of the request context; assignable from pi-ai's `Context`. */
@@ -152,6 +153,37 @@ export function countCjkChars(text: string): number {
     }
   }
   return count;
+}
+
+/** Check the final request once and reuse its estimate for payload hook growth. */
+export function checkRequestBudget(
+  context: OutputCapContext,
+  model: Model<Api>,
+  requestBudget: number | undefined,
+  overflowMessage: string,
+) {
+  if (requestBudget === undefined) return undefined;
+  const limits = contextBudgetLimitsFor({ ...model, requestBudget });
+  const tokens = estimateOutputCapInputTokens(context, model);
+  if (tokens >= limits.hardLimit) {
+    throw new Error(`CONTEXT_TOO_LARGE: ${overflowMessage}`);
+  }
+  return { ...limits, tokens };
+}
+
+/** Estimate serialized payload growth while charging inline images as images. */
+export function estimateProviderPayloadTokens(payload: unknown): number {
+  const encoded = JSON.stringify(payload, function (key, value: unknown) {
+    if (typeof value !== "string") return value;
+    const parent = this as Record<string, unknown>;
+    const mime = parent?.media_type ?? parent?.mime_type ?? parent?.mimeType;
+    if (/^data:image\/[^;]+;base64,/i.test(value) ||
+        (key === "data" && typeof mime === "string" && mime.startsWith("image/"))) {
+      return "i".repeat(ESTIMATED_CHARS_PER_IMAGE);
+    }
+    return value;
+  }) ?? "";
+  return Math.ceil(encoded.length / CHARS_PER_TOKEN) + Math.ceil(countCjkChars(encoded) * 0.75);
 }
 
 function stringifyForEstimate(value: unknown): string {

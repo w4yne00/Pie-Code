@@ -8240,6 +8240,42 @@ describe("DesktopAgentRuntime compaction restore", () => {
 });
 
 describe("DesktopAgentRuntime per-turn context protection", () => {
+  it("enforces a selected model's input budget before calling its provider", async () => {
+    const events = vi.fn();
+    const requests: AgentMessage[][] = [];
+    const runtime = createRuntime({
+      onEvent: events,
+      compactionSettings: { enabled: false, reserveTokens: 16_384, keepRecentTokens: 20_000 },
+      provider: { ...provider, modelConfig: { ...provider.modelConfig!, requestBudget: 3_000 } },
+    });
+    const streamSimple = scriptedStream([], requests);
+    (runtime as unknown as { models: { streamSimple: typeof streamSimple } }).models = { streamSimple };
+    try {
+      await runtime.prompt("x".repeat(20_000), "user-budget");
+      expect(requests).toHaveLength(0);
+      expect(events.mock.calls.map(([envelope]) => (envelope as AgentEventEnvelope).event)).toContainEqual(
+        expect.objectContaining({ type: "error", error: expect.objectContaining({ code: "CONTEXT_TOO_LARGE" }) }),
+      );
+    } finally {
+      await runtime.dispose();
+    }
+  });
+  it("sends a request that fits the selected model's input budget", async () => {
+    const requests: AgentMessage[][] = [];
+    const runtime = createRuntime({
+      compactionSettings: { enabled: false, reserveTokens: 16_384, keepRecentTokens: 20_000 },
+      provider: { ...provider, modelConfig: { ...provider.modelConfig!, requestBudget: 100_000 } },
+    });
+    const streamSimple = scriptedStream([], requests);
+    (runtime as unknown as { models: { streamSimple: typeof streamSimple } }).models = { streamSimple };
+    try {
+      await runtime.prompt("Reply to this request.", "user-within-budget");
+      expect(requests).toHaveLength(1);
+      expect(JSON.stringify(requests[0])).toContain("Reply to this request.");
+    } finally {
+      await runtime.dispose();
+    }
+  });
   const toolResult = {
     role: "toolResult" as const,
     toolCallId: "tool-call-1",

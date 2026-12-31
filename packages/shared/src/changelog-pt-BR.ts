@@ -4,6 +4,7 @@ export const ptBREntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
     highlights: [
+      "Pesquise serviços configurados e ajuste o orçamento e o limite de compactação de cada modelo na caixa de entrada.",
       "Os plugins verificam arquivos de forma assíncrona. Se o processo de um plugin parar de responder, ele será encerrado e você poderá reativar o plugin.",
       "A atualização mantém os plugins instalados. Você pode escolher a versão integrada para a próxima inicialização. O gerenciador de arquivos solicita separadamente as novas permissões de leitura de arquivos e de abertura de links externos.",
       "Em novas sessões, visualize e salve versões por solicitação, inclusive as de tarefas em segundo plano.",

@@ -221,6 +221,9 @@ export type ModelBinding = {
    * `effectiveContextWindow`. */
   contextWindowSource?: ContextWindowSource;
   maxTokens: number;
+  /** Optional input-context hard limit and automatic compaction point, in tokens. */
+  requestBudget?: number;
+  compactionThreshold?: number;
   /** Provenance of `maxTokens`, independent of `contextWindowSource`. */
   maxTokensSource?: ModelLimitSource;
   thinkingLevels: ThinkingLevel[];

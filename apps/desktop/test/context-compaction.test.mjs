@@ -56,7 +56,7 @@ const [
   read("../../../packages/i18n/src/locales/en/index.ts"),
   read("../../../packages/agent-runtime/src/subagent.ts"),
   read("../../../packages/agent-runtime/src/subagent-context.ts"),
-  read("../../../packages/agent-runtime/src/context-budget.ts"),
+  read("../../../packages/shared/src/context-budget-limits.ts"),
   read("../../../packages/agent-runtime/src/delegation-history.ts"),
   read("../../../packages/agent-runtime/src/compaction-tail.ts"),
   read("../../../packages/agent-runtime/src/checkpoint-retained-tail.ts"),
@@ -133,8 +133,8 @@ test("a delegate gets the session's turn-boundary budget protection (ADR 0299)",
   // The delegate Agent wires the same hook the session does, and the budget
   // comes from the shared module evaluated against the run's resolved model.
   assert.match(subagent, /prepareNextTurnWithContext:\s*\(context, signal\)\s*=>/);
-  assert.match(subagent, /from "\.\/context-budget\.js"/);
-  assert.match(subagent, /contextBudgetFor\(/);
+  assert.match(subagent, /from "\.\/subagent-context\.js"/);
+  assert.match(subagent, /delegateContextBudgetFor\(/);
   // Terminal failure is the actionable delegate code, never the provider's
   // raw overflow text; the remap happens only after fallback had its chance.
   assert.match(subagent, /"SUBAGENT_CONTEXT_OVERFLOW"/);
@@ -142,7 +142,7 @@ test("a delegate gets the session's turn-boundary budget protection (ADR 0299)",
   assert.match(subagent, /error\.code === "CONTEXT_TOO_LARGE"/);
   // Fallback alternatives are re-evaluated against their own window before
   // switching; one that cannot fit is skipped with the reason recorded.
-  assert.match(subagent, /contextBudgetFor\(binding\.model, carried\)/);
+  assert.match(subagent, /delegateContextBudgetFor\(binding\.model, carried,/);
   assert.match(
     subagent,
     /budget\.tokens >= budget\.hardLimit[\s\S]*?recordModelFailure\(identity/,

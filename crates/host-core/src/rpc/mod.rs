@@ -705,7 +705,12 @@ fn config_sync_rpc_err(error: impl ToString) -> JsonRpcError {
 
 fn provider_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
-    for error_code in ["MODEL_ALIAS_TOO_LONG", "MODEL_BINDINGS_DEGRADED"] {
+    for error_code in [
+        "MODEL_ALIAS_TOO_LONG",
+        "MODEL_BINDINGS_DEGRADED",
+        "MODEL_CONTEXT_BUDGET_INVALID",
+        "PROVIDER_CONFLICT",
+    ] {
         if message.starts_with(&format!("{error_code}:")) {
             return rpc_err(1002, message, error_code);
         }

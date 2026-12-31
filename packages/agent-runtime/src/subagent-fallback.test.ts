@@ -315,4 +315,21 @@ describe("subagent model fallback over real transport", () => {
     ]);
   });
 
+  it("skips a fallback when its input budget cannot hold the tool declarations", async () => {
+    const f = await fixture({ failureStatus: { primary: 413 } });
+    const base = f.provider("secondary");
+    const small: RuntimeProviderConfig = { ...base, modelConfig: {
+      ...genericModelConfig("secondary", base.baseUrl!), contextWindow: 128_000,
+      maxTokens: 8_192, requestBudget: 4_000,
+    } };
+    const tool: AgentTool = { name: "Large", label: "Large", description: "s".repeat(20_000),
+      parameters: Type.Object({}), execute: async () => ({ content: [], details: {} }) };
+    const result = await f.run({ tools: [tool],
+      fallbackModels: [{ key: "secondary/secondary", provider: small }] });
+    expect(result.status).toBe("failed");
+    expect(f.requests.map((request) => request.model)).toEqual(["primary"]);
+    expect(result.error?.code).toBe("SUBAGENT_CONTEXT_OVERFLOW");
+    expect(result.modelFailures).toContainEqual(expect.objectContaining({ model: "secondary/secondary", code: "SUBAGENT_CONTEXT_OVERFLOW" }));
+  });
+
 });

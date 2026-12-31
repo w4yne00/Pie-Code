@@ -37,6 +37,8 @@ import {
   withSessionPromptCacheKey,
 } from "./session-affinity.js";
 import { compactionRequestShape, type CompactionRequestShape } from "./compaction-diagnostics.js";
+import { checkRequestBudget } from "./output-cap.js";
+import { compactionSummaryOutputBudget } from "./compaction-summary-input.js";
 
 /**
  * The header set `streamFn` puts on a turn, applied to a summary request.
@@ -129,8 +131,21 @@ export function withCompactionRequestHeaders(
   onRequestShape?: (shape: CompactionRequestShape) => void,
 ): Models {
   const completeSimple: Models["completeSimple"] = async (model, context, options) => {
+    const requestBudget = provider.modelConfig?.requestBudget;
+    const budget = checkRequestBudget(
+      context, model, requestBudget,
+      "summary input token count exceeds the configured request budget",
+    );
     const identity = { ...requestUsageIdentity(model, provider.id), costStatus: nativeCostStatus(provider.modelConfig?.nativeCost) };
     const requestOptions = compactionRequestOptions({ provider, sessionId, model, context, options });
+    if (budget) {
+      const outputBudget = compactionSummaryOutputBudget({
+        requestHeadroom: budget.requestHeadroom,
+        modelMaxTokens: model.maxTokens,
+        requestBudget,
+      });
+      requestOptions.maxTokens = Math.min(requestOptions.maxTokens ?? outputBudget, outputBudget);
+    }
     const previousOnPayload = requestOptions.onPayload;
     if (
       SUMMARY_CONVERSATION_APIS.has(model.api) ||

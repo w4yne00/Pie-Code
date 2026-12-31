@@ -17,6 +17,7 @@ import {
 } from "@pi-desktop/shared";
 import { useAppStore } from "../../stores/app-store";
 import { api } from "../../lib/api";
+import { providerEditError } from "../../lib/provider-edit-error";
 import {
   beginOAuthLogin,
   type OAuthLoginSession,
@@ -217,6 +218,7 @@ export function useVendorAccounts(enabled = true) {
     try {
       await api.updateProvider({
         id: provider.id,
+        expectedUpdatedAt: form.expectedUpdatedAt,
         oauthAccountLabel: form.name.trim(),
         defaultModelId: form.modelId.trim(),
         models: form.models,
@@ -232,9 +234,7 @@ export function useVendorAccounts(enabled = true) {
       showToast(t("settings.vendorAccountUpdated"), { variant: "success" });
       return true;
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), {
-        variant: "error",
-      });
+      showToast(providerEditError(error, t), { variant: "error" });
       return false;
     } finally {
       setSavingAccount(false);

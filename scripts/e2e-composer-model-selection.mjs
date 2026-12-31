@@ -96,7 +96,7 @@ app.whenReady().then(async () => {
   assert.equal(code, 0, output.slice(-5000));
   assert.deepEqual(
     { model: result.model, switchedLevel: result.switchedLevel, level: result.level },
-    { model: "model-b", switchedLevel: "high", level: "low" },
+    { model: "model-b", switchedLevel: "high", level: "high" },
   );
   assert.deepEqual(
     result.writes.map(({ modelId, thinkingLevel }) => ({ modelId, thinkingLevel })),
@@ -104,9 +104,11 @@ app.whenReady().then(async () => {
       { modelId: "model-b", thinkingLevel: "high" },
       { modelId: "model-b", thinkingLevel: "low" },
       { modelId: "model-b", thinkingLevel: "low" },
+      { modelId: "model-a", thinkingLevel: "high" },
+      { modelId: "model-b", thinkingLevel: "high" },
     ],
   );
-  console.log("PASS Composer applies a switched model default and preserves same-model manual thinking");
+  console.log("PASS Composer model selection and per-model context budgets");
 } finally {
   await rm(temp, { recursive: true, force: true });
 }

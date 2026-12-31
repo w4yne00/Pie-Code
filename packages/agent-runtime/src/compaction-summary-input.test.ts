@@ -220,6 +220,14 @@ describe("reduceSummaryInput", () => {
 });
 
 describe("compactionSummaryInputLimit", () => {
+  it("never allows a summary request above the configured input budget", () => {
+    expect(compactionSummaryInputLimit({
+      hardLimit: 70_000,
+      requestHeadroom: 16_384,
+      modelMaxTokens: 8_192,
+      requestBudget: 70_000,
+    })).toBe(70_000 - COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS);
+  });
   it("leaves the summary its own output allowance and the prompt template", () => {
     const limit = compactionSummaryInputLimit({
       hardLimit: 100_000,
@@ -283,6 +291,15 @@ describe("planSummaryChunks", () => {
     expect(text).toContain(SUMMARY_CHUNK_TRUNCATION_MARKER.trim());
     expect(text.length).toBeLessThan(200_000);
     expect(chunks![0]![0]!.role).toBe("user");
+  });
+
+  it("preserves oversized text across chunks for a configured request budget", () => {
+    const text = "start" + "中abc".repeat(3_000) + "end";
+    const chunks = planSummaryChunks(input([user(text)]), { summaryInputLimit: 2_000, reserveTokens: 500, splitOversizedMessages: true });
+    expect(chunks!.length).toBeGreaterThan(1);
+    const parts = chunks!.flat().map((message) => (message as { content: Array<{ text: string }> }).content[0].text);
+    expect(parts.join("")).toBe(text);
+    expect(chunks!.every((chunk) => estimateSummaryPromptTokens(input(chunk)) < 1_500)).toBe(true);
   });
 
   it("plans nothing for an empty range", () => {

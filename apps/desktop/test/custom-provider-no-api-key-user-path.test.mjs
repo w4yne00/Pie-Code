@@ -25,6 +25,8 @@ const calls = [];
 let createdProvider = null;
 let updatedProvider = null;
 let updateInput = null;
+let enforceProviderVersion = false;
+const toastMessages = [];
 let savedCallback = false;
 let catalogFixture;
 window.addEventListener("error", (event) => {
@@ -86,6 +88,9 @@ window.piDesktop = {
     }
     if (channel === "pi-desktop/providers/update") {
       updateInput = input;
+      if (enforceProviderVersion && input.expectedUpdatedAt !== createdProvider.updatedAt) {
+        return { ok: false, error: { code: "PROVIDER_CONFLICT", message: "provider changed" } };
+      }
       updatedProvider = {
         ...createdProvider,
         ...input,
@@ -104,7 +109,7 @@ await i18n.use(initReactI18next).init({
   resources: { en: { translation: flattenCatalog(catalogs.en) } },
   interpolation: { escapeValue: false },
 });
-useAppStore.setState({ providers: [] });
+useAppStore.setState({ providers: [], showToast: (message) => toastMessages.push(message) });
 
 const frame = () => new Promise(requestAnimationFrame);
 async function settle() { await frame(); await frame(); }
@@ -186,6 +191,17 @@ window.customProviderNoApiKeyProbe = async () => {
   const noAuthProvider = structuredClone(createdProvider);
   check(noAuthProvider.authKind === "none" && !Object.hasOwn(noAuthProvider, "secretValue"),
     "an empty API key did not automatically save as no-auth");
+
+  edit(noAuthProvider, "edit-stale-provider");
+  createdProvider = { ...noAuthProvider, updatedAt: "2026-10-13T00:00:01.000Z",
+    models: noAuthProvider.models.map((model) => ({ ...model, requestBudget: 12000 })) };
+  enforceProviderVersion = true;
+  flushSync(() => button("Save provider").click());
+  await waitFor(() => toastMessages.some((message) => message.includes("Close and reopen")), "stale edit conflict was not shown");
+  check(updateInput.expectedUpdatedAt === noAuthProvider.updatedAt && createdProvider.models[0].requestBudget === 12000,
+    "a stale editor overwrote the budget saved in another window");
+  enforceProviderVersion = false;
+  createdProvider = noAuthProvider;
 
   edit(noAuthProvider, "edit-no-auth-unchanged");
   const unchangedNoAuth = await saveEdit();
