@@ -56,7 +56,8 @@ test("session reads use a bounded tail and load older pages on demand", () => {
   // older pages rather than the surface requesting them for whichever session
   // happens to be active.
   assert.match(pane, /hasMoreBefore=\{transcript\.hasMoreBefore\}/);
-  assert.match(pane, /onLoadOlder=\{\(\) => loadTranscriptPage\(sessionId, "before"\)\}/);
+  assert.match(pane, /const loadOlder = useCallback\(\(\) => loadTranscriptPage\(sessionId, "before"\)/);
+  assert.match(pane, /onLoadOlder=\{loadOlder\}/);
 });
 
 test("Desktop session reads are coalesced, bounded, and never globally serialized", () => {

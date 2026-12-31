@@ -3,10 +3,11 @@ import {
   estimateMessageTokens as estimateProviderMessageTokens,
   getLastAssistantUsageInfo,
 } from "@earendil-works/pi-ai/utils/estimate";
-import { LocalRequestError } from "@earendil-works/pi-ai";
+import { getCurrentSystemMessage, LocalRequestError } from "@earendil-works/pi-ai";
 import { validateHostedSearchMessages } from "@earendil-works/pi-ai/utils/hosted-search";
 import type { Api, Message, Model } from "@earendil-works/pi-ai";
 import { contextOccupancyTokens } from "@pi-desktop/shared";
+import { estimateOutputCapInputTokens } from "./output-cap.js";
 
 /** Keep character caps aligned with pi-ai 1.1.0's text-token estimator. */
 export const ESTIMATED_TEXT_CHARS_PER_TOKEN = 3.5;
@@ -16,6 +17,7 @@ export type ContextUsageEstimate = {
   usageTokens: number;
   trailingTokens: number;
   lastUsageIndex: number | null;
+  systemEstimate?: { raw: number; safe: number; changed?: boolean };
 };
 
 function textAndImageChars(content: unknown): number {
@@ -106,4 +108,34 @@ export function estimateContextTokens(
     trailingTokens,
     lastUsageIndex,
   };
+}
+
+/** Estimate a request whose adapter folds system updates into one current state. */
+export function estimateFoldedContextTokens(messages: AgentMessage[], model: Model<Api>): ContextUsageEstimate {
+  const estimate = estimateContextTokens(messages, model);
+  const systemTokens = (items: AgentMessage[]): [number, number] => {
+    const system = getCurrentSystemMessage(items);
+    if (!system) return [0, 0];
+    const raw = estimateTokens(system, model);
+    return [raw, Math.max(raw, estimateOutputCapInputTokens({ messages: [system] }, model))];
+  };
+  if (estimate.lastUsageIndex === null) {
+    const [rawSystem, safeSystem] = systemTokens(messages);
+    const tokens = safeSystem + messages.reduce(
+      (sum, message) => sum + (message.role === "system" ? 0 : estimateTokens(message, model)), 0,
+    );
+    return { tokens, usageTokens: 0, trailingTokens: tokens, lastUsageIndex: null,
+      systemEstimate: { raw: rawSystem, safe: safeSystem } };
+  }
+  const prefix = messages.slice(0, estimate.lastUsageIndex + 1);
+  const tail = messages.slice(estimate.lastUsageIndex + 1);
+  const [rawCurrent, safeCurrent] = systemTokens(messages);
+  const [rawPrefix, safePrefix] = systemTokens(prefix);
+  const rawDelta = Math.max(0, rawCurrent - rawPrefix);
+  const systemDelta = Math.max(rawDelta, safeCurrent - safePrefix);
+  const trailingTokens = systemDelta + tail.reduce(
+    (sum, message) => sum + (message.role === "system" ? 0 : estimateTokens(message, model)), 0,
+  );
+  return { ...estimate, trailingTokens, tokens: estimate.usageTokens + trailingTokens,
+    systemEstimate: { raw: rawDelta, safe: systemDelta, changed: tail.some((message) => message.role === "system") } };
 }

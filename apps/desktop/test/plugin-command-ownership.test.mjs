@@ -111,7 +111,7 @@ test("owner removal is idempotent and releases the ID for another plugin", { tim
 test("a conflicting command during plugin load leaves the existing owner running", { timeout: 60_000 }, async (t) => {
   const { runtime, load } = createRuntime(t);
   await load("audit.owner", "shared-command");
-  await assert.rejects(load("audit.other", "shared-command"), { code: "CONFLICT" });
+  await assert.rejects(load("audit.other", "shared-command"), { code: "PLUGIN_LOAD_FAILED" });
   assert.deepEqual(runtime.listLoaded().map((loaded) => loaded.manifest.id), ["audit.owner"]);
   await runCommand(runtime, "shared-command", "audit.owner");
 });

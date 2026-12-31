@@ -182,6 +182,7 @@ import { compact } from "./pi-runtime-compaction-summary.js";
 import {
   ESTIMATED_TEXT_CHARS_PER_TOKEN,
   estimateContextTokens,
+  estimateFoldedContextTokens,
   estimateTokens,
 } from "./pi-runtime-estimates.js";
 import { convertToLlm } from "./pi-runtime-messages.js";
@@ -2214,10 +2215,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         // same shape).
         // The target model travels with the estimate: hosted search only
         // costs what this model's adapter will actually replay.
-        this.inFlightContextEstimate = estimateContextTokens(
-          requestInput.messages,
-          m,
-        );
+        const rawEstimate = estimateContextTokens(requestInput.messages, m);
+        this.inFlightContextEstimate = rawEstimate.lastUsageIndex === null || supportsMidConversationSystemMessages(m)
+          ? rawEstimate
+          : estimateFoldedContextTokens(requestInput.messages, m);
         // A new model request starts a new transport streak: the evidence that
         // justified a rebuild does not carry into the next request (issue #234).
         this.providerFetchFailure = undefined;
@@ -2537,8 +2538,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.agent.state.messages = messages;
       return;
     }
-    this.agent.state.messages = rebuildSystemTranscript(
-      this.agent.state.messages.filter((message) => message.role !== "system" || !this.systemJournal.isPersisted(message)), messages,
+    this.agent.state.messages = this.withPendingSystemMessages(messages);
+  }
+
+  private withPendingSystemMessages(messages = this.liveSessionContext().messages): AgentMessage[] {
+    return rebuildSystemTranscript(
+      this.agent.state.messages.filter((message) => message.role !== "system" || !this.systemJournal.isPersisted(message)),
+      messages,
     );
   }
 
@@ -7305,7 +7311,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // once unanchored calibration has learned it, while keeping that overhead as
     // a hard floor before the first usable sample.
     const calibratedMessageTokens = this.contextCalibration.correct(
-      estimateContextTokens(messages, this.model),
+      supportsMidConversationSystemMessages(this.model)
+        ? estimateContextTokens(messages, this.model)
+        : estimateFoldedContextTokens(messages, this.model),
     );
     const requestTokens = estimateOutputCapInputTokens(
       {
@@ -7350,6 +7358,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const anchored =
       estimate.lastUsageIndex !== null && estimate.usageTokens > 0;
     if (anchored) {
+      // A changed folded system prompt has no independently measured token
+      // count. Do not attribute its estimation error to the user-message tail.
+      if (estimate.systemEstimate?.changed) return;
       this.contextCalibration.recordAnchored(
         estimate.usageTokens,
         estimate.trailingTokens,
@@ -7383,7 +7394,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private automaticCompactionNeeded(pendingPrompt?: AgentMessage | AgentMessage[]): boolean {
-    const budget = this.nextRequestBudget(this.liveSessionContext().messages, pendingPrompt);
+    const budget = this.nextRequestBudget(this.withPendingSystemMessages(), pendingPrompt);
     return (
       this.compactionEnabled &&
       budget.tokens >= automaticCompactionThresholdFor(budget)
@@ -7391,7 +7402,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private automaticCompactionWouldExceedHardLimit(pendingPrompt?: AgentMessage | AgentMessage[]): boolean {
-    const budget = this.nextRequestBudget(this.liveSessionContext().messages, pendingPrompt);
+    const budget = this.nextRequestBudget(this.withPendingSystemMessages(), pendingPrompt);
     return budget.tokens >= budget.hardLimit;
   }
 
