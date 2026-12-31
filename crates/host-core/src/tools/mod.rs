@@ -3872,7 +3872,11 @@ mod tests {
         assert_eq!(result.is_error, Some(true));
         assert_eq!(result.error_code.as_deref(), Some("TOOL_FAILED"));
         assert_eq!(result.content["exitCode"].as_i64(), Some(7));
-        assert_eq!(result.content["stderr"].as_str(), Some("diagnostic"));
+        // Login shell startup may emit diagnostics before the command runs.
+        assert!(result.content["stderr"]
+            .as_str()
+            .unwrap()
+            .ends_with("diagnostic"));
     }
 
     #[tokio::test]

@@ -701,7 +701,8 @@ pub(crate) mod tests {
         let output = task_output(&registry, &task.id).await.unwrap().unwrap();
         assert_eq!(output["state"], "exited");
         assert_eq!(output["stdout"], "final-stdout");
-        assert_eq!(output["stderr"], "final-stderr");
+        // Login shell startup may emit diagnostics before the command runs.
+        assert!(output["stderr"].as_str().unwrap().ends_with("final-stderr"));
         let elapsed = jobs::snapshot(&task, false).await["elapsedMs"].clone();
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert_eq!(jobs::snapshot(&task, false).await["elapsedMs"], elapsed);
