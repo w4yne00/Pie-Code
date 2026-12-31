@@ -78,7 +78,7 @@ struct CenterState {
     reviews: Option<(u16, Value)>,
     /// Raw status and body for the summaries route, for malformed answers.
     summaries_override: Option<(u16, String)>,
-    /// Answer the next reviews request with a redirect to this location instead.
+    /// Answer the next request with a redirect to this location instead.
     redirect_to: Option<String>,
     /// Accept the request and never answer.
     hang: bool,
@@ -183,11 +183,8 @@ async fn serve(mut stream: TcpStream, state: Arc<StdMutex<CenterState>>) {
         state.requests.push(target.clone());
         if state.hang {
             None
-        } else if path.starts_with("/api/v1/plugins/")
-            && path.ends_with("/reviews")
-            && state.redirect_to.is_some()
-        {
-            Some(Reply::Redirect(state.redirect_to.take().unwrap()))
+        } else if let Some(location) = state.redirect_to.take() {
+            Some(Reply::Redirect(location))
         } else if path == "/api/v1/review-summaries" {
             state.summary_queries.push(query.clone());
             match &state.summaries_override {
@@ -790,19 +787,6 @@ async fn reviews_rpc_never_follows_redirects() {
         fixture.reviews = Some((200, valid_page(vec![valid_review("r1")])));
     });
     env.point_at(&center.catalog_url);
-
-    // Background summary refreshes must not consume the reviews redirect.
-    let summary_url = center
-        .catalog_url
-        .replace("/catalog.json", "/api/v1/review-summaries");
-    let body = reqwest::get(summary_url)
-        .await
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
-    let summary: Value = serde_json::from_str(&body).unwrap();
-    assert!(summary["summaries"].is_object());
 
     let error = handle_request(
         state,

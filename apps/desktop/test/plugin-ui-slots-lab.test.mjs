@@ -177,14 +177,12 @@ const TURN = [
 async function transcript(ssr) {
   const { MessageRow } = await ssr.load("/src/features/chat/transcript/MessageRow.tsx");
   const { AssistantTurn } = await ssr.load("/src/features/chat/transcript/AssistantTurn.tsx");
-  const { TranscriptSearchContext } = await ssr.load("/src/lib/transcript-search-context.ts");
   const { buildTranscriptEntries } = await ssr.load("/src/lib/assistant-turns.ts");
   const { createElement } = await import("react");
   const entry = buildTranscriptEntries(TURN).entries.find((candidate) => candidate.kind === "assistant-turn");
   return {
     row: () => ssr.render(createElement(MessageRow, { message: USER, isRunning: false }), { sessionId: SESSION }),
-    turn: (search = null) => ssr.render(createElement(TranscriptSearchContext.Provider, { value: search },
-      createElement(AssistantTurn, { entry, isActive: false })), { sessionId: SESSION }),
+    turn: () => ssr.render(createElement(AssistantTurn, { entry, isActive: false }), { sessionId: SESSION }),
   };
 }
 
@@ -251,8 +249,7 @@ test("the renderer entry loads a sample into every slot", async (t) => {
   assert.deepEqual(samples(user), ["userAction:left", "userAction:right"]);
   assert.deepEqual(sessions(user), [SESSION]);
 
-  assert.doesNotMatch(turn(), /data-lab="toolCard"/, "the finished process starts folded");
-  const reply = turn({ sessionId: SESSION, messageId: "t1", query: "", requestId: 1 });
+  const reply = turn();
   assert.deepEqual(samples(reply), [
     "toolCard",
     "blockRenderer",

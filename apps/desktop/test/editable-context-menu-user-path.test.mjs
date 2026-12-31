@@ -47,24 +47,11 @@ const win = new BrowserWindow({ show: true, width: 800, height: 600,
   webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
 const wc = win.webContents;
 let opened;
-async function focusWindow() {
-  let lastRequest = 0;
-  await waitFor(() => {
-    if (win.isFocused()) return true;
-    if (Date.now() - lastRequest >= 500) {
-      lastRequest = Date.now();
-      if (process.platform === "darwin") app.focus({ steal: true });
-      win.focus();
-    }
-    return false;
-  }, 10_000, "fixture window focus", 100);
-}
 // Keep native editing roles while replacing the OS popup boundary.
 Menu.prototype.popup = function (options) { opened = { menu: this, options }; };
 installEditableContextMenu(win);
 const read = (expression) => wc.executeJavaScript(expression);
 async function openMenu() {
-  await focusWindow();
   opened = undefined;
   const point = await read('(() => { const r = document.querySelector(".composer-input").getBoundingClientRect(); return {x: Math.round(r.x + 5), y: Math.round(r.y + 5)}; })()');
   const event = new Promise((resolve) => wc.once("context-menu", (_event, params) => resolve(params)));
@@ -73,7 +60,6 @@ async function openMenu() {
   return event;
 }
 async function command(role, expression, expected) {
-  await focusWindow();
   const item = opened.menu.items.find((candidate) => candidate.role === role);
   assert.equal(item?.enabled, true, role + " must be enabled");
   if (process.platform === "darwin") Menu.sendActionToFirstResponder(role === "selectall" ? "selectAll:" : role + ":");
@@ -83,12 +69,8 @@ async function command(role, expression, expected) {
 try {
   Menu.setApplicationMenu(null);
   await win.loadFile(process.argv[3]);
-  await focusWindow();
-  if (process.platform === "darwin") {
-    win.blur();
-    await waitFor(() => !win.isFocused(), 5_000, "fixture window blur");
-    await focusWindow();
-  }
+  win.focus();
+  await waitFor(() => win.isFocused(), 5_000, "fixture window focus");
   await read('document.querySelector(".composer-input").focus()');
   await wc.insertText("alpha beta");
   await read('const range = document.createRange(); const node = document.querySelector(".composer-input").firstChild; range.setStart(node, 0); range.setEnd(node, 5); window.getSelection().removeAllRanges(); window.getSelection().addRange(range)');
@@ -122,7 +104,7 @@ app.exit(process.exitCode || 0);
 
 test("composer right-click preserves selection and native editing history", {
   skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false,
-  timeout: 45_000,
+  timeout: 30_000,
 }, async () => {
   const temp = await mkdtemp(join(process.env.PI_SCRATCH_DIR || tmpdir(), "pi-editable-menu-"));
   try {
@@ -145,7 +127,7 @@ test("composer right-click preserves selection and native editing history", {
       stream.setEncoding("utf8");
       stream.on("data", (chunk) => { output += chunk; });
     }
-    const timer = setTimeout(() => child.kill("SIGKILL"), 35_000);
+    const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
     try {
       const code = await new Promise((resolve, reject) => { child.once("error", reject); child.once("close", resolve); });
       assert.equal(code, 0, output);

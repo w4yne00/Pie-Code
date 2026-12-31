@@ -14,7 +14,7 @@ use std::sync::{
     Arc,
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-#[cfg(any(not(test), unix))]
+#[cfg(not(test))]
 use tokio::io::AsyncWriteExt;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
@@ -2970,21 +2970,10 @@ pub(crate) async fn spawn_tool_runner(
         command
     };
 
-    // The test harness cannot run the hidden host mode. On Unix, wait for the
-    // parent to establish ownership before replacing this shim with the shell,
-    // matching the production runner's startup ordering.
-    #[cfg(all(test, unix))]
-    let mut command = {
-        let mut command = Command::new("/bin/sh");
-        command.args([
-            "-c",
-            "IFS= read -r _ || exit 1; exec \"$@\" </dev/null",
-            "test-runner",
-        ]);
-        command.arg(&config.program);
-        command
-    };
-    #[cfg(all(test, not(unix)))]
+    // Unit tests run inside libtest's harness rather than the host binary. A
+    // direct resolved-shell child keeps those tests focused on ownership and
+    // descendant cleanup while production always uses the hidden runner mode.
+    #[cfg(test)]
     let mut command = Command::new(&config.program);
 
     #[cfg(test)]
@@ -3002,9 +2991,9 @@ pub(crate) async fn spawn_tool_runner(
         }
     }
 
-    #[cfg(any(not(test), unix))]
+    #[cfg(not(test))]
     command.stdin(Stdio::piped());
-    #[cfg(all(test, not(unix)))]
+    #[cfg(test)]
     command.stdin(Stdio::null());
     command
         .stdout(Stdio::piped())
@@ -3034,27 +3023,6 @@ pub(crate) async fn spawn_tool_runner(
 
     #[allow(unused_mut)]
     let mut control = child.stdin.take();
-    #[cfg(all(test, unix))]
-    {
-        let Some(mut ready) = control.take() else {
-            let _ = ownership.terminate_fail_closed(pid);
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            return Err((
-                "TOOL_FAILED".into(),
-                "test runner did not expose its control pipe".into(),
-            ));
-        };
-        if let Err(error) = ready.write_all(b"\n").await {
-            let _ = ownership.terminate_fail_closed(pid);
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            return Err((
-                "TOOL_FAILED".into(),
-                format!("failed to start test runner: {error}"),
-            ));
-        }
-    }
     #[cfg(not(test))]
     {
         let Some(mut control_pipe) = control.take() else {
