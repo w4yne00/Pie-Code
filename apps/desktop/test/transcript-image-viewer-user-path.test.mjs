@@ -168,10 +168,11 @@ app.whenReady().then(async () => {
   };
   // A hidden window takes no OS pointer input, so pointer events are
   // dispatched on the element; keys still travel as real input events.
-  const click = (selector, button = "left") => evaluate("(() => { const el = " + selector
+  const click = (selector, button = "left") => evaluate("(async () => { const el = " + selector
     + "; if (!el) throw Error('Missing ' + " + JSON.stringify(selector) + "); el.scrollIntoView({ block: 'center' });"
     + (button === "right"
-      ? " const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true,"
+      // Drain scrollIntoView's scroll event before it can dismiss the new menu.
+      ? " await window.fx.frames(); const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true,"
         + " cancelable: true, button: 2, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 }));"
       : " el.click();")
     + " })()");
