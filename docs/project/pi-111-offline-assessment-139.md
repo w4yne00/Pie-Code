@@ -112,11 +112,9 @@ Individual startup samples, in execution order within each version:
 
 ## Evidence and remaining release gates
 
-Raw synthetic reports, traces, experimental patches and the measurement
-scripts are retained in `/tmp/pie-issue-139-qualification` on the guest and
-`/private/tmp/pie-139-artifacts` and `/private/tmp/pie-139-candidate` on the
-build host. These temporary locations are not durable release artifacts.
-Selected SHA-256 values:
+Raw synthetic reports, traces, experimental patches and measurement scripts
+were retained temporarily on the guest and build host. They have not been
+archived as durable release artifacts. Selected SHA-256 values:
 
 | Evidence | SHA-256 |
 | --- | --- |
