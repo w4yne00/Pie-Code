@@ -112,6 +112,8 @@ fn hydrate_dynamic_plugin_models(db: &Database, provider: &mut ProviderPublic) -
                 supports_documents: None,
                 available_for_subagents: None,
                 native_web_search: None,
+                request_budget: None,
+                compaction_threshold: None,
                 fast_mode_allowed: None,
             }
         })
@@ -138,6 +140,7 @@ pub fn create_provider(
     // stored secret behind.
     if let Some(models) = input.models.as_deref() {
         validate_model_aliases(models)?;
+        validate_model_context_budgets(models)?;
     }
     let secret_ref = secret_ref_for_provider(&id);
     let mut backend = None;
@@ -233,6 +236,7 @@ pub(crate) fn create_provider_with_id(
     }
     if let Some(models) = input.models.as_deref() {
         validate_model_aliases(models)?;
+        validate_model_context_budgets(models)?;
     }
     let now = now_ms();
     let secret_ref = secret_ref_for_provider(id);
@@ -321,6 +325,7 @@ pub fn update_provider(
     // stored secret.
     if let Some(models) = input.models.as_deref() {
         validate_model_aliases(models)?;
+        validate_model_context_budgets(models)?;
     }
     let raw_config: String = db.conn().query_row(
         "SELECT config_json FROM providers WHERE id = ?1",

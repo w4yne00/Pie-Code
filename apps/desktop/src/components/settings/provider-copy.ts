@@ -35,6 +35,8 @@ export function copyProviderConfiguration(provider: ProviderPublic, name: string
         ? { contextWindowSource: model.contextWindowSource }
         : {}),
       maxTokens: model.maxTokens,
+      ...(model.requestBudget !== undefined ? { requestBudget: model.requestBudget } : {}),
+      ...(model.compactionThreshold !== undefined ? { compactionThreshold: model.compactionThreshold } : {}),
       ...(model.maxTokensSource !== undefined
         ? { maxTokensSource: model.maxTokensSource }
         : {}),

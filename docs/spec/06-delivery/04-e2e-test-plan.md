@@ -235,6 +235,7 @@ identify the platform validation still needed.
 | B / F / Security — Provider copy | E2E-PROVIDER-copy-config-without-credentials |
 | C / Quality — Self-hosted endpoint receives the session id | E2E-PROVIDER-custom-endpoint-session-identity |
 | B / C / F / M6+ — Saved endpoint capacity, compaction and upgrade | [E2E-PROVIDER-saved-endpoint-context-window](e2e/providers-and-models.md#e2e-provider-saved-endpoint-context-window-saved-route-capacity-and-upgrade) |
+| B / C / Quality — Per-model context budgets | E2E-MODEL-context-budgets |
 | B / F / Quality — Selected model order | E2E-MODEL-selected-order-persists |
 | E / F / Quality — MCP server timeout override | E2E-261 |
 | E / G / Quality — MCP active-server cap | E2E-MCP-active-cap |

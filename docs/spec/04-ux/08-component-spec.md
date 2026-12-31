@@ -3702,6 +3702,12 @@ reasoning-level control.
   to the root without dismissing the menu; slider and tick commits persist
   the last pending level while the menu stays where it is. Closing and
   reopening always starts at the root.
+- The Composer model menu exposes request-budget and automatic-compaction
+  threshold inputs for the selected, editable provider/model binding. Values
+  are positive token counts; blank restores the automatic value. Saving rejects
+  values beyond the safe model limit or a threshold above the request budget.
+  Reset clears both overrides. Each binding retains its own values after model
+  switching and restart. Provider search continues to match configured names.
 - The model/reasoning trigger shrinks within its toolbar slot. Switching
   reasoning labels, including `off`, must not move the menu horizontally when
   the toolbar bounds are unchanged. Long model names truncate within the

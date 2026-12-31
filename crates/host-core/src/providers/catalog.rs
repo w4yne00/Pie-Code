@@ -82,6 +82,8 @@ pub(crate) fn normalize_model_bindings(bindings: &[ModelBinding]) -> Vec<ModelBi
                 supports_documents: binding.supports_documents,
                 available_for_subagents: binding.available_for_subagents,
                 native_web_search: binding.native_web_search,
+                request_budget: binding.request_budget,
+                compaction_threshold: binding.compaction_threshold,
                 fast_mode_allowed: binding.fast_mode_allowed,
             })
         })
@@ -107,6 +109,8 @@ fn legacy_model_binding(model_id: Option<String>) -> Vec<ModelBinding> {
                 supports_documents: None,
                 available_for_subagents: None,
                 native_web_search: None,
+                request_budget: None,
+                compaction_threshold: None,
                 fast_mode_allowed: None,
             }]
         })
@@ -640,6 +644,8 @@ mod tests {
             supports_documents: None,
             available_for_subagents: None,
             native_web_search: None,
+            request_budget: None,
+            compaction_threshold: None,
             fast_mode_allowed: None,
         }
     }

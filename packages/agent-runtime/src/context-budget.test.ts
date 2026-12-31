@@ -17,6 +17,36 @@ import {
 } from "./provider-binding.js";
 
 describe("contextBudgetFor", () => {
+  it("applies independent per-model request and compaction budgets", () => {
+    const limits = contextBudgetLimitsFor({
+      contextWindow: 128_000,
+      maxTokens: 8_192,
+      requestBudget: 70_000,
+      compactionThreshold: 50_000,
+    });
+
+    expect(limits.hardLimit).toBe(70_000);
+    expect(automaticCompactionThresholdFor(limits)).toBe(50_000);
+  });
+  it("caps configured values at the model's safe limit after limits change", () => {
+    const limits = contextBudgetLimitsFor({
+      contextWindow: 32_000,
+      maxTokens: 8_000,
+      requestBudget: 70_000,
+      compactionThreshold: 50_000,
+    });
+    expect(limits.hardLimit).toBe(16_000);
+    expect(automaticCompactionThresholdFor(limits)).toBe(16_000);
+  });
+  it("keeps the published model window as a ceiling for a larger configured window", () => {
+    const limits = contextBudgetLimitsFor({
+      contextWindow: 256_000,
+      catalogContextWindow: 128_000,
+      maxTokens: 8_192,
+      requestBudget: 180_000,
+    });
+    expect(limits.hardLimit).toBe(111_616);
+  });
   it("derives the hard limit from provider-request headroom", () => {
     // The numbers the session runtime's own compaction tests assert against.
     expect(contextBudgetFor({ contextWindow: 256_000, maxTokens: 32_000 }, []))

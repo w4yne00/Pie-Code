@@ -254,6 +254,8 @@ fn model_bindings_roundtrip_and_legacy_model_migrates_on_read() {
                     supports_documents: None,
                     available_for_subagents: Some(true),
                     native_web_search: None,
+                    request_budget: None,
+                    compaction_threshold: None,
                     fast_mode_allowed: Some(true),
                 },
                 ModelBinding {
@@ -271,6 +273,8 @@ fn model_bindings_roundtrip_and_legacy_model_migrates_on_read() {
                     supports_documents: Some(false),
                     available_for_subagents: None,
                     native_web_search: None,
+                    request_budget: None,
+                    compaction_threshold: None,
                     fast_mode_allowed: None,
                 },
             ]),
@@ -386,6 +390,8 @@ fn binding_with_alias(id: &str, alias: Option<&str>) -> ModelBinding {
         supports_documents: None,
         available_for_subagents: None,
         native_web_search: None,
+        request_budget: None,
+        compaction_threshold: None,
         fast_mode_allowed: None,
     }
 }
@@ -1684,8 +1690,70 @@ fn binding_with_limits(id: &str, context_window: u32, max_tokens: u32) -> ModelB
         supports_documents: None,
         available_for_subagents: None,
         native_web_search: None,
+        request_budget: None,
+        compaction_threshold: None,
         fast_mode_allowed: None,
     }
+}
+
+#[test]
+fn model_context_budgets_survive_provider_update_and_reload() {
+    let (dir, db, secrets) = test_context();
+    let provider = create_provider(
+        &db,
+        &secrets,
+        ProviderCreateInput {
+            name: "Budget gateway".into(),
+            vendor_key: None,
+            provider_type: None,
+            protocol: None,
+            base_url: None,
+            auth_kind: Some("none".into()),
+            models: Some(vec![binding_with_limits("alpha", 128_000, 8_192)]),
+            default_model_id: Some("alpha".into()),
+            secret_value: None,
+            api_style: None,
+            oauth_account_label: None,
+            headers: None,
+            context_window: None,
+            max_output_tokens: None,
+            temperature: None,
+            supports_reasoning: None,
+            supported_thinking_levels: None,
+        },
+    )
+    .unwrap();
+    let mut binding = serde_json::to_value(&provider.models[0]).unwrap();
+    binding["requestBudget"] = json!(70_000);
+    binding["compactionThreshold"] = json!(50_000);
+    update_provider(
+        &db,
+        &secrets,
+        ProviderUpdateInput {
+            models: Some(vec![serde_json::from_value(binding).unwrap()]),
+            ..blank_update(provider.id.clone())
+        },
+    )
+    .unwrap();
+    drop(db);
+    let reopened = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let reloaded = get_provider(&reopened, &secrets, &provider.id)
+        .unwrap()
+        .unwrap();
+    let saved = serde_json::to_value(&reloaded.models[0]).unwrap();
+    assert_eq!(saved["requestBudget"], 70_000);
+    assert_eq!(saved["compactionThreshold"], 50_000);
+}
+
+#[test]
+fn model_context_budgets_reject_zero_and_reversed_limits() {
+    let mut zero = binding_with_limits("alpha", 128_000, 8_192);
+    zero.request_budget = Some(0);
+    assert!(validate_model_context_budgets(&[zero]).is_err());
+    let mut reversed = binding_with_limits("beta", 128_000, 8_192);
+    reversed.request_budget = Some(50_000);
+    reversed.compaction_threshold = Some(70_000);
+    assert!(validate_model_context_budgets(&[reversed]).is_err());
 }
 
 /// The stored array is the only place a provider's model list lives, and an

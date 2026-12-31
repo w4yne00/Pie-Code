@@ -187,6 +187,8 @@ pub(crate) fn declared_providers(manifest: &PluginManifest) -> Vec<DeclaredPlugi
                                 supports_documents: None,
                                 available_for_subagents: None,
                                 native_web_search: None,
+                                request_budget: None,
+                                compaction_threshold: None,
                                 fast_mode_allowed: None,
                             })
                         })

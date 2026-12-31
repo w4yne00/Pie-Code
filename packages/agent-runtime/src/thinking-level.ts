@@ -69,6 +69,8 @@ export type ModelConfig = {
   catalogContextWindow?: number;
   contextWindow: number;
   maxTokens: number;
+  requestBudget?: number;
+  compactionThreshold?: number;
   /**
    * Opt-in for the provider-hosted web search tool. Set from the model
    * binding when the user enables native web search for this model; the

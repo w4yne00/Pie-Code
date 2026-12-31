@@ -481,8 +481,9 @@ Card order is **Session defaults → Execution → Computer use**.
 - Context management has **no card and no controls** (D200 / ADR 0061, kept by
   D203 / ADR 0064). Automatic protection is always on and its budgets and
   retention limits are derived from the active model's window, so there is
-  nothing a user could tune from here — the reference implementation does not
-  expose these values either. Settings search indexes no compaction keys.
+  no tuning is exposed on this page. The Composer model menu offers per-model
+  request and automatic-compaction token limits; retention remains derived.
+  Settings search indexes no compaction keys.
   Manual `/compact` remains available from the command palette for an idle
   session; the transcript shows where each compaction happened and the context
   usage inspector shows whether a checkpoint is installed.

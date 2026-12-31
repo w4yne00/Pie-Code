@@ -96,6 +96,8 @@ export function modelConfigWithBinding(
         | "contextWindow"
         | "contextWindowSource"
         | "maxTokens"
+        | "requestBudget"
+        | "compactionThreshold"
         | "thinkingLevels"
         | "thinkingProtocol"
         | "supportsReasoningEffort"
@@ -175,6 +177,8 @@ export function modelConfigWithBinding(
       context: contextWindow,
     },
     maxTokens: binding.maxTokens,
+    requestBudget: binding.requestBudget,
+    compactionThreshold: binding.compactionThreshold,
     reasoning: model.source === "pi"
       ? model.reasoning || enabledThinkingLevels.some((level) => level !== "off")
       : enabledThinkingLevels.some((level) => level !== "off"),

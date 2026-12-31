@@ -502,6 +502,19 @@
 }
 
 /* Reasoning is a footer setting for the selected model, under one hairline. */
+.composer-context-budget {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px;
+  border-top: 1px solid var(--ds-border-subtle);
+}
+
+.composer-context-budget label { display: grid; gap: 4px; min-width: 0; }
+.composer-context-budget input { min-width: 0; width: 100%; }
+.composer-context-budget p, .composer-context-budget > div { grid-column: 1 / -1; margin: 0; }
+.composer-context-budget > div { display: flex; gap: 6px; }
+
 .composer-model-reasoning {
   display: flex;
   align-items: center;

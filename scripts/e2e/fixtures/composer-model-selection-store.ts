@@ -36,8 +36,8 @@ const useAppStore = Object.assign(
   },
   {
     getState: () => state,
-    setState: (next: Partial<StoreState>) => {
-      state = { ...state, ...next };
+    setState: (next: Partial<StoreState> | ((current: StoreState) => Partial<StoreState>)) => {
+      state = { ...state, ...(typeof next === "function" ? next(state) : next) };
       for (const listener of listeners) listener();
     },
   },

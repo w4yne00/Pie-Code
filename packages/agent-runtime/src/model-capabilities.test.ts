@@ -26,6 +26,16 @@ function knownModel(): ModelConfig {
 }
 
 describe("main-supplied model capabilities", () => {
+  it("carries the selected binding's context budgets into the runtime model", () => {
+    const configured = modelConfigWithBinding(knownModel(), {
+      contextWindow: 128_000,
+      maxTokens: 8_192,
+      thinkingLevels: [],
+      requestBudget: 70_000,
+      compactionThreshold: 50_000,
+    });
+    expect(configured).toMatchObject({ requestBudget: 70_000, compactionThreshold: 50_000 });
+  });
   it("uses models.dev modalities for visual transport", () => {
     expect(visionFromModelConfig(knownModel())).toBe(true);
     expect(

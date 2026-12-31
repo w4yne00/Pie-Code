@@ -149,6 +149,11 @@ pub struct ModelBinding {
     /// `context_window`.
     #[serde(default)]
     pub max_tokens: u32,
+    /// Optional input-context hard limit and automatic compaction point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_budget: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction_threshold: Option<u32>,
     #[serde(default)]
     pub thinking_levels: Vec<String>,
     pub default_thinking_level: Option<String>,

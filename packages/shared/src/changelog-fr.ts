@@ -4,6 +4,7 @@ export const frEntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
     highlights: [
+      "Recherchez les services configurés et réglez le budget et le seuil de compression de chaque modèle depuis la zone de saisie.",
       "Les extensions analysent les fichiers de façon asynchrone. Si un processus hôte ne répond plus, il est arrêté et vous pouvez réactiver l’extension.",
       "La mise à jour conserve les extensions installées. Vous pouvez choisir la version intégrée pour le prochain démarrage. Le gestionnaire de fichiers demande séparément les nouvelles autorisations de lecture et d’ouverture de liens externes.",
       "Dans les nouvelles sessions, prévisualisez et enregistrez les versions par demande, y compris les résultats des tâches en arrière-plan.",
