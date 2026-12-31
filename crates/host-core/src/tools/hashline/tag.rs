@@ -4,9 +4,9 @@
 
 use sha2::{Digest, Sha256};
 
-const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
-const UTF16LE_BOM: &[u8] = &[0xFF, 0xFE];
-const UTF16BE_BOM: &[u8] = &[0xFE, 0xFF];
+pub(super) const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+pub(super) const UTF16LE_BOM: &[u8] = &[0xFF, 0xFE];
+pub(super) const UTF16BE_BOM: &[u8] = &[0xFE, 0xFF];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineEnding {
@@ -111,40 +111,50 @@ pub fn join_lines(lines: &[String], trailing_newline: bool) -> String {
     out
 }
 
-fn rtrim_hash_line(line: &str) -> &str {
-    line.trim_end_matches([' ', '\t', '\r'])
+/// Keep a checkpoint before trailing whitespace so even an arbitrarily
+/// long run of spaces split across buffers can be discarded at EOL.
+#[derive(Default)]
+pub(super) struct LineHash {
+    digest: Sha256,
+    before_spaces: Option<Sha256>,
 }
 
-/// Hash input: each line with trailing `[ \t\r]` stripped, joined by LF.
-pub fn hash_input(lf_text: &str) -> String {
-    if lf_text.is_empty() {
-        return String::new();
-    }
-    let ends_with_nl = lf_text.ends_with('\n');
-    let mut out = String::with_capacity(lf_text.len());
-    for (i, line) in lf_text.split('\n').enumerate() {
-        if i > 0 {
-            out.push('\n');
+impl LineHash {
+    pub fn push(&mut self, part: &str) {
+        let trimmed = part.trim_end_matches([' ', '\t', '\r']);
+        if !trimmed.is_empty() {
+            self.before_spaces = None;
+            self.digest.update(trimmed.as_bytes());
         }
-        out.push_str(rtrim_hash_line(line));
+        if trimmed.len() < part.len() {
+            self.before_spaces
+                .get_or_insert_with(|| self.digest.clone());
+            self.digest.update(&part.as_bytes()[trimmed.len()..]);
+        }
     }
-    if !ends_with_nl && out.ends_with('\n') {
-        // split on a non-terminated string never yields a trailing empty
-        // piece, so this only fires for the empty-last-line case which
-        // already ended with `\n`. Keep the terminator from split.
-    }
-    let _ = ends_with_nl;
-    out
-}
 
-pub fn tag_of_hash_input(hash_input: &str) -> String {
-    let digest = Sha256::digest(hash_input.as_bytes());
-    let low = u16::from_be_bytes([digest[30], digest[31]]);
-    format!("{low:04X}")
+    pub fn newline(&mut self) {
+        if let Some(saved) = self.before_spaces.take() {
+            self.digest = saved;
+        }
+        self.digest.update(b"\n");
+    }
+
+    pub fn finish(self) -> String {
+        let digest = self.before_spaces.unwrap_or(self.digest).finalize();
+        format!("{:02X}{:02X}", digest[30], digest[31])
+    }
 }
 
 pub fn tag_of_lf_text(lf_text: &str) -> String {
-    tag_of_hash_input(&hash_input(lf_text))
+    let mut hash = LineHash::default();
+    for (i, line) in lf_text.split('\n').enumerate() {
+        if i > 0 {
+            hash.newline();
+        }
+        hash.push(line);
+    }
+    hash.finish()
 }
 
 pub fn encode_bytes(lf_text: &str, ending: LineEnding, bom: bool, utf16: Option<bool>) -> Vec<u8> {
