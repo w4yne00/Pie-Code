@@ -2538,8 +2538,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.agent.state.messages = messages;
       return;
     }
-    this.agent.state.messages = rebuildSystemTranscript(
-      this.agent.state.messages.filter((message) => message.role !== "system" || !this.systemJournal.isPersisted(message)), messages,
+    this.agent.state.messages = this.withPendingSystemMessages(messages);
+  }
+
+  private withPendingSystemMessages(messages = this.liveSessionContext().messages): AgentMessage[] {
+    return rebuildSystemTranscript(
+      this.agent.state.messages.filter((message) => message.role !== "system" || !this.systemJournal.isPersisted(message)),
+      messages,
     );
   }
 
@@ -7389,7 +7394,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private automaticCompactionNeeded(pendingPrompt?: AgentMessage | AgentMessage[]): boolean {
-    const budget = this.nextRequestBudget(this.preflightContextMessages(), pendingPrompt);
+    const budget = this.nextRequestBudget(this.withPendingSystemMessages(), pendingPrompt);
     return (
       this.compactionEnabled &&
       budget.tokens >= automaticCompactionThresholdFor(budget)
@@ -7397,16 +7402,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private automaticCompactionWouldExceedHardLimit(pendingPrompt?: AgentMessage | AgentMessage[]): boolean {
-    const budget = this.nextRequestBudget(this.preflightContextMessages(), pendingPrompt);
+    const budget = this.nextRequestBudget(this.withPendingSystemMessages(), pendingPrompt);
     return budget.tokens >= budget.hardLimit;
-  }
-
-  private preflightContextMessages(): AgentMessage[] {
-    const messages = this.liveSessionContext().messages;
-    return rebuildSystemTranscript(
-      this.agent.state.messages.filter((message) => message.role !== "system" || !this.systemJournal.isPersisted(message)),
-      messages,
-    );
   }
 
   private retainedUserMessageBudget(budget: ContextBudget): number {

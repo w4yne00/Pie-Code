@@ -63,8 +63,8 @@ const server = createServer(async (req, res) => {
   res.write(`data: ${JSON.stringify({
     id: "fixture",
     model: "fixture",
-    choices: [{ index: 0, delta: {}, finish_reason: reply.tool ? "tool_calls" : "stop" }],
-    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    choices: [{ index: 0, delta: {}, finish_reason: reply.failure ?? (reply.tool ? "tool_calls" : "stop") }],
+    usage: reply.usage ?? { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
   })}\n\n`);
   res.end("data: [DONE]\n\n");
 });
@@ -226,6 +226,7 @@ try {
       );
     };
 
+    const released = (await createSession(host, workspace, "Released runtime")).id;
     try {
       const kept = (await createSession(host, workspace, "Kept runtime")).id;
       replies.push(...readTurn("call-kept"));
@@ -235,10 +236,12 @@ try {
       assertCachePrefix("kept runtime", keptFirst.at(-1), keptSecond[0]);
       assert.equal(await runtimeCount(), 1);
 
-      const released = (await createSession(host, workspace, "Released runtime")).id;
-      replies.push({ rateLimit: true }, ...readTurn("call-released"));
+      replies.push({ rateLimit: true }, {
+        failure: "network_error", text: "Partial",
+        usage: { prompt_tokens: 7, completion_tokens: 2, total_tokens: 9 },
+      }, ...readTurn("call-released"));
       const releasedFirst = await prompt(released, "released-1", "What do the notes say?");
-      assert.equal(releasedFirst.length, 3, "the metered tool turn follows one unmetered retry");
+      assert.equal(releasedFirst.length, 4, "the tool turn follows unmetered and metered failures");
       let unblock;
       replies.push({ text: "Still working.", hold: new Promise((resolve) => { unblock = resolve; }) });
       const busy = await start(kept, "kept-3", "Anything else?");
@@ -263,42 +266,6 @@ try {
         "the rebuilt runtime sends the same history a kept runtime does",
       );
       assert.match(JSON.stringify(releasedSecond[0].messages), /reasoning_content/);
-      const stored = await host.call("session.get", { id: released, messageLimit: 200 });
-      const rows = stored.session?.messages ?? [];
-      assert.equal(new Set(rows.map((row) => row.id)).size, rows.length, "the rebuild duplicated transcript rows");
-      assert.equal(rows.filter((row) => row.role === "user").length, 2);
-      assert.equal(rows.filter((row) => row.role === "assistant").length, 3);
-      assert.equal(rows.filter((row) => row.role === "tool").length, 1);
-      assert.equal(
-        rows.reduce((total, row) => total + (row.usage?.totalTokens ?? 0), 0),
-        45,
-        "the rebuilt turn duplicated persisted usage",
-      );
-      const usage = await host.call("session.usageCost", { sessionId: released });
-      assert.equal(usage.turnCount, 2);
-      assert.equal(usage.requestCount, 3);
-      assert.deepEqual(
-        rows.filter((row) => row.role === "assistant").map((row) => row.usage?.totalTokens),
-        [15, 15, 15],
-        "each metered request remains visible after reopening",
-      );
-      const timeline = await host.call("plugin.usage.listTurns", { pluginId: "fixture", sessionId: released });
-      assert.deepEqual(
-        timeline.turns.map((turn) => [turn.inputTokens, turn.outputTokens]),
-        [[20, 10], [10, 5]],
-        "the tool continuation and reopened turn each retain their exact totals",
-      );
-      assert.deepEqual(
-        timeline.turns.reduce(([input, output], turn) => [input + turn.inputTokens, output + turn.outputTokens], [0, 0]),
-        [30, 15],
-        "session totals include each metered request exactly once",
-      );
-      const sessionUsage = summarizeMessageUsage(rows);
-      assert.deepEqual(
-        [sessionUsage?.inputTokens, sessionUsage?.outputTokens, sessionUsage?.totalTokens],
-        [30, 15, 45],
-        "the production session summary matches the reopened timeline",
-      );
       console.log("PASS: the released session's next turn extends its earlier request, so prompt caching still applies");
 
       const waiting = (await createSession(host, workspace, "Waiting for approval")).id;
@@ -416,6 +383,43 @@ try {
       await sidecar.dispose();
       await eventPersistence.flush();
     }
+
+    await host.restart(PROTOCOL_VERSION);
+    const stored = await host.call("session.get", { id: released, messageLimit: 200 });
+    const rows = stored.session?.messages ?? [];
+    assert.equal(new Set(rows.map((row) => row.id)).size, rows.length, "the rebuild duplicated transcript rows");
+    assert.equal(rows.filter((row) => row.role === "user").length, 2);
+    assert.equal(rows.filter((row) => row.role === "assistant").length, 3);
+    assert.equal(rows.filter((row) => row.role === "tool").length, 1);
+    const usage = await host.call("session.usageCost", { sessionId: released });
+    assert.equal(usage.turnCount, 2);
+    assert.equal(usage.requestCount, 4);
+    const [retried, continued, reopened] = rows.filter((row) => row.role === "assistant");
+    assert.deepEqual(
+      [retried.retryUsage, retried.usage, continued.usage, reopened.usage].map(
+        (report) => [report?.inputTokens, report?.outputTokens, report?.totalTokens],
+      ),
+      [[7, 2, 9], [10, 5, 15], [10, 5, 15], [10, 5, 15]],
+      "the failed attempt survives separately from the successful requests",
+    );
+    const timeline = await host.call("plugin.usage.listTurns", { pluginId: "fixture", sessionId: released });
+    assert.deepEqual(
+      timeline.turns.map((turn) => [turn.inputTokens, turn.outputTokens]),
+      [[27, 12], [10, 5]],
+      "the tool continuation and reopened turn each retain their exact totals",
+    );
+    assert.deepEqual(
+      timeline.turns.reduce(([input, output], turn) => [input + turn.inputTokens, output + turn.outputTokens], [0, 0]),
+      [37, 17],
+      "session totals include each metered request exactly once",
+    );
+    const sessionUsage = summarizeMessageUsage(rows);
+    assert.deepEqual(
+      [sessionUsage?.inputTokens, sessionUsage?.outputTokens, sessionUsage?.totalTokens],
+      [37, 17, 54],
+      "the production session summary matches the reopened timeline",
+    );
+    console.log("PASS: metered retry and continuation usage reconcile after Host restart");
   }, resolveHostBinary(), root, PROTOCOL_VERSION);
 } finally {
   server.closeAllConnections();
