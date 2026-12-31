@@ -236,7 +236,9 @@ nonempty saved selections in project mode even while global or disabled, so
 switching back restores the same coverage. Preserve empty selections. If any
 project would gain coverage through a destination parent or a moved selection,
 reject the unpublished copy and keep the source active. A positive scope list
-cannot exclude a child.
+cannot exclude a child. Scope comparison also resolves existing path aliases,
+including the nearest existing ancestor of an unavailable project, while
+retaining the original scope's actual authorization as the baseline.
 
 Only after validation/relocation succeeds is the flushed bootstrap pointer
 atomically replaced. Errors keep the old profile active and visible in settings;
