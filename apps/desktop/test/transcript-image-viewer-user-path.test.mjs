@@ -89,9 +89,16 @@ const session = { id: sessionId, title: "Fixture", messages };
 const calls = [];
 const removedImages = new Set();
 let reactRoot;
+let racePath = null;
+let raceReads = 0;
+let resolveRaceRead;
 window.piDesktop = { platform: "darwin", channels: IPC, on() { return () => {}; }, invoke: async (channel, args) => {
   calls.push({ channel, args });
   if (channel === IPC.invoke.fsReadImageDataUrl) {
+    if (args.ref === racePath) {
+      raceReads++;
+      if (raceReads === 1) return await new Promise((resolve) => { resolveRaceRead = resolve; });
+    }
     return (args.ref.includes("missing") || removedImages.has(args.ref))
       ? { ok: false, error: { code: "FS_NOT_FOUND", message: "missing" } }
       : { ok: true, data: { kind: "image", dataUrl: args.ref.endsWith("/generated/two.png") ? secondGeneratedPng : PNG } };
@@ -108,7 +115,7 @@ useAppStore.setState({ activeSessionId: sessionId, retainedSessionIds: [sessionI
 
 const viewer = () => document.querySelector("dialog.generated-image-viewer[open]");
 window.fx = {
-  async mount() {
+  async mount(twice = false) {
     const i18n = createInstance();
     await i18n.init({ lng: "en", resources: { en: { translation: catalogs.en } } });
     reactRoot = createRoot(document.getElementById("root"));
@@ -117,12 +124,23 @@ window.fx = {
         <TranscriptDisclosureProvider sessionId={sessionId}>
           <MessageRow message={user} isRunning={false} />
           <AssistantTurn entry={turn} isActive={false} />
+          {twice ? <AssistantTurn entry={turn} isActive={false} /> : null}
         </TranscriptDisclosureProvider>
       </SlotSessionProvider></I18nextProvider>,
     ));
   },
   unmount() { flushSync(() => reactRoot.unmount()); },
   removeImage(path) { removedImages.add(path); },
+  restoreImage(path) { removedImages.delete(path); },
+  activate(id) { flushSync(() => useAppStore.setState({ activeSessionId: id })); },
+  reselect() {
+    flushSync(() => useAppStore.setState({ selectingSessionId: sessionId }));
+    flushSync(() => useAppStore.setState({ selectingSessionId: undefined }));
+  },
+  armRace(path) { racePath = path; raceReads = 0; },
+  endRace() { racePath = null; },
+  raceReads() { return raceReads; },
+  resolveRace() { resolveRaceRead({ ok: true, data: { kind: "image", dataUrl: PNG } }); },
   viewer() {
     const dialog = viewer();
     if (!dialog) return null;
@@ -380,10 +398,24 @@ app.whenReady().then(async () => {
   await wait("Boolean(" + image("First chart") + ")");
   const readsBeforeRemoval = (await evaluate("window.fx.ipc('fsReadImageDataUrl')"))
     .filter((call) => call.ref === path).length;
-  await evaluate("window.fx.removeImage(" + JSON.stringify(path) + "); window.fx.unmount(); window.fx.mount()");
+  await evaluate("window.fx.activate('another'); window.fx.removeImage(" + JSON.stringify(path) + "); window.fx.activate('fixture')");
   await wait("window.fx.ipc('fsReadImageDataUrl').filter(call => call.ref === " + JSON.stringify(path) + ").length > " + readsBeforeRemoval);
   await wait("[...document.querySelectorAll('.chat-image-chip')].some(el => el.textContent.includes('First chart'))");
   assert.equal(await evaluate("Boolean(" + image("First chart") + ")"), false, "a missing image must not keep showing cached bytes");
+
+  // An older successful read must not overwrite a newer missing result.
+  await evaluate("window.fx.unmount(); window.fx.armRace(" + JSON.stringify(path) + "); window.fx.mount(true)");
+  await wait("window.fx.raceReads() >= 2");
+  await evaluate("window.fx.resolveRace(); window.fx.frames()");
+  assert.equal(await evaluate("document.querySelectorAll('img[alt=\\\"First chart\\\"]').length"), 0,
+    "a late successful read must not restore a missing image");
+  await evaluate("window.fx.unmount(); window.fx.restoreImage(" + JSON.stringify(path) + "); window.fx.armRace(" + JSON.stringify(path) + "); window.fx.mount(true)");
+  await wait("window.fx.raceReads() >= 2 && document.querySelectorAll('img[alt=\\\"First chart\\\"]').length === 2");
+  await evaluate("window.fx.resolveRace(); window.fx.frames()");
+  assert.equal(await evaluate("document.querySelectorAll('img[alt=\\\"First chart\\\"]').length"), 2,
+    "all viewers must receive the latest successful read");
+  await evaluate("window.fx.endRace(); window.fx.removeImage(" + JSON.stringify(path) + "); window.fx.reselect()");
+  await wait("document.querySelectorAll('img[alt=\\\"First chart\\\"]').length === 0");
 
   // Without local tools a remote image stays inert, as before.
   const opened = (await evaluate("window.fx.ipc('browserOpenExternal')")).length;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { sessionAllows } from "./remote-session-safety";
 import { useSlotSessionId } from "../plugins/renderer-slots/use-slots";
 import { api } from "./api";
@@ -13,6 +13,9 @@ const dataUrlCache = new Map<string, string>();
 const DATA_URL_CACHE_ENTRIES = 50;
 const DATA_URL_CACHE_MAX_BYTES = 40 * 1024 * 1024;
 let dataUrlCacheBytes = 0;
+const imageListeners = new Map<string, Set<(dataUrl: string | null) => void>>();
+const latestImageRequests = new Map<string, number>();
+let imageRequestSequence = 0;
 
 function cacheKey(workspaceRoot: string | null, ref: string, mimeType?: string): string {
   return `${workspaceRoot ?? ""}\u0000${ref}\u0000${mimeType ?? ""}`;
@@ -55,6 +58,8 @@ export function useReferencedImageDataUrl(
 ): string | null {
   const paneSessionId = useSlotSessionId();
   const sessionId = useAppStore((s) => paneSessionId || s.activeSessionId);
+  const paneActive = useAppStore((s) => !paneSessionId || paneSessionId === s.activeSessionId);
+  const paneSelecting = useAppStore((s) => Boolean(paneSessionId && s.activeSessionId === paneSessionId && s.selectingSessionId === paneSessionId));
   const localToolsAllowed = useAppStore((s) => {
     const id = paneSessionId || s.activeSessionId;
     return sessionAllows(s.sessions.find((item) => item.id === id) ?? (id?.startsWith("remote:") ? { id } : undefined), "canUseLocalTools");
@@ -67,32 +72,51 @@ export function useReferencedImageDataUrl(
   const [resolved, setResolved] = useState<{ key: string; dataUrl: string | null }>({
     key: "", dataUrl: null,
   });
+  const lastRequestedKey = useRef<string | null>(null);
+  const wasPaneSelecting = useRef(false);
   useEffect(() => {
     if (!requestedKey) {
+      lastRequestedKey.current = null;
       setResolved({ key: "", dataUrl: null });
       return;
     }
     const cached = dataUrlCache.get(requestedKey);
     setResolved({ key: requestedKey, dataUrl: cached ?? null });
-    let current = true;
+    const listeners = imageListeners.get(requestedKey) ?? new Set();
+    const update = (dataUrl: string | null) => setResolved({ key: requestedKey, dataUrl });
+    listeners.add(update);
+    imageListeners.set(requestedKey, listeners);
+    return () => {
+      listeners.delete(update);
+      if (listeners.size === 0) {
+        imageListeners.delete(requestedKey);
+        latestImageRequests.delete(requestedKey);
+      }
+    };
+  }, [requestedKey]);
+  useEffect(() => {
+    const selectionFinished = wasPaneSelecting.current && !paneSelecting;
+    wasPaneSelecting.current = paneSelecting;
+    if (!requestedKey) return;
+    if ((!paneActive || selectionFinished) && lastRequestedKey.current === requestedKey) return;
+    lastRequestedKey.current = requestedKey;
+    const request = ++imageRequestSequence;
+    latestImageRequests.set(requestedKey, request);
+    const finish = (next: string | null) => {
+      if (latestImageRequests.get(requestedKey) !== request) return;
+      latestImageRequests.delete(requestedKey);
+      if (next) rememberDataUrl(requestedKey, next);
+      else forgetDataUrl(requestedKey);
+      imageListeners.get(requestedKey)?.forEach((listener) => listener(next));
+    };
     void api
       .fsReadImageDataUrl(normalizedRef, mimeType, sessionId)
       .then((result) => {
-        if (!current) return;
         const next = result.kind === "image" && result.dataUrl ? result.dataUrl : null;
-        if (next) rememberDataUrl(requestedKey, next);
-        else forgetDataUrl(requestedKey);
-        setResolved({ key: requestedKey, dataUrl: next });
+        finish(next);
       })
-      .catch(() => {
-        if (!current) return;
-        forgetDataUrl(requestedKey);
-        setResolved({ key: requestedKey, dataUrl: null });
-      });
-    return () => {
-      current = false;
-    };
-  }, [requestedKey, normalizedRef, mimeType, sessionId]);
+      .catch(() => finish(null));
+  }, [requestedKey, normalizedRef, mimeType, sessionId, paneActive, paneSelecting]);
   if (!requestedKey) return null;
   const cached = dataUrlCache.get(requestedKey);
   return cached ?? (resolved.key === requestedKey ? resolved.dataUrl : null);

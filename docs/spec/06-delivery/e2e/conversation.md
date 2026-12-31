@@ -1836,7 +1836,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   model × reasoning trigger. 2) Set it to 480px, then 450px. 3) At each width,
   inspect the mode, permission, context, enhancement, and Send/Stop controls;
   open the model menu from the narrow trigger; repeat the visual check in the
-  other Composer variant.
+  other Composer variant. 4) On Kylin ARM64, commit Chinese text with the
+  system input method, send it, and answer a pending permission request.
 - **Expected**: The toolbar remains one non-wrapping row and does not overflow
   its container. At 560px the reasoning label and separator yield first; at
   480px the model label is further capped; at the 450px floor the combined
@@ -1844,7 +1845,9 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   still available through the trigger's menu, tooltip, and accessible name.
   Mode and permission labels remain single-line and ellipsized, the context
   ring and action controls retain usable hit targets, and the single Send/Stop
-  slot remains reachable. Home and thread-docked composers match.
+  slot remains reachable. The input method's candidate selection does not send
+  prematurely, and the permission actions remain reachable. Home and
+  thread-docked composers match.
 - **Specs linked**: `04-ux/08-component-spec.md` (§11)
 - **Acceptance**: C (send/UI), Quality
 - **Milestone**: M2
@@ -1852,7 +1855,10 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (base `cea6e02c`): `pnpm test:e2e:layout` 167/167 including the 450px
   model-chip assertion; `pnpm test:e2e:composer-autocomplete` and
   `pnpm test:e2e:composer-paste` passed. Source-covered by
-  `composer-responsive.test.mjs`.
+  `composer-responsive.test.mjs`. The docked 450px input, toolbar, send and
+  permission actions are also covered by
+  `narrow-composer-permission-user-path.test.mjs` using a simulated backend;
+  system input method and installed-app validation remain separate.
 
 ## E2E-090: Transcript bottom reserve tracks the docked composer height
 
