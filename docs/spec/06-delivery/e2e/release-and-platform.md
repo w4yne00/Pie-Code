@@ -259,9 +259,7 @@
   descendant at the destination and verify that an expanding copy fails before
   publication, source fingerprints match and the original sessions reopen.
   Rust also covers inherited and explicit selections, disabled plugins,
-  unchanged rows, empty lists and conflicts after switching back. The Rust
-  relocation tests also cover aliased destination parents, missing stationary
-  descendants and dangling scope links; these must reject the copy safely.
+  unchanged rows, empty lists and conflicts after switching back.
   `storage-maintenance.test.mjs` and Rust `data_relocation` tests cover rollback
   and path/filesystem boundaries.
 

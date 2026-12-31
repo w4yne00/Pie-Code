@@ -234,12 +234,9 @@ coverage. Compare every registered project, including unchanged paths and
 unavailable directories, without updating unchanged project rows. Compare
 nonempty saved selections in project mode even while global or disabled, so
 switching back restores the same coverage. Preserve empty selections. If any
-registered project would gain coverage through a destination parent or a moved selection,
+project would gain coverage through a destination parent or a moved selection,
 reject the unpublished copy and keep the source active. A positive scope list
-cannot exclude a child. Registered-project expansion checks also compare resolved filesystem
-aliases, including nonexistent descendants of an existing directory, and
-conservatively reject a possibly expanded selection. An unresolved symlink or
-unreadable scope path aborts migration rather than guessing its coverage.
+cannot exclude a child.
 
 Only after validation/relocation succeeds is the flushed bootstrap pointer
 atomically replaced. Errors keep the old profile active and visible in settings;
