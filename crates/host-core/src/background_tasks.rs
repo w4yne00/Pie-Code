@@ -672,14 +672,6 @@ pub(crate) mod tests {
             "printf final-stdout; printf final-stderr >&2"
         };
         let config = resolve_runner_config(shell, command, dir.path(), None).unwrap();
-        #[cfg(unix)]
-        let mut config = config;
-        #[cfg(unix)]
-        config
-            .extra_env
-            .push(("HOME".into(), dir.path().to_string_lossy().into_owned()));
-        #[cfg(unix)]
-        config.extra_env.push(("BASH_ENV".into(), String::new()));
         let runner = tools::spawn_tool_runner(&config, None).await.unwrap();
         tokio::time::timeout(Duration::from_secs(10), async {
             while !runner.wait_task.is_finished() {

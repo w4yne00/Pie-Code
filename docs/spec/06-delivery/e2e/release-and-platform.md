@@ -222,8 +222,6 @@
   survive migration/restart. Cache cleanup preserves durable state; backup cleanup
   retains active data and the stable bootstrap pointer. Filesystem regression tests
   reject unsafe targets, redirecting links, wrong ownership and active-root overlap.
-  Plugin scopes retain their existing coverage across directory aliases; a move
-  that would authorize a previously unmatched registered project is rejected.
 - **Missing default root recovery:** Run `node scripts/e2e-storage-bootstrap.mjs`
   with the managed default data root absent. Stub the native choice and folder
   dialogs at the Electron API boundary, then exercise both decisions in isolated

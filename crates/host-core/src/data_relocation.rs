@@ -28,7 +28,6 @@ struct Roots {
     canonical_source: PathBuf,
     project_source: PathBuf,
     destination: PathBuf,
-    canonical_destination: PathBuf,
 }
 
 impl Roots {
@@ -301,7 +300,6 @@ pub fn relocate(source: &Path, destination: &Path) -> Result<()> {
         ),
         canonical_source,
         destination: destination.to_path_buf(),
-        canonical_destination,
     };
     let sessions = roots.destination.join("sessions");
     if regular_directory(&sessions)? {
@@ -375,43 +373,10 @@ fn relocate_install_path(entry: &mut Value, roots: &Roots) -> bool {
     ) && entry.get_mut("path").is_some_and(|path| roots.string(path))
 }
 
-// Compare unavailable projects using the real spelling of their nearest
-// existing ancestor. This keeps directory aliases from hiding scope changes.
-fn scope_comparison_path(path: &str) -> Result<String> {
-    let path = Path::new(path);
-    if path.is_absolute() && !path.components().any(|part| part == Component::ParentDir) {
-        for ancestor in path.ancestors() {
-            match ancestor.canonicalize() {
-                Ok(canonical) => {
-                    if let Ok(suffix) = path.strip_prefix(ancestor) {
-                        return Ok(crate::activation::normalize_project_path(
-                            &canonical.join(suffix).to_string_lossy(),
-                        ));
-                    }
-                }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                    ) =>
-                {
-                    continue
-                }
-                Err(error) => return Err(error).context("resolve plugin scope path"),
-            }
-        }
-    }
-    Ok(crate::activation::normalize_project_path(
-        &path.to_string_lossy(),
-    ))
-}
-
 // Use the exact database spellings. An external parent can continue to cover
 // its other projects while a child moves out of that parent's subtree.
 fn relocate_scope(entry: &mut Value, roots: &Roots, projects: &[(String, String)]) -> Result<bool> {
-    use crate::activation::{
-        normalize_project_path, project_path_matches, ActivationMode, ActivationScope,
-    };
+    use crate::activation::{normalize_project_path, ActivationMode, ActivationScope};
 
     let Some(scope) = entry.get_mut("scope") else {
         return Ok(false);
@@ -428,66 +393,23 @@ fn relocate_scope(entry: &mut Value, roots: &Roots, projects: &[(String, String)
     // Compare that selection independently; only the paths are written back.
     previous.mode = ActivationMode::Projects;
     let mut next = previous.clone();
-    let destination_path = |mapped: &str| -> Result<String> {
-        let suffix = Path::new(mapped).strip_prefix(&roots.destination)?;
-        Ok(normalize_project_path(
-            &roots.canonical_destination.join(suffix).to_string_lossy(),
-        ))
-    };
     for path in &mut next.projects {
         if let Some(mapped) = roots.remap(path) {
-            *path = destination_path(&mapped)?;
+            *path = normalize_project_path(&mapped);
         }
     }
     for (old, new) in projects {
-        if previous.matches(Some(old)) {
-            if let Some(mapped) = roots.remap(old) {
-                let expected = destination_path(&mapped)?;
-                if !next.matches(Some(&expected)) || !next.matches(Some(new)) {
-                    let resolved = scope_comparison_path(new)?;
-                    if !project_path_matches(&expected, &resolved)
-                        || !project_path_matches(&resolved, &expected)
-                    {
-                        bail!("relocation would expand plugin activation to another project");
-                    }
-                    if !next.matches(Some(&expected)) {
-                        next.projects.push(expected);
-                    }
-                }
-            }
-            if !next.matches(Some(new)) {
-                next.projects.push(normalize_project_path(new));
-            }
+        if previous.matches(Some(old)) && !next.matches(Some(new)) {
+            next.projects.push(normalize_project_path(new));
         }
     }
     // A destination under another selected parent can silently activate a
     // plugin. A positive path list cannot express an exception for this child.
-    let comparable = |scope: &ActivationScope| -> Result<ActivationScope> {
-        Ok(ActivationScope {
-            mode: ActivationMode::Projects,
-            projects: scope
-                .projects
-                .iter()
-                .map(|path| scope_comparison_path(path))
-                .collect::<Result<Vec<_>>>()?,
-        })
-    };
-    let next_comparable = comparable(&next)?;
-    for (old, new) in projects {
-        if !previous.matches(Some(old)) {
-            let canonical_new = scope_comparison_path(new)?;
-            let new_coverage =
-                next.projects
-                    .iter()
-                    .zip(&next_comparable.projects)
-                    .any(|(path, resolved)| {
-                        (old != new || !previous.projects.contains(path))
-                            && project_path_matches(resolved, &canonical_new)
-                    });
-            if next.matches(Some(new)) || new_coverage {
-                bail!("relocation would expand plugin activation to another project");
-            }
-        }
+    if projects
+        .iter()
+        .any(|(old, new)| !previous.matches(Some(old)) && next.matches(Some(new)))
+    {
+        bail!("relocation would expand plugin activation to another project");
     }
     if next == previous {
         return Ok(false);

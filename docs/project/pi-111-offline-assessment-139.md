@@ -1,16 +1,16 @@
 # Pi 1.11.0 offline runtime assessment
 
-Issue #139 · 2026-12-31 · Decision: **defer the upgrade**.
+Issue #139 · 2026-12-31 · Decision: **hold the production rollout pending installed-package checks**.
 
-The isolated 1.11.0 experiment exercised the same basic runtime workflow as
-1.10.0, but the existing identity contract tests do not all pass. The
-experimental patch port and dependency graph have not been qualified for
-release, and no 1.11.0 offline DEB was built. Keep production on 1.10.0 until
-those differences and the remaining installed-package checks are resolved.
+The corrected 1.11.0 sidecar passed the identity contract and both isolated
+Kylin network fixtures. The [corrected candidate](#corrected-candidate-and-replay) supersedes the original experiment below.
+The installed 1.11.0 desktop, production DEB and configured intranet model
+remain release gates. The assessment uses the same released Host for both
+runtimes, independently of storage or unrelated test changes.
 
-## Candidates and environment
+## Original candidates and environment
 
-Both sidecars were built from `1b52a6b8a14fc9c9a96f4c0604c5f343ac120107`,
+Both original sidecars were built from `1b52a6b8a14fc9c9a96f4c0604c5f343ac120107`,
 the `origin/main` revision at the start of this assessment. The baseline uses
 the checked-in 1.10.0 lock and patches. The experimental candidate changed
 the Pi release-group pins to 1.11.0 in a scratch copy, ported the three patches
@@ -64,7 +64,7 @@ The 1.11.0 npm archives used for the three patched packages have SHA-256:
 | `pi-ai` | `b1ccd2f7bdb787ed8d7ee7255e7354a691f9a0a6108addbc6637ef751453ee01` |
 | `pi-coding-agent` | `a8d6a684af4c6744dafc12a72a58e85aa188534f54dee4db03a277e3a9e2638e` |
 
-## Results
+## Original experiment results
 
 - The `e2e-file-recovery` fixture passed for both sidecars with the same real
   Host and controlled Responses-compatible model. Each run produced nine
@@ -116,11 +116,12 @@ Individual startup samples, in execution order within each version:
 | 1.10.0 | 153.10, 163.94, 154.09, 150.89, 163.59 | 80,064, 79,968, 81,992, 82,204, 82,332 |
 | 1.11.0 | 167.55, 173.46, 157.08, 172.33, 158.93 | 80,168, 81,980, 90,512, 82,688, 82,476 |
 
-## Evidence and remaining release gates
+## Original evidence
 
-Raw synthetic reports, traces, experimental patches and measurement scripts
-were retained temporarily on the guest and build host. They have not been
-archived as durable release artifacts. Selected SHA-256 values:
+The KylinV10 guest retains the original synthetic reports, traces, startup
+samples and measurement scripts alongside the baseline, experimental and
+corrected bundles. The archive also includes the extracted Host, Node tarball,
+tracer, checkers and replay script. Selected original SHA-256 values:
 
 | Evidence | SHA-256 |
 | --- | --- |
@@ -129,23 +130,77 @@ archived as durable release artifacts. Selected SHA-256 values:
 | Positive-control trace | `4387e4eb2dff725f1e1069ed179a8594a831538b02ef25278057726dc4e6cbd6` |
 | Startup samples | `f631dc8037cd6c845ce4b263a6bfef963105b3a8de8237f80c15c5d0207a53f6` |
 
-Before reconsidering adoption, review and test all three patch ports and the
-identity changes; freeze and audit the full ARM64 dependency graph and build
-an inspected offline 1.11.0 DEB. Run the installed desktop comparison,
-including actual startup and sustained resources, configured intranet model
-transport, public-egress tracing, and upgrade/rollback on Kylin. Record the
-actual candidate revision, DEB hash, environment and durable raw evidence.
+## Corrected candidate and replay
 
-## Implementation path
+Base `1b52a6b8a14fc9c9a96f4c0604c5f343ac120107`. The candidate is identified
+by content because it has not yet been committed. The release group uses
+1.11.0 throughout. All three patch ports preserve the 1.10.0 added and removed
+lines. The port removes scratch backup files and updates upstream context.
+It retains the existing AWS credential provider resolution. Desktop supplies
+`{ attribution: null, client: "" }` to suppress the agent-core suffix while
+preserving the detailed User-Agent. The native session keeps its own policy.
 
-1. Port the three checked-in patches to the 1.11.0 package contents, review
-   each functional hunk, pin the entire Pi release group, and regenerate the
-   lockfile. Verify a clean frozen-lockfile installation from the audited
-   offline ARM64 dependency set.
-2. Set the desktop agent identity to `{ attribution: null, client: "" }` and
-   update version-specific expectations. Add regression coverage for both
-   first-party and third-party request headers, and verify that the native
-   session's separate attribution policy remains unchanged.
-3. Build the production ARM64 package and repeat the actual installed-desktop,
-   model-transport, egress, upgrade and rollback checks above. Keep the existing
-   1.10.0 release available until those gates and patch reviews pass.
+| Corrected artifact | SHA-256 |
+| --- | --- |
+| Lockfile | `4178a4a2c7cc85c2103e532d1ba7ac0f531107d34c49f66e5d9047aa37dff37d` |
+| Sidecar entry | `ae5c01467bcdb6fd57913e20bc7f641d171c24b0b95a38c45aca96fe4b33411a` |
+| Full bundle archive | `64dd89689a50a7590bf9f77b7ad6ed6649ea6b846a573bfd1d250be2f277691b` |
+| ARM64 Pi TUI X11 module | `63d4545349a25b5c97e352ea6d254cea50ff3c14161212ad3ddb3fc28022ddb5` |
+
+- On the build host, all 2,263 runtime tests, 21 OAuth tests and nine patch
+  checks passed. Both dependency and patch gates passed. On a clean manifest
+  copy, pnpm 12.8.1 installed 834 packages from a populated store with
+  `pnpm install --offline --frozen-lockfile --ignore-scripts --os=linux --cpu=arm64 --libc=glibc`.
+  This checks dependency retrieval. It excludes lifecycle downloads and the
+  installed Electron package.
+- On Kylin, Node loaded the Linux ARM64 Pi TUI X11 module without accessing
+  clipboard contents. The candidate executed a QuickJS assertion. Both
+  versions compiled both WASM modules and processed a PNG in the image worker.
+- The replay used separate network namespaces with no external route. Both
+  versions passed loopback and a dummy interface at `10.139.0.1`. Each of the
+  four reports contains nine requests, eight deliveries and the same terminal
+  sequence (completed twice, aborted, retry budget exhausted). The trace
+  checkers found zero outside destinations. The control rejected `192.0.2.1`.
+- Five alternating launches per sidecar measured median health latency and
+  peak RSS at health of 157.41 ms / 80,348 KiB for baseline and
+  159.12 ms / 80,076 KiB for the corrected candidate. These short samples
+  cover sidecar startup only.
+
+### Reproduction on Kylin
+
+The local guest archive is `/var/tmp/pie-139-evidence.G4hh1eWx/qualification.tar.gz`
+(SHA-256 `843bda14f9af45ce0069b91dbec0c76d4b9b5c283a7dd7f48b01a704547d2a10`).
+It contains synthetic request bodies and syscall records. Access is limited
+to the guest administrator. It is a local evidence copy, not a public asset.
+
+On a disposable Kylin ARM64 test guest with network-namespace support, verify
+the archive hash against the value above, extract it in a new private directory
+and run the following
+from that directory as the guest administrator:
+
+```sh
+sha256sum -c SHA256SUMS
+sha256sum -c SHA256INPUTS
+(cd fixed && sha256sum -c SHA256SUMS)
+(cd replay.Fg7GikAn && sha256sum -c SHA256SUMS)
+(cd replay.fEK9zD3R && sha256sum -c SHA256SUMS)
+unshare -n sh replay.sh
+```
+
+The script was tested from the archived inputs in `replay.fEK9zD3R`.
+The SHA-256 of that run's `SHA256SUMS` is
+`c2358112ad613da84bbc4550ea6037c828da97db3c61a8f0949da9b8f8a5f253`. It creates a new
+directory per run, verifies the original and corrected inputs, runs the
+workers and startup probe, and then records the four real-Host fixture runs.
+The fixture enforces request ordering, tool results and terminal states.
+Compare outcomes and the allowed destinations. PIDs and timing vary per run.
+
+## Outstanding release checks
+
+Build and inspect the dedicated 0.25.2 ARM64 DEB with the approved staged
+Office Runtime and Scratch Calculator archive. Record the reviewed commit
+and DEB hash. Repeat the installed desktop comparison, sustained process-tree
+measurements, configured intranet model transport and egress tracing on the
+target network. Exercise upgrade and rollback with disposable data following
+the [Kylin acceptance procedure](../spec/06-delivery/kylin-arm64-offline-install.md).
+Keep 1.10.0 available for rollback until those checks pass.
