@@ -2171,6 +2171,8 @@ Single message render — either user (plaintext) or assistant (markdown streami
   page of the primary folder in the side browser, and nothing plus a report when
   the reference matches no file. Local markdown images render
   inline via the same contained data-URL channel, with a chip fallback.
+  Cached images are revalidated when the message is reopened; missing or
+  inaccessible files fall back to their chip after the check completes.
   Unprefixed relative paths
   resolve from the workspace root; `./` and `../` resolve from the workspace
   root in chat, and from the viewed file's directory when previewing a

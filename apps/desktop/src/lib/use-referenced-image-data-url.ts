@@ -5,9 +5,9 @@ import { api } from "./api";
 import { useAppStore } from "../stores/app-store";
 
 /**
- * Module-level cache so revisiting the same message does not re-read the
- * file. The key includes workspace and MIME context so a reference cannot
- * show stale bytes after a project or selected image changes.
+ * Module-level cache lets revisited messages display immediately while the
+ * file is revalidated. The key includes session, workspace and MIME context
+ * so cached bytes stay scoped to the request that produced them.
  */
 const dataUrlCache = new Map<string, string>();
 const DATA_URL_CACHE_ENTRIES = 50;
@@ -38,6 +38,13 @@ function rememberDataUrl(key: string, dataUrl: string) {
   }
 }
 
+function forgetDataUrl(key: string) {
+  const existing = dataUrlCache.get(key);
+  if (existing === undefined) return;
+  dataUrlCacheBytes -= existing.length;
+  dataUrlCache.delete(key);
+}
+
 /**
  * Load a contained image ref into a bounded data URL. Host containment
  * (workspace, scratch, attachments) is the gate; failures resolve to null.
@@ -66,21 +73,21 @@ export function useReferencedImageDataUrl(
       return;
     }
     const cached = dataUrlCache.get(requestedKey);
-    if (cached !== undefined) {
-      setResolved({ key: requestedKey, dataUrl: cached });
-      return;
-    }
+    setResolved({ key: requestedKey, dataUrl: cached ?? null });
     let current = true;
-    setResolved({ key: requestedKey, dataUrl: null });
     void api
       .fsReadImageDataUrl(normalizedRef, mimeType, sessionId)
       .then((result) => {
+        if (!current) return;
         const next = result.kind === "image" && result.dataUrl ? result.dataUrl : null;
         if (next) rememberDataUrl(requestedKey, next);
-        if (current) setResolved({ key: requestedKey, dataUrl: next });
+        else forgetDataUrl(requestedKey);
+        setResolved({ key: requestedKey, dataUrl: next });
       })
       .catch(() => {
-        if (current) setResolved({ key: requestedKey, dataUrl: null });
+        if (!current) return;
+        forgetDataUrl(requestedKey);
+        setResolved({ key: requestedKey, dataUrl: null });
       });
     return () => {
       current = false;

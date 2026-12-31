@@ -4355,8 +4355,12 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      Press Enter on the image and Escape. In the same reply add
      `![cat](https://example.com/cat.png)`; click it and choose Open in browser.
      Click a loaded image wrapped in a Markdown link.
+  6. Reopen a session containing a local image whose path has Chinese
+     characters and spaces. Remove the file and reopen the session again.
 - **Expected**:
   - Contained image refs display inline within the 5MB cap.
+  - The reopened image loads with its original path; after removal, the
+    revalidation replaces any cached image with its file chip.
   - Outside-root paths and mime spoofing of non-image extensions stay closed.
   - Clicking a loaded image chip or inline image opens the zoom viewer over
     that message's images instead of the side panel; Preview in the side

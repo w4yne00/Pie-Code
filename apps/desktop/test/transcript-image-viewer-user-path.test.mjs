@@ -78,7 +78,7 @@ const generated = message("generate", "tool", "", {
 });
 const answer = message("answer", "assistant", [
   "Here are the charts.",
-  "![First chart](/fixture/out/first.png)",
+  "![First chart](</fixture/out/中文 图片.png>)",
   "![Remote cat](https://images.example/cat.png)",
   "[![Second chart](/fixture/out/second.png)](https://destination.example/details)",
   "![Missing chart](/fixture/out/missing.png)",
@@ -87,10 +87,12 @@ const messages = [user, generated, answer];
 const turn = buildTranscriptEntries(messages).entries.find((entry) => entry.kind === "assistant-turn");
 const session = { id: sessionId, title: "Fixture", messages };
 const calls = [];
+const removedImages = new Set();
+let reactRoot;
 window.piDesktop = { platform: "darwin", channels: IPC, on() { return () => {}; }, invoke: async (channel, args) => {
   calls.push({ channel, args });
   if (channel === IPC.invoke.fsReadImageDataUrl) {
-    return args.ref.includes("missing")
+    return (args.ref.includes("missing") || removedImages.has(args.ref))
       ? { ok: false, error: { code: "FS_NOT_FOUND", message: "missing" } }
       : { ok: true, data: { kind: "image", dataUrl: args.ref.endsWith("/generated/two.png") ? secondGeneratedPng : PNG } };
   }
@@ -109,7 +111,8 @@ window.fx = {
   async mount() {
     const i18n = createInstance();
     await i18n.init({ lng: "en", resources: { en: { translation: catalogs.en } } });
-    flushSync(() => createRoot(document.getElementById("root")).render(
+    reactRoot = createRoot(document.getElementById("root"));
+    flushSync(() => reactRoot.render(
       <I18nextProvider i18n={i18n}><SlotSessionProvider sessionId={sessionId}>
         <TranscriptDisclosureProvider sessionId={sessionId}>
           <MessageRow message={user} isRunning={false} />
@@ -118,6 +121,8 @@ window.fx = {
       </SlotSessionProvider></I18nextProvider>,
     ));
   },
+  unmount() { flushSync(() => reactRoot.unmount()); },
+  removeImage(path) { removedImages.add(path); },
   viewer() {
     const dialog = viewer();
     if (!dialog) return null;
@@ -293,9 +298,9 @@ app.whenReady().then(async () => {
   assert.equal(await evaluate("document.querySelector('dialog[open] .generated-image-viewer-viewport img')?.style.transform"), "translate(-50%, -50%) translate(0px, 0px)");
   await click(action("Show in folder"));
   await wait("window.fx.ipc('fsReveal').length === 1");
-  assert.equal(await evaluate("window.fx.ipc('fsReveal')[0].path"), "/fixture/out/first.png");
+  assert.equal(await evaluate("window.fx.ipc('fsReveal')[0].path"), "/fixture/out/中文 图片.png");
   await click(action("Preview in the side panel"));
-  await wait("!window.fx.viewer() && window.fx.tabs().includes('/fixture/out/first.png')");
+  await wait("!window.fx.viewer() && window.fx.tabs().includes('/fixture/out/中文 图片.png')");
 
   // An image that cannot be shown keeps the chip, which opens the file.
   await click("document.querySelector('.chat-image-chip')");
@@ -364,6 +369,21 @@ app.whenReady().then(async () => {
   press("Escape");
   await wait("!window.fx.viewer()");
   assert.equal(await evaluate("document.activeElement.classList.contains('generated-image-preview')"), true);
+
+  // Reopening a session rechecks a previously loaded local image.
+  const path = "/fixture/out/中文 图片.png";
+  const readsBeforeReopen = (await evaluate("window.fx.ipc('fsReadImageDataUrl')"))
+    .filter((call) => call.ref === path).length;
+  assert.ok(readsBeforeReopen > 0, "the Chinese path with spaces was read");
+  await evaluate("window.fx.unmount(); window.fx.mount()");
+  await wait("window.fx.ipc('fsReadImageDataUrl').filter(call => call.ref === " + JSON.stringify(path) + ").length > " + readsBeforeReopen);
+  await wait("Boolean(" + image("First chart") + ")");
+  const readsBeforeRemoval = (await evaluate("window.fx.ipc('fsReadImageDataUrl')"))
+    .filter((call) => call.ref === path).length;
+  await evaluate("window.fx.removeImage(" + JSON.stringify(path) + "); window.fx.unmount(); window.fx.mount()");
+  await wait("window.fx.ipc('fsReadImageDataUrl').filter(call => call.ref === " + JSON.stringify(path) + ").length > " + readsBeforeRemoval);
+  await wait("[...document.querySelectorAll('.chat-image-chip')].some(el => el.textContent.includes('First chart'))");
+  assert.equal(await evaluate("Boolean(" + image("First chart") + ")"), false, "a missing image must not keep showing cached bytes");
 
   // Without local tools a remote image stays inert, as before.
   const opened = (await evaluate("window.fx.ipc('browserOpenExternal')")).length;
