@@ -345,6 +345,7 @@ fn exact_path_boundaries_preserve_prose_prefix_neighbors_and_traversal() {
         canonical_source: temporary.path().join("old"),
         project_source: temporary.path().join("old"),
         destination: temporary.path().join("new"),
+        canonical_destination: temporary.path().join("new"),
     };
     let inside = roots.source.join("nested/file");
     let neighbor = format!("{}-other/file", roots.source.display());

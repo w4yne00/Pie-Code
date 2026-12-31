@@ -672,6 +672,14 @@ pub(crate) mod tests {
             "printf final-stdout; printf final-stderr >&2"
         };
         let config = resolve_runner_config(shell, command, dir.path(), None).unwrap();
+        #[cfg(unix)]
+        let mut config = config;
+        #[cfg(unix)]
+        config
+            .extra_env
+            .push(("HOME".into(), dir.path().to_string_lossy().into_owned()));
+        #[cfg(unix)]
+        config.extra_env.push(("BASH_ENV".into(), String::new()));
         let runner = tools::spawn_tool_runner(&config, None).await.unwrap();
         tokio::time::timeout(Duration::from_secs(10), async {
             while !runner.wait_task.is_finished() {
@@ -701,8 +709,7 @@ pub(crate) mod tests {
         let output = task_output(&registry, &task.id).await.unwrap().unwrap();
         assert_eq!(output["state"], "exited");
         assert_eq!(output["stdout"], "final-stdout");
-        // Login shell startup may emit diagnostics before the command runs.
-        assert!(output["stderr"].as_str().unwrap().ends_with("final-stderr"));
+        assert_eq!(output["stderr"], "final-stderr");
         let elapsed = jobs::snapshot(&task, false).await["elapsedMs"].clone();
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert_eq!(jobs::snapshot(&task, false).await["elapsedMs"], elapsed);

@@ -3859,12 +3859,26 @@ mod tests {
         let command = "[Console]::Error.Write('diagnostic'); exit 7";
         #[cfg(not(windows))]
         let command = "printf 'diagnostic' >&2; exit 7";
-        let result = execute_tool(
+        let shell_id = shell::catalog(None)
+            .effective
+            .map(|option| option.id)
+            .unwrap_or_else(|| shell::default_shell_id().to_string());
+        let options = BashExecutionOptions::local(shell_id, Some(15_000));
+        #[cfg(unix)]
+        let mut options = options;
+        #[cfg(unix)]
+        options
+            .extra_env
+            .push(("HOME".into(), dir.path().to_string_lossy().into_owned()));
+        #[cfg(unix)]
+        options.extra_env.push(("BASH_ENV".into(), String::new()));
+        let result = execute_tool_with_options(
             Some(dir.path()),
             None,
             "Bash",
             &serde_json::json!({ "command": command }),
-            15_000,
+            Some(15_000),
+            Some(options),
         )
         .await;
 
@@ -3872,11 +3886,7 @@ mod tests {
         assert_eq!(result.is_error, Some(true));
         assert_eq!(result.error_code.as_deref(), Some("TOOL_FAILED"));
         assert_eq!(result.content["exitCode"].as_i64(), Some(7));
-        // Login shell startup may emit diagnostics before the command runs.
-        assert!(result.content["stderr"]
-            .as_str()
-            .unwrap()
-            .ends_with("diagnostic"));
+        assert_eq!(result.content["stderr"].as_str(), Some("diagnostic"));
     }
 
     #[tokio::test]
