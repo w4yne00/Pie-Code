@@ -662,6 +662,41 @@ pub(crate) mod tests {
             .id
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn repeated_short_commands_return_their_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = tokio::sync::Mutex::new(crate::state::AppState::open(dir.path()).unwrap());
+        let session = {
+            let st = state.lock().await;
+            new_session(&st)
+        };
+        let shell = crate::tools::shell::default_shell_id();
+        let command = "test -c /dev/stdin && printf done";
+        for _ in 0..24 {
+            let id = spawn_test_background_task(&state, &session, command, shell, dir.path(), None)
+                .await
+                .unwrap();
+            let task = jobs::find(&state.lock().await.background_tasks, &session, &id).unwrap();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    jobs::wait(&task, 1000).await;
+                    let output = task_output(&state.lock().await.background_tasks, &id)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    if output["state"] != "running" {
+                        assert_eq!(output["state"], "exited");
+                        assert_eq!(output["stdout"], "done");
+                        break;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn retains_output_when_the_process_exits_before_supervision_starts() {
         let dir = tempfile::tempdir().unwrap();
