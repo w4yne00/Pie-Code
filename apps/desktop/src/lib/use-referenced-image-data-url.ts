@@ -17,16 +17,12 @@ const imageListeners = new Map<string, Set<(dataUrl: string | null) => void>>();
 const latestImageRequests = new Map<string, number>();
 let imageRequestSequence = 0;
 
-function cacheKey(workspaceRoot: string | null, ref: string, mimeType?: string): string {
-  return `${workspaceRoot ?? ""}\u0000${ref}\u0000${mimeType ?? ""}`;
+function cacheKey(sessionId: string | undefined, workspaceRoot: string | null, ref: string, mimeType?: string): string {
+  return `${sessionId ?? ""}\u0000${workspaceRoot ?? ""}\u0000${ref}\u0000${mimeType ?? ""}`;
 }
 
 function rememberDataUrl(key: string, dataUrl: string) {
-  const existing = dataUrlCache.get(key);
-  if (existing !== undefined) {
-    dataUrlCacheBytes -= existing.length;
-    dataUrlCache.delete(key);
-  }
+  forgetDataUrl(key);
   dataUrlCacheBytes += dataUrl.length;
   dataUrlCache.set(key, dataUrl);
   while (
@@ -35,9 +31,7 @@ function rememberDataUrl(key: string, dataUrl: string) {
   ) {
     const oldest = dataUrlCache.keys().next().value;
     if (oldest === undefined) break;
-    const value = dataUrlCache.get(oldest);
-    if (value !== undefined) dataUrlCacheBytes -= value.length;
-    dataUrlCache.delete(oldest);
+    forgetDataUrl(oldest);
   }
 }
 
@@ -64,10 +58,14 @@ export function useReferencedImageDataUrl(
     const id = paneSessionId || s.activeSessionId;
     return sessionAllows(s.sessions.find((item) => item.id === id) ?? (id?.startsWith("remote:") ? { id } : undefined), "canUseLocalTools");
   });
-  const workspaceRoot = useAppStore((s) => localToolsAllowed ? s.workspace?.path ?? null : null);
+  // The host resolves a bound image against its owning session, even when
+  // a different project's workspace is active.
+  const workspaceRoot = useAppStore((s) => sessionId
+    ? s.sessions.find((item) => item.id === sessionId)?.projectPath ?? null
+    : s.workspace?.path ?? null);
   const normalizedRef = typeof ref === "string" ? ref.trim() : "";
   const requestedKey = localToolsAllowed && normalizedRef && !/^(?:https?|data|blob):/i.test(normalizedRef)
-    ? cacheKey(sessionId ? `${workspaceRoot ?? ""}:${sessionId}` : workspaceRoot, normalizedRef, mimeType)
+    ? cacheKey(sessionId, workspaceRoot, normalizedRef, mimeType)
     : null;
   const [resolved, setResolved] = useState<{ key: string; dataUrl: string | null }>({
     key: "", dataUrl: null,
@@ -97,8 +95,8 @@ export function useReferencedImageDataUrl(
   useEffect(() => {
     const selectionFinished = wasPaneSelecting.current && !paneSelecting;
     wasPaneSelecting.current = paneSelecting;
-    if (!requestedKey) return;
-    if ((!paneActive || selectionFinished) && lastRequestedKey.current === requestedKey) return;
+    if (!requestedKey || !paneActive) return;
+    if (selectionFinished && lastRequestedKey.current === requestedKey) return;
     lastRequestedKey.current = requestedKey;
     const request = ++imageRequestSequence;
     latestImageRequests.set(requestedKey, request);

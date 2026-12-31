@@ -2173,6 +2173,8 @@ Single message render — either user (plaintext) or assistant (markdown streami
   inline via the same contained data-URL channel, with a chip fallback.
   Cached images are revalidated when the message is reopened; missing or
   inaccessible files fall back to their chip after the check completes.
+  A retained session uses its own project for this check. Switching projects
+  does not start reads for hidden session panes.
   Unprefixed relative paths
   resolve from the workspace root; `./` and `../` resolve from the workspace
   root in chat, and from the viewed file's directory when previewing a

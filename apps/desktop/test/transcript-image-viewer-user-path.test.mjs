@@ -9,6 +9,7 @@ import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { promisify } from "node:util";
 import { crc32, deflateSync } from "node:zlib";
@@ -16,6 +17,7 @@ import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot
 import { bundleRendererFixture } from "./helpers/renderer-fixture.mjs";
 
 const root = repositoryRoot();
+const fileReader = pathToFileURL(join(root, "packages/host-runtime/src/workspace-files.ts")).href;
 
 function pngBase64(width, height) {
   const chunk = (type, data) => {
@@ -85,9 +87,11 @@ const answer = message("answer", "assistant", [
 ].join("\\n\\n"));
 const messages = [user, generated, answer];
 const turn = buildTranscriptEntries(messages).entries.find((entry) => entry.kind === "assistant-turn");
-const session = { id: sessionId, title: "Fixture", messages };
+const session = { id: sessionId, title: "Fixture", mode: "agent", projectPath: "/fixture", messages };
+const otherSession = { id: "another", title: "Other project", mode: "agent", projectPath: "/other", messages: [] };
+const sessions = [session, otherSession];
+const workspace = (path) => ({ path, name: path.slice(1) });
 const calls = [];
-const removedImages = new Set();
 let reactRoot;
 let racePath = null;
 let raceReads = 0;
@@ -99,10 +103,17 @@ window.piDesktop = { platform: "darwin", channels: IPC, on() { return () => {}; 
       raceReads++;
       if (raceReads === 1) return await new Promise((resolve) => { resolveRaceRead = resolve; });
     }
-    return (args.ref.includes("missing") || removedImages.has(args.ref))
-      ? { ok: false, error: { code: "FS_NOT_FOUND", message: "missing" } }
+    if (args.ref === "/fixture/out/中文 图片.png") {
+      return { ok: true, data: await window.fixtureFiles.readImage() };
+    }
+    return args.ref.includes("missing")
+      ? { ok: true, data: { kind: "missing", errorCode: "FILE_NOT_FOUND" } }
       : { ok: true, data: { kind: "image", dataUrl: args.ref.endsWith("/generated/two.png") ? secondGeneratedPng : PNG } };
   }
+  if (channel === IPC.invoke.sessionGet) return { ok: true, data: { session: sessions.find((row) => row.id === args.id) ?? null } };
+  if (channel === IPC.invoke.projectSet) return { ok: true, data: { workspace: workspace(args) } };
+  if (channel === IPC.invoke.plansPending) return { ok: true, data: { plans: [] } };
+  if (channel === IPC.invoke.pendingInteractive) return { ok: true, data: { permissions: [], asks: [] } };
   if (channel === IPC.invoke.fsResolveRef) {
     const absolutePath = args.ref.startsWith("/") ? args.ref : "/fixture/" + args.ref;
     return { ok: true, data: { match: {
@@ -111,7 +122,10 @@ window.piDesktop = { platform: "darwin", channels: IPC, on() { return () => {}; 
   }
   return { ok: true, data: null };
 } };
-useAppStore.setState({ activeSessionId: sessionId, retainedSessionIds: [sessionId], sessions: [session], messages });
+useAppStore.setState({
+  activeSessionId: sessionId, retainedSessionIds: [sessionId], sessions, messages,
+  workspace: workspace(session.projectPath), activeProjectPath: session.projectPath,
+});
 
 const viewer = () => document.querySelector("dialog.generated-image-viewer[open]");
 window.fx = {
@@ -130,12 +144,12 @@ window.fx = {
     ));
   },
   unmount() { flushSync(() => reactRoot.unmount()); },
-  removeImage(path) { removedImages.add(path); },
-  restoreImage(path) { removedImages.delete(path); },
-  activate(id) { flushSync(() => useAppStore.setState({ activeSessionId: id })); },
-  reselect() {
-    flushSync(() => useAppStore.setState({ selectingSessionId: sessionId }));
-    flushSync(() => useAppStore.setState({ selectingSessionId: undefined }));
+  async select(id) {
+    let selected;
+    flushSync(() => { selected = useAppStore.getState().selectSession(id); });
+    await selected;
+    const state = useAppStore.getState();
+    return { id: state.activeSessionId, workspace: state.workspace?.path };
   },
   armRace(path) { racePath = path; raceReads = 0; },
   endRace() { racePath = null; },
@@ -171,16 +185,24 @@ window.fx = {
 `;
 
 const runner = `
-const { app, BrowserWindow, session } = require("electron");
+const { app, BrowserWindow, ipcMain, session } = require("electron");
 const assert = require("node:assert/strict");
 const { join } = require("node:path");
+const { rm, writeFile } = require("node:fs/promises");
 app.setPath("userData", join(__dirname, "profile"));
 const watchdog = setTimeout(() => { console.error("watchdog expired"); app.exit(1); }, 60_000);
 app.whenReady().then(async () => {
   const png = Buffer.from(${JSON.stringify(PNG_BASE64)}, "base64");
   // The remote image host: the renderer shows remote images, it never fetches them.
   session.defaultSession.protocol.handle("https", () => new Response(png, { headers: { "content-type": "image/png" } }));
-  const win = new BrowserWindow({ show: false, width: 1000, height: 800, webPreferences: { backgroundThrottling: false } });
+  const imageName = "中文 图片.png";
+  const diskImage = join(__dirname, imageName);
+  const { readOpenableImage } = await import(${JSON.stringify(fileReader)});
+  await writeFile(diskImage, png);
+  ipcMain.handle("fixture:read-image", () => readOpenableImage(imageName, __dirname, []));
+  const win = new BrowserWindow({ show: false, width: 1000, height: 800, webPreferences: {
+    backgroundThrottling: false, preload: join(__dirname, "preload.cjs"),
+  } });
   const evaluate = (source) => win.webContents.executeJavaScript(source, true);
   const wait = async (source) => {
     const deadline = Date.now() + 10_000;
@@ -398,7 +420,13 @@ app.whenReady().then(async () => {
   await wait("Boolean(" + image("First chart") + ")");
   const readsBeforeRemoval = (await evaluate("window.fx.ipc('fsReadImageDataUrl')"))
     .filter((call) => call.ref === path).length;
-  await evaluate("window.fx.activate('another'); window.fx.removeImage(" + JSON.stringify(path) + "); window.fx.activate('fixture')");
+  assert.deepEqual(await evaluate("window.fx.select('another')"), { id: "another", workspace: "/other" });
+  await evaluate("window.fx.frames()");
+  const readsWhileHidden = (await evaluate("window.fx.ipc('fsReadImageDataUrl')"))
+    .filter((call) => call.ref === path).length;
+  assert.equal(readsWhileHidden, readsBeforeRemoval, "switching projects must not re-read hidden images");
+  await rm(diskImage);
+  assert.deepEqual(await evaluate("window.fx.select('fixture')"), { id: "fixture", workspace: "/fixture" });
   await wait("window.fx.ipc('fsReadImageDataUrl').filter(call => call.ref === " + JSON.stringify(path) + ").length > " + readsBeforeRemoval);
   await wait("[...document.querySelectorAll('.chat-image-chip')].some(el => el.textContent.includes('First chart'))");
   assert.equal(await evaluate("Boolean(" + image("First chart") + ")"), false, "a missing image must not keep showing cached bytes");
@@ -409,12 +437,14 @@ app.whenReady().then(async () => {
   await evaluate("window.fx.resolveRace(); window.fx.frames()");
   assert.equal(await evaluate("document.querySelectorAll('img[alt=\\\"First chart\\\"]').length"), 0,
     "a late successful read must not restore a missing image");
-  await evaluate("window.fx.unmount(); window.fx.restoreImage(" + JSON.stringify(path) + "); window.fx.armRace(" + JSON.stringify(path) + "); window.fx.mount(true)");
+  await writeFile(diskImage, png);
+  await evaluate("window.fx.unmount(); window.fx.armRace(" + JSON.stringify(path) + "); window.fx.mount(true)");
   await wait("window.fx.raceReads() >= 2 && document.querySelectorAll('img[alt=\\\"First chart\\\"]').length === 2");
   await evaluate("window.fx.resolveRace(); window.fx.frames()");
   assert.equal(await evaluate("document.querySelectorAll('img[alt=\\\"First chart\\\"]').length"), 2,
     "all viewers must receive the latest successful read");
-  await evaluate("window.fx.endRace(); window.fx.removeImage(" + JSON.stringify(path) + "); window.fx.reselect()");
+  await rm(diskImage);
+  await evaluate("window.fx.endRace(); window.fx.select('fixture')");
   await wait("document.querySelectorAll('img[alt=\\\"First chart\\\"]').length === 0");
 
   // Without local tools a remote image stays inert, as before.
@@ -448,12 +478,16 @@ test("transcript images open the zoom viewer over their message's images", {
       <link rel="stylesheet" href="fixture.css">
       <div id="root"></div><script type="module" src="fixture.js"></script>`);
     await writeFile(join(temp, "main.cjs"), runner);
+    await writeFile(join(temp, "preload.cjs"), [
+      'const { contextBridge, ipcRenderer } = require("electron");',
+      'contextBridge.exposeInMainWorld("fixtureFiles", { readImage: () => ipcRenderer.invoke("fixture:read-image") });',
+    ].join("\n"));
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
     const result = await promisify(execFile)(resolveElectronBinary(root).electronBinary, [join(temp, "main.cjs")], {
       env, timeout: 75_000,
-    }).catch((error) => error);
-    assert.match(result.stdout ?? "", /PASS transcript image viewer/, `${result.stdout ?? ""}\n${result.stderr ?? ""}`);
+    });
+    assert.match(result.stdout, /PASS transcript image viewer/, result.stderr);
   } finally {
     await rm(temp, { recursive: true, force: true, maxRetries: 5 });
   }
