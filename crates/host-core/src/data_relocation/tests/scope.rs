@@ -103,7 +103,112 @@ fn remembered_parent_keeps_coverage_without_changing_modes_or_empty_selections()
     let mut selection: ActivationScope = serde_json::from_value(moved[0]["scope"].clone()).unwrap();
     assert_eq!(selection.mode, ActivationMode::Global);
     selection.mode = ActivationMode::Projects;
-    assert!(selection.matches(destination.join("project").to_str()));
+    let moved_project =
+        crate::db::canonical_project_path(&destination.join("project").to_string_lossy()).unwrap();
+    assert!(selection.matches(Some(&moved_project)));
     assert!(selection.matches(sibling.to_str()));
     assert!(!selection.matches(destination.join("unrelated").to_str()));
+}
+
+#[cfg(unix)]
+#[test]
+fn aliased_destination_parent_must_not_activate_incoming_project() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let real = root.join("real");
+    let alias = root.join("alias");
+    fs::create_dir_all(real.join("selected")).unwrap();
+    symlink(&real, &alias).unwrap();
+    let source = root.join("old");
+    let destination = real.join("selected/new");
+    let original =
+        json!([{"enabled":true,"scope":{"mode":"projects","projects":[alias.join("selected")]}}]);
+    fixture(&source, &real.join("stationary"), original.clone());
+    copy_directory(&source, &destination);
+
+    let error = relocate(&source, &destination).unwrap_err();
+    assert!(
+        error.to_string().contains("expand plugin activation"),
+        "{error:#}"
+    );
+    assert_eq!(read_json(&source.join("plugins/registry.json")), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn aliased_destination_must_not_activate_missing_stationary_project() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let real = root.join("real");
+    let alias = root.join("alias");
+    fs::create_dir_all(&real).unwrap();
+    symlink(&real, &alias).unwrap();
+    let source = root.join("old");
+    let destination = alias.join("new");
+    let stationary = real.join("new/project/missing");
+    let original =
+        json!([{"enabled":true,"scope":{"mode":"projects","projects":[source.join("project")]}}]);
+    fixture(&source, &stationary, original.clone());
+    copy_directory(&source, &destination);
+
+    assert!(!stationary.exists());
+    let error = relocate(&source, &destination).unwrap_err();
+    assert!(
+        error.to_string().contains("expand plugin activation"),
+        "{error:#}"
+    );
+    assert_eq!(read_json(&source.join("plugins/registry.json")), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_scope_alias_refuses_relocation() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let alias = root.join("alias");
+    symlink(root.join("missing"), &alias).unwrap();
+    let source = root.join("old");
+    let destination = root.join("new");
+    let original =
+        json!([{"enabled":true,"scope":{"mode":"projects","projects":[alias.join("project")]}}]);
+    fixture(&source, &root.join("stationary"), original.clone());
+    copy_directory(&source, &destination);
+
+    let error = relocate(&source, &destination).unwrap_err();
+    assert!(
+        error.to_string().contains("cannot resolve symlink"),
+        "{error:#}"
+    );
+    assert_eq!(read_json(&source.join("plugins/registry.json")), original);
+}
+
+#[cfg(unix)]
+#[test]
+fn ambiguous_stationary_alias_refuses_relocation() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let real = root.join("real");
+    let alias = root.join("alias");
+    fs::create_dir_all(real.join("project")).unwrap();
+    symlink(&real, &alias).unwrap();
+    let source = root.join("old");
+    let destination = root.join("new");
+    let original = json!([{"enabled":true,"scope":{"mode":"projects","projects":[real]}}]);
+    fixture(&source, &alias.join("project"), original.clone());
+    copy_directory(&source, &destination);
+
+    let error = relocate(&source, &destination).unwrap_err();
+    assert!(
+        error.to_string().contains("expand plugin activation"),
+        "{error:#}"
+    );
+    assert_eq!(read_json(&source.join("plugins/registry.json")), original);
 }

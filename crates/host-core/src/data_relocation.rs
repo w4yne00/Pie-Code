@@ -373,6 +373,38 @@ fn relocate_install_path(entry: &mut Value, roots: &Roots) -> bool {
     ) && entry.get_mut("path").is_some_and(|path| roots.string(path))
 }
 
+// Resolve the existing ancestor as well as the path itself: a remembered
+// project may not exist yet, but its parent can still be a symlink.
+fn scope_comparison_path(text: &str) -> Result<String> {
+    let path = Path::new(text);
+    if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
+        return Ok(crate::activation::normalize_project_path(text));
+    }
+    let mut ancestor = path;
+    loop {
+        match ancestor.canonicalize() {
+            Ok(canonical) => {
+                let suffix = path.strip_prefix(ancestor)?;
+                return Ok(crate::activation::normalize_project_path(
+                    &canonical.join(suffix).to_string_lossy(),
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match fs::symlink_metadata(ancestor) {
+                    Ok(metadata) if metadata.file_type().is_symlink() => {
+                        bail!("cannot resolve symlink in plugin scope path");
+                    }
+                    Ok(_) => bail!("cannot resolve existing plugin scope path"),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error).context("inspect plugin scope path"),
+                }
+                ancestor = ancestor.parent().context("resolve scope path ancestor")?;
+            }
+            Err(error) => return Err(error).context("resolve scope path for relocation"),
+        }
+    }
+}
+
 // Use the exact database spellings. An external parent can continue to cover
 // its other projects while a child moves out of that parent's subtree.
 fn relocate_scope(entry: &mut Value, roots: &Roots, projects: &[(String, String)]) -> Result<bool> {
@@ -405,11 +437,19 @@ fn relocate_scope(entry: &mut Value, roots: &Roots, projects: &[(String, String)
     }
     // A destination under another selected parent can silently activate a
     // plugin. A positive path list cannot express an exception for this child.
-    if projects
+    let mut resolved_next = next.clone();
+    resolved_next.projects = next
+        .projects
         .iter()
-        .any(|(old, new)| !previous.matches(Some(old)) && next.matches(Some(new)))
-    {
-        bail!("relocation would expand plugin activation to another project");
+        .map(|path| scope_comparison_path(path))
+        .collect::<Result<_>>()?;
+    for (old, new) in projects {
+        let resolved_new = scope_comparison_path(new)?;
+        if !previous.matches(Some(old))
+            && (next.matches(Some(new)) || resolved_next.matches(Some(&resolved_new)))
+        {
+            bail!("relocation would expand plugin activation to another project");
+        }
     }
     if next == previous {
         return Ok(false);
