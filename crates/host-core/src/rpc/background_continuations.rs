@@ -197,7 +197,7 @@ mod tests {
         command: &str,
     ) -> Result<String, (String, String)> {
         let shell = tools::shell::default_shell_id();
-        let config = background_tasks::tests::resolve_runner_config(shell, command, dir, None)?;
+        let config = tools::shell::test_runner_config(shell, command, dir, None)?;
         background_tasks::spawn_background_task_with_continuation(
             state,
             session,

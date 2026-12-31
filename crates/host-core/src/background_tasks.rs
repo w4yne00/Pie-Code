@@ -604,36 +604,6 @@ pub(crate) mod tests {
     use super::*;
     use std::time::Duration;
 
-    pub(crate) fn resolve_runner_config(
-        command_shell_id: &str,
-        command: &str,
-        workspace: &std::path::Path,
-        scratch: Option<&std::path::Path>,
-    ) -> Result<tools::ToolRunnerStartConfig, (String, String)> {
-        let resolved = tools::shell::resolve_shell(command_shell_id)
-            .map_err(|message| ("SHELL_NOT_FOUND".to_string(), message))?;
-        let invocation = tools::shell::build_invocation_for_platform(
-            tools::shell::current_platform(),
-            command_shell_id,
-            resolved.program,
-            command,
-        )
-        .map_err(|message| ("INVALID_ARGUMENT".to_string(), message))?;
-        Ok(tools::ToolRunnerStartConfig {
-            program: invocation.program,
-            args: invocation.args,
-            workspace: workspace.to_path_buf(),
-            scratch_dir: scratch.map(|path| {
-                tools::shell::format_scratch_dir_for_shell(
-                    tools::shell::dialect_for_id(command_shell_id),
-                    path,
-                )
-            }),
-            env_path: tools::shell::user_login_path().map(str::to_string),
-            extra_env: Vec::new(),
-        })
-    }
-
     pub(super) async fn spawn_test_background_task(
         state: &tokio::sync::Mutex<crate::state::AppState>,
         session_id: &str,
@@ -642,7 +612,8 @@ pub(crate) mod tests {
         workspace: &std::path::Path,
         scratch: Option<&std::path::Path>,
     ) -> Result<String, (String, String)> {
-        let config = resolve_runner_config(command_shell_id, command, workspace, scratch)?;
+        let config =
+            tools::shell::test_runner_config(command_shell_id, command, workspace, scratch)?;
         super::spawn_background_task_detached(
             state,
             session_id,
@@ -671,7 +642,7 @@ pub(crate) mod tests {
         } else {
             "printf final-stdout; printf final-stderr >&2"
         };
-        let config = resolve_runner_config(shell, command, dir.path(), None).unwrap();
+        let config = tools::shell::test_runner_config(shell, command, dir.path(), None).unwrap();
         #[cfg(unix)]
         let mut config = config;
         #[cfg(unix)]
@@ -719,7 +690,7 @@ pub(crate) mod tests {
     async fn shutdown_signals_a_task_while_its_output_is_locked() {
         let dir = tempfile::tempdir().unwrap();
         let shell = crate::tools::shell::default_shell_id();
-        let config = resolve_runner_config(shell, "sleep 30", dir.path(), None).unwrap();
+        let config = tools::shell::test_runner_config(shell, "sleep 30", dir.path(), None).unwrap();
         let runner = tools::spawn_tool_runner(&config, None).await.unwrap();
         let mut registry = BackgroundTaskRegistry::default();
         let changed = Arc::new(tokio::sync::Notify::new());
