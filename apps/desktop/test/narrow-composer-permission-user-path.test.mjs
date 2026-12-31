@@ -96,7 +96,7 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 app.setPath("userData", path.join(__dirname, "profile"));
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({ show: false, width: 450, height: 800,
+  const win = new BrowserWindow({ show: false, width: 450, height: 700, useContentSize: true,
     webPreferences: { backgroundThrottling: false } });
   win.webContents.on("console-message", (event) => console.error("RENDERER:", event.message));
   const js = (source) => win.webContents.executeJavaScript(source, true);
@@ -122,7 +122,7 @@ app.whenReady().then(async () => {
     assert(state.input);
     for (const rect of state.controls) {
       assert(rect.left >= state.container.left && rect.right <= state.container.right &&
-        rect.top >= 0 && rect.bottom <= 800 && rect.width > 0 && rect.height > 0 && rect.hit,
+        rect.top >= 0 && rect.bottom <= 700 && rect.width > 0 && rect.height > 0 && rect.hit,
         JSON.stringify(rect));
     }
     const click = async (selector) => {
@@ -178,7 +178,7 @@ test("narrow composer accepts Chinese text and reaches send and permission actio
     const cssPath = builtHtml.match(/href="([^" ]+\.css)"/)?.[1];
     assert.ok(cssPath, "Build the app with pnpm build:js first");
     await writeFile(join(temp, "fixture.css"), await readFile(join(renderer, cssPath)));
-    await writeFile(join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>body{margin:0}.chat-surface{height:800px}.narrow-fixture{width:430px;margin:0 auto}</style><div id="root"></div><script type="module" src="renderer.js"></script>');
+    await writeFile(join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>body{margin:0}.chat-surface{height:700px}.narrow-fixture{width:430px;margin:0 auto}</style><div id="root"></div><script type="module" src="renderer.js"></script>');
     await writeFile(join(temp, "main.cjs"), runner);
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
