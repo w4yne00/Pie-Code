@@ -131,7 +131,7 @@ window.fx = {
         .map((item) => item.getAttribute("aria-label")),
       download: dialog.querySelector("a[download]")?.getAttribute("download") ?? null,
       src: image?.getAttribute("src") ?? null,
-      loaded: Boolean(image?.complete && image.naturalWidth > 0),
+      loaded: Boolean(image?.complete && image.naturalWidth > 0 && image.hasAttribute("data-sized")),
     };
   },
   focused() {
@@ -270,6 +270,7 @@ app.whenReady().then(async () => {
   await wait("window.fx.viewer()?.loaded");
   const zoomIn = "document.querySelector('dialog[open] [aria-label=\\"Zoom In\\"]')";
   await click(zoomIn);
+  await wait("document.querySelector('dialog[open] .generated-image-viewer-zoom output')?.textContent === '125%'");
   await click(zoomIn);
   await wait("document.querySelector('dialog[open] .generated-image-viewer-zoom output')?.textContent === '156%'");
   await wait("document.querySelector('dialog[open] .generated-image-viewer-viewport img')?.hasAttribute('data-pannable')");
