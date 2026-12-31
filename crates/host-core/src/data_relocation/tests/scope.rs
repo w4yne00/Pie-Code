@@ -58,6 +58,68 @@ fn inherited_scope_must_not_activate_stationary_descendant() {
     reject_expansion(true, false);
 }
 
+#[cfg(unix)]
+#[test]
+fn inherited_scope_rejects_expansion_through_a_directory_alias() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let real = temp.path().join("real");
+    let alias = temp.path().join("alias");
+    fs::create_dir(&real).unwrap();
+    symlink(&real, &alias).unwrap();
+    let source = alias.join("old/data");
+    let destination = alias.join("new/data");
+    let missing = destination.join("project/missing");
+    let registry =
+        json!([{"enabled":true, "scope":{"mode":"projects", "projects":[alias.join("old")]}}]);
+    fixture(&source, &missing, registry.clone());
+    copy_directory(&source, &destination);
+
+    let error = relocate(&source, &destination).unwrap_err();
+    assert!(
+        error.to_string().contains("expand plugin activation"),
+        "{error:#}"
+    );
+    assert_eq!(read_json(&source.join("plugins/registry.json")), registry);
+}
+
+#[cfg(unix)]
+#[test]
+fn scope_alias_does_not_grant_a_previously_unmatched_project() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let real = temp.path().join("real");
+    let alias = temp.path().join("alias");
+    fs::create_dir(&real).unwrap();
+    symlink(&real, &alias).unwrap();
+    let source = alias.join("old");
+    let destination = alias.join("new");
+    let registry =
+        json!([{"enabled":true, "scope":{"mode":"projects", "projects":[source.join("project")]}}]);
+    fixture(&source, &temp.path().join("unrelated"), registry.clone());
+    let db = Connection::open(source.join("pi.sqlite")).unwrap();
+    db.execute(
+        "UPDATE projects SET path = ?1 WHERE stationary = 0",
+        params![source
+            .join("project")
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()],
+    )
+    .unwrap();
+    drop(db);
+    copy_directory(&source, &destination);
+
+    let error = relocate(&source, &destination).unwrap_err();
+    assert!(
+        error.to_string().contains("expand plugin activation"),
+        "{error:#}"
+    );
+    assert_eq!(read_json(&source.join("plugins/registry.json")), registry);
+}
+
 #[test]
 fn remembered_scope_must_not_expand_when_switching_back() {
     reject_expansion(false, true);
@@ -103,7 +165,7 @@ fn remembered_parent_keeps_coverage_without_changing_modes_or_empty_selections()
     let mut selection: ActivationScope = serde_json::from_value(moved[0]["scope"].clone()).unwrap();
     assert_eq!(selection.mode, ActivationMode::Global);
     selection.mode = ActivationMode::Projects;
-    assert!(selection.matches(destination.join("project").to_str()));
+    assert!(selection.matches(destination.join("project").canonicalize().unwrap().to_str()));
     assert!(selection.matches(sibling.to_str()));
     assert!(!selection.matches(destination.join("unrelated").to_str()));
 }

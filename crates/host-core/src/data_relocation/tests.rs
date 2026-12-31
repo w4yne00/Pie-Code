@@ -687,7 +687,7 @@ fn plugin_scope_follows_internal_projects_without_moving_external_grants() {
         json!(destination.join("plugins/installed/other"))
     );
     let scope: ActivationScope = serde_json::from_value(moved[0]["scope"].clone()).unwrap();
-    assert!(scope.matches(destination.join("project").to_str()));
+    assert!(scope.matches(destination.join("project").canonicalize().unwrap().to_str()));
     assert!(scope.matches(external.to_str()));
     assert!(!scope.matches(source.join("project").to_str()));
     assert!(!scope.matches(destination.join("project-other").to_str()));

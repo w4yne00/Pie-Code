@@ -373,6 +373,30 @@ fn relocate_install_path(entry: &mut Value, roots: &Roots) -> bool {
     ) && entry.get_mut("path").is_some_and(|path| roots.string(path))
 }
 
+// Compare unavailable projects using the real spelling of their nearest
+// existing ancestor. This keeps directory aliases from hiding scope changes.
+fn scope_comparison_path(path: &str) -> Result<String> {
+    let path = Path::new(path);
+    if path.is_absolute() && !path.components().any(|part| part == Component::ParentDir) {
+        for ancestor in path.ancestors() {
+            match ancestor.canonicalize() {
+                Ok(canonical) => {
+                    if let Ok(suffix) = path.strip_prefix(ancestor) {
+                        return Ok(crate::activation::normalize_project_path(
+                            &canonical.join(suffix).to_string_lossy(),
+                        ));
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error).context("resolve plugin scope path"),
+            }
+        }
+    }
+    Ok(crate::activation::normalize_project_path(
+        &path.to_string_lossy(),
+    ))
+}
+
 // Use the exact database spellings. An external parent can continue to cover
 // its other projects while a child moves out of that parent's subtree.
 fn relocate_scope(entry: &mut Value, roots: &Roots, projects: &[(String, String)]) -> Result<bool> {
@@ -395,7 +419,7 @@ fn relocate_scope(entry: &mut Value, roots: &Roots, projects: &[(String, String)
     let mut next = previous.clone();
     for path in &mut next.projects {
         if let Some(mapped) = roots.remap(path) {
-            *path = normalize_project_path(&mapped);
+            *path = scope_comparison_path(&mapped)?;
         }
     }
     for (old, new) in projects {
@@ -405,11 +429,20 @@ fn relocate_scope(entry: &mut Value, roots: &Roots, projects: &[(String, String)
     }
     // A destination under another selected parent can silently activate a
     // plugin. A positive path list cannot express an exception for this child.
-    if projects
-        .iter()
-        .any(|(old, new)| !previous.matches(Some(old)) && next.matches(Some(new)))
-    {
-        bail!("relocation would expand plugin activation to another project");
+    let comparable = ActivationScope {
+        mode: ActivationMode::Projects,
+        projects: next
+            .projects
+            .iter()
+            .map(|path| scope_comparison_path(path))
+            .collect::<Result<Vec<_>>>()?,
+    };
+    for (old, new) in projects {
+        if !previous.matches(Some(old))
+            && (next.matches(Some(new)) || comparable.matches(Some(&scope_comparison_path(new)?)))
+        {
+            bail!("relocation would expand plugin activation to another project");
+        }
     }
     if next == previous {
         return Ok(false);
