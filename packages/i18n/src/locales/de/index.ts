@@ -552,6 +552,7 @@ export const de = {
     modelBudgetSave: "Budgets speichern",
     modelBudgetReset: "Budgets zurücksetzen",
     modelBudgetMissing: "Das ausgewählte Modell ist nicht mehr verfügbar.",
+    modelBudgetConflict: "Der Dienst wurde in einem anderen Fenster geändert. Prüfen Sie die Werte und speichern Sie erneut.",
     "usageContextAria": "Kontext zu {{percent}}% {{state}}, {{count}} Token",
     "usageContextAriaRemaining": "verbleibend",
     "usageContextAriaUsed": "verwendet",

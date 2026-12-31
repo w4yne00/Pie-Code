@@ -32,6 +32,7 @@ import {
   contextBudgetLimitsFor,
   retainedUserMessageBudget,
   type ContextBudget,
+  type ContextBudgetModel,
   type ContextBudgetModelInput,
 } from "./context-budget.js";
 import {
@@ -59,18 +60,7 @@ import type { UsageObserver } from "./request-usage.js";
 import { ESTIMATED_TEXT_CHARS_PER_TOKEN } from "./pi-runtime-estimates.js";
 import { pruneOrphanToolResults } from "./compaction-tail.js";
 import { withCompactionRequestHeaders } from "./compaction-request.js";
-import {
-  DEFAULT_MAX_TOKENS,
-  createProviderModels,
-  type RuntimeProviderConfig,
-} from "./provider-binding.js";
-
-/**
- * Safety margin between the summary prompt and the model window. The session
- * applies the same 2 048-token reserve; the constant is local because
- * `runtime.ts` owns its private copy and importing the runtime would cycle.
- */
-const DELEGATE_SUMMARY_PROMPT_SAFETY_TOKENS = 2_048;
+import { createProviderModels, type RuntimeProviderConfig } from "./provider-binding.js";
 
 /** Marker replacing the elided middle of a retained delegate task brief. */
 const DELEGATE_RETENTION_TRUNCATION_MARKER =
@@ -332,6 +322,7 @@ async function compactDelegateContext(
           hardLimit: budget.hardLimit,
           requestHeadroom: budget.requestHeadroom,
           modelMaxTokens: input.model.maxTokens,
+          requestBudget: (input.model as ContextBudgetModel).requestBudget,
         }),
         reserveTokens: compactionSummaryReserveTokens({
           previousSummary: summaryInput.previousSummary,
@@ -528,15 +519,12 @@ function delegateSummaryInputExceedsBudget(
   model: Model<Api>,
   budget: ContextBudget,
 ): boolean {
-  const contextWindow = budget.hardLimit + budget.requestHeadroom;
-  const modelOutputBudget = Math.min(
-    Math.floor(budget.requestHeadroom * 0.8),
-    Math.max(1, Math.round(model.maxTokens || DEFAULT_MAX_TOKENS)),
-  );
-  const limit = Math.max(
-    1,
-    contextWindow - modelOutputBudget - DELEGATE_SUMMARY_PROMPT_SAFETY_TOKENS,
-  );
+  const limit = compactionSummaryInputLimit({
+    hardLimit: budget.hardLimit,
+    requestHeadroom: budget.requestHeadroom,
+    modelMaxTokens: model.maxTokens,
+    requestBudget: (model as ContextBudgetModel).requestBudget,
+  });
   return estimateSummaryPromptTokens(input) > limit;
 }
 

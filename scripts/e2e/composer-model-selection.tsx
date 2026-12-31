@@ -33,7 +33,7 @@ const provider: ProviderPublic = {
   models: [
     { id: "model-c", contextWindow: 32000, maxTokens: 4000, thinkingLevels: [], defaultThinkingLevel: null },
     { id: "model-d", contextWindow: 32000, maxTokens: 4000, thinkingLevels: [], defaultThinkingLevel: null },
-    { id: "model-a", contextWindow: 32_000, maxTokens: 4_000, thinkingLevels: ["low", "high"], defaultThinkingLevel: "high" },
+    { id: "model-a", contextWindow: 256_000, contextWindowSource: "user", maxTokens: 4_000, thinkingLevels: ["low", "high"], defaultThinkingLevel: "high" },
     { id: "model-b", contextWindow: 32_000, maxTokens: 4_000, thinkingLevels: ["low", "high"], defaultThinkingLevel: "high" },
   ],
   supportsReasoning: true,
@@ -46,6 +46,7 @@ const models: ModelInfo[] = ["model-a", "model-b"].map((modelId) => ({
   modelId,
   displayName: modelId === "model-a" ? "Model A" : "Model B",
   providerId: provider.id,
+  ...(modelId === "model-a" ? { contextWindow: 128_000 } : {}),
   reasoning: true,
   supportedThinkingLevels: ["low", "high"],
   capabilities: ["text", "reasoning"],
@@ -53,10 +54,19 @@ const models: ModelInfo[] = ["model-a", "model-b"].map((modelId) => ({
 }));
 
 let persistedProvider = provider;
+let conflictNext = false;
+const toasts: string[] = [];
 Object.defineProperty(window, "piDesktop", { value: {
-  invoke: async (channel: string, input: { models?: ProviderPublic["models"] }) => {
+  invoke: async (channel: string, input: { models?: ProviderPublic["models"]; expectedUpdatedAt?: string }) => {
     if (channel === IPC.invoke.providersList) return { ok: true, data: { providers: [persistedProvider] } };
     if (channel === IPC.invoke.providersUpdate) {
+      if (conflictNext) {
+        conflictNext = false;
+        persistedProvider = { ...persistedProvider, updatedAt: "2026-01-02T00:00:00.000Z" };
+      }
+      if (input.expectedUpdatedAt !== persistedProvider.updatedAt) {
+        return { ok: false, error: { code: "PROVIDER_CONFLICT", message: "conflict" } };
+      }
       persistedProvider = { ...persistedProvider, models: input.models ?? persistedProvider.models };
       return { ok: true, data: { provider: persistedProvider } };
     }
@@ -64,7 +74,7 @@ Object.defineProperty(window, "piDesktop", { value: {
   },
 } });
 
-useAppStore.setState({ providers: [provider], providerModels: { [provider.id]: models },
+useAppStore.setState({ providers: [provider], providerModels: { [provider.id]: models }, showToast: (message) => toasts.push(message),
   recentModels: ["model-d", "model-c", "model-b", "model-a"].map(modelId => ({ providerId: provider.id, modelId })),
 });
 
@@ -225,6 +235,12 @@ globalThis.composerModelSelectionProbe = async () => {
   edit(input("Request budget"), "12000");
   edit(input("Compaction threshold"), "10000");
   await settle();
+  conflictNext = true;
+  button("Save budgets").click();
+  await settle();
+  if (!toasts.some((message) => message.includes("another window")) || persistedProvider.models[3].requestBudget !== undefined) {
+    throw new Error("A conflicting provider update must be reported without overwriting it");
+  }
   button("Save budgets").click();
   await settle();
   if (persistedProvider.models[3].requestBudget !== 12000 || persistedProvider.models[3].compactionThreshold !== 10000) {
@@ -236,6 +252,7 @@ globalThis.composerModelSelectionProbe = async () => {
   modelRows().find((row) => row.textContent?.includes("model-a"))!.click();
   await settle();
   if (input("Request budget").value !== "") throw new Error("Another model must keep its own automatic budget");
+  if (input("Request budget").placeholder !== "239616") throw new Error("An unknown model's generic catalog fallback must not cap its configured window");
   modelRows().find((row) => row.textContent?.includes("model-b"))!.click();
   await settle();
   if (input("Request budget").value !== "12000" || input("Compaction threshold").value !== "10000") {

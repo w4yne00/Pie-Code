@@ -92,3 +92,47 @@ it("emits context before every provider request without persisting the replaceme
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("blocks a transformed request that exceeds the selected input budget", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-context-budget-"));
+  let requests = 0;
+  const server = createServer((_request, response) => {
+    requests++;
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { role: "assistant", content: "unexpected" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+  });
+  const events: Array<{ event: { type: string; error?: { code?: string } } }> = [];
+  let runtime: DesktopAgentRuntime | undefined;
+  try {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing fixture address");
+    const entry = join(root, "context.ts");
+    writeFileSync(entry, `export default function (pi) {
+      pi.on("context", (event) => ({ messages: [...event.messages, { role: "user", content: "x".repeat(160000), timestamp: 0 }] }));
+    }`);
+    const baseUrl = `http://127.0.0.1:${address.port}/v1`;
+    runtime = new DesktopAgentRuntime({
+      host: { call: async <T>() => undefined as T, onNotification: () => () => {} },
+      sessionId: "context-budget-fixture", mode: "agent", thinkingLevel: "off",
+      compactionSettings: { enabled: false, reserveTokens: 0, keepRecentTokens: 0 },
+      provider: { id: "fixture", name: "Fixture", apiKey: "", authKind: "none", baseUrl, modelId: "fixture",
+        supportsReasoning: false, supportedThinkingLevels: ["off"],
+        modelConfig: { source: "generic", name: "Fixture", baseUrl, reasoning: false, input: ["text"],
+          contextWindow: 128_000, maxTokens: 8_192, requestBudget: 30_000 } },
+      commandShell: { id: "bash", label: "Bash", dialect: "posix", available: true, isDefault: true },
+      trustedExtensions: [{ id: "context-budget", entry, label: "Context", root, source: "plugin" }],
+      onEvent: (event) => events.push(event),
+    });
+    await runtime.loadTrustedExtensions();
+    await runtime.prompt("Short input.");
+    expect(requests).toBe(0);
+    expect(events.some(({ event }) => event.type === "error" && event.error?.code === "CONTEXT_TOO_LARGE")).toBe(true);
+  } finally {
+    await runtime?.dispose();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    clearTrustedExtensionCache();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

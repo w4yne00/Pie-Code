@@ -552,6 +552,7 @@ export const fr = {
     modelBudgetSave: "Enregistrer les budgets",
     modelBudgetReset: "Réinitialiser les budgets",
     modelBudgetMissing: "Le modèle sélectionné n’est plus disponible.",
+    modelBudgetConflict: "Le service a changé dans une autre fenêtre. Vérifiez les valeurs et enregistrez à nouveau.",
     "usageContextAria": "Contexte {{state}} à {{percent}} %, {{count}} jetons",
     "usageContextAriaRemaining": "restant",
     "usageContextAriaUsed": "utilisé",

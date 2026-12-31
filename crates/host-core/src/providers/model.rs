@@ -92,6 +92,8 @@ pub struct ProviderCreateInput {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderUpdateInput {
     pub id: String,
+    #[serde(default)]
+    pub expected_updated_at: Option<String>,
     pub name: Option<String>,
     pub vendor_key: Option<String>,
     #[serde(rename = "type")]

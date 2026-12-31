@@ -225,14 +225,18 @@ export function compactionSummaryInputLimit(input: {
   hardLimit: number;
   requestHeadroom: number;
   modelMaxTokens?: number;
+  requestBudget?: number;
 }): number {
-  return Math.max(
+  const limit = Math.max(
     1,
     input.hardLimit +
       input.requestHeadroom -
       compactionSummaryOutputBudget(input) -
       COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS,
   );
+  return input.requestBudget !== undefined && Number.isSafeInteger(input.requestBudget) && input.requestBudget > 0
+    ? Math.max(0, Math.min(limit, input.hardLimit, input.requestBudget - COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS))
+    : limit;
 }
 
 /**
@@ -299,6 +303,7 @@ export function planSummaryChunks(
   input: CompactionSummaryInput,
   options: { summaryInputLimit: number; reserveTokens: number },
 ): AgentMessage[][] | undefined {
+  if (options.summaryInputLimit <= Math.max(0, options.reserveTokens)) return undefined;
   const range = [
     ...input.messagesToSummarize,
     ...(input.isSplitTurn ? input.turnPrefixMessages : []),

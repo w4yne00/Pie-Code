@@ -220,6 +220,14 @@ describe("reduceSummaryInput", () => {
 });
 
 describe("compactionSummaryInputLimit", () => {
+  it("never allows a summary request above the configured input budget", () => {
+    expect(compactionSummaryInputLimit({
+      hardLimit: 70_000,
+      requestHeadroom: 16_384,
+      modelMaxTokens: 8_192,
+      requestBudget: 70_000,
+    })).toBe(70_000 - COMPACTION_SUMMARY_PROMPT_SAFETY_TOKENS);
+  });
   it("leaves the summary its own output allowance and the prompt template", () => {
     const limit = compactionSummaryInputLimit({
       hardLimit: 100_000,

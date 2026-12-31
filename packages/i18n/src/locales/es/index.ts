@@ -552,6 +552,7 @@ export const es = {
     modelBudgetSave: "Guardar presupuestos",
     modelBudgetReset: "Restablecer presupuestos",
     modelBudgetMissing: "El modelo seleccionado ya no está disponible.",
+    modelBudgetConflict: "El servicio cambió en otra ventana. Revisa los valores y vuelve a guardar.",
     "usageContextAria": "Contexto {{state}} al {{percent}}%, {{count}} tokens",
     "usageContextAriaRemaining": "restante",
     "usageContextAriaUsed": "usado",

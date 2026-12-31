@@ -484,6 +484,7 @@ fn the_user_path_refuses_a_plugin_owned_row() {
         &db,
         &secrets,
         providers::ProviderUpdateInput {
+            expected_updated_at: None,
             id: id.into(),
             name: Some("Renamed".into()),
             vendor_key: None,

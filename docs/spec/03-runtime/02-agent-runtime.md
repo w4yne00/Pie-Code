@@ -687,7 +687,11 @@ independently specify an input request budget and compaction threshold in tokens
 The effective hard limit is the lesser of the configured budget and the model
 window minus headroom; the effective threshold is at most that hard limit. An
 absent value keeps its automatic default, and lowering the model window later
-clamps saved values without rewriting them. Headroom is the maximum of a 16,384-token reserve floor, model
+clamps saved values without rewriting them. The final provider-bound context,
+including extension and retry contributions, and every summary request must
+fit an explicitly configured request budget. Summary planning reserves room
+for its prompt template; an oversized summary fails before provider dispatch.
+Headroom is the maximum of a 16,384-token reserve floor, model
 maximum output capped at 25% of the context window, and a 5% safety margin. The
 reserve floor is itself capped at half the window. The cut-point target used by
 the runtime-owned preparation is derived from the model window as 20% of the hard budget clamped to

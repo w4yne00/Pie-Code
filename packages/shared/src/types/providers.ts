@@ -91,6 +91,8 @@ export type ProviderCreateInput = {
 
 export type ProviderUpdateInput = Partial<ProviderCreateInput> & {
   id: string;
+  /** Reject an update if the provider changed since this revision was read. */
+  expectedUpdatedAt?: string;
   enabled?: boolean;
 };
 

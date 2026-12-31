@@ -554,6 +554,7 @@ export const ptBR = {
     modelBudgetSave: "Salvar orçamentos",
     modelBudgetReset: "Redefinir orçamentos",
     modelBudgetMissing: "O modelo selecionado não está mais disponível.",
+    modelBudgetConflict: "O serviço foi alterado em outra janela. Revise os valores e salve novamente.",
     usageContextAria: "Contexto {{state}} em {{percent}}%, {{count}} tokens",
     usageContextAriaRemaining: "restante",
     usageContextAriaUsed: "usado",

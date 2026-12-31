@@ -3707,7 +3707,9 @@ reasoning-level control.
   are positive token counts; blank restores the automatic value. Saving rejects
   values beyond the safe model limit or a threshold above the request budget.
   Reset clears both overrides. Each binding retains its own values after model
-  switching and restart. Provider search continues to match configured names.
+  switching and restart. A concurrent provider edit rejects a stale save with
+  a retryable message rather than overwriting another window. Provider search
+  continues to match configured names.
 - The model/reasoning trigger shrinks within its toolbar slot. Switching
   reasoning labels, including `off`, must not move the menu horizontally when
   the toolbar bounds are unchanged. Long model names truncate within the

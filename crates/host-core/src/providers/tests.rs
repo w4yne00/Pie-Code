@@ -46,6 +46,7 @@ fn switching_provider_to_no_auth_clears_its_api_key() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             id: provider.id.clone(),
             name: None,
             vendor_key: None,
@@ -143,6 +144,7 @@ fn reasoning_override_roundtrips_and_preserves_provider_config() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             id: provider.id.clone(),
             name: None,
             vendor_key: None,
@@ -195,6 +197,7 @@ fn reasoning_override_roundtrips_and_preserves_provider_config() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             id: provider.id,
             name: Some("Renamed".into()),
             vendor_key: None,
@@ -484,6 +487,7 @@ fn alias_survives_provider_create_and_update() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             id: provider.id.clone(),
             name: None,
             vendor_key: None,
@@ -612,6 +616,7 @@ fn over_long_alias_leaves_stored_secrets_untouched() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             id: provider.id.clone(),
             name: None,
             vendor_key: None,
@@ -702,6 +707,7 @@ fn over_long_alias_is_rejected_by_the_write_paths() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             id: provider.id,
             name: None,
             vendor_key: None,
@@ -764,6 +770,7 @@ fn limit_overrides_roundtrip_and_clear_with_zero() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             id: provider.id.clone(),
             name: None,
             vendor_key: None,
@@ -868,6 +875,7 @@ fn thinking_levels_override_normalizes_and_can_clear() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             id: provider.id.clone(),
             name: None,
             vendor_key: None,
@@ -1082,6 +1090,7 @@ fn deleting_a_binding_and_saving_forgets_its_cached_parameters() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             id: provider.id.clone(),
             name: None,
             vendor_key: None,
@@ -1327,6 +1336,7 @@ fn changing_the_endpoint_forgets_the_discovered_answer() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             id: provider.id.clone(),
             name: None,
             vendor_key: None,
@@ -1435,6 +1445,7 @@ fn an_oauth_credential_alone_makes_the_provider_ready() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             id: provider.id.clone(),
             name: Some("Claude Max".into()),
             vendor_key: None,
@@ -1537,6 +1548,7 @@ fn header_map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 fn blank_update(id: String) -> ProviderUpdateInput {
     ProviderUpdateInput {
+        expected_updated_at: None,
         id,
         name: None,
         vendor_key: None,
@@ -1629,6 +1641,7 @@ fn headers_roundtrip_migrate_user_agent_clear_and_reject() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             headers: Some(BTreeMap::new()),
             ..blank_update(provider.id.clone())
         },
@@ -1652,6 +1665,7 @@ fn headers_roundtrip_migrate_user_agent_clear_and_reject() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             headers: Some(header_map(&[("X-Custom", "bad\r\nX-Injected: 1")])),
             ..blank_update(provider.id.clone())
         },
@@ -1666,6 +1680,7 @@ fn headers_roundtrip_migrate_user_agent_clear_and_reject() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             headers: Some(header_map(&[("Authorization", "Bearer secret")])),
             ..blank_update(provider.id)
         },
@@ -1730,6 +1745,7 @@ fn model_context_budgets_survive_provider_update_and_reload() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             models: Some(vec![serde_json::from_value(binding).unwrap()]),
             ..blank_update(provider.id.clone())
         },
@@ -1754,6 +1770,61 @@ fn model_context_budgets_reject_zero_and_reversed_limits() {
     reversed.request_budget = Some(50_000);
     reversed.compaction_threshold = Some(70_000);
     assert!(validate_model_context_budgets(&[reversed]).is_err());
+}
+
+#[test]
+fn stale_model_budget_update_cannot_overwrite_another_edit() {
+    let (_dir, db, secrets) = test_context();
+    let provider = create_provider(
+        &db,
+        &secrets,
+        ProviderCreateInput {
+            name: "Concurrent gateway".into(),
+            vendor_key: None,
+            provider_type: None,
+            protocol: None,
+            base_url: None,
+            auth_kind: Some("none".into()),
+            models: Some(vec![
+                binding_with_limits("alpha", 128_000, 8_192),
+                binding_with_limits("beta", 128_000, 8_192),
+            ]),
+            default_model_id: Some("alpha".into()),
+            secret_value: None,
+            api_style: None,
+            oauth_account_label: None,
+            headers: None,
+            context_window: None,
+            max_output_tokens: None,
+            temperature: None,
+            supports_reasoning: None,
+            supported_thinking_levels: None,
+        },
+    )
+    .unwrap();
+    let stale = provider.updated_at.clone();
+    let mut first = provider.models.clone();
+    first[1].request_budget = Some(60_000);
+    update_provider(
+        &db,
+        &secrets,
+        ProviderUpdateInput {
+            models: Some(first),
+            ..blank_update(provider.id.clone())
+        },
+    )
+    .unwrap();
+    let mut second = provider.models.clone();
+    second[0].request_budget = Some(40_000);
+    let input: ProviderUpdateInput = serde_json::from_value(json!({
+        "id": provider.id, "models": second, "expectedUpdatedAt": stale,
+    }))
+    .unwrap();
+    let error = update_provider(&db, &secrets, input).unwrap_err();
+    assert!(error.to_string().contains("PROVIDER_CONFLICT"));
+    let saved = get_provider(&db, &secrets, &provider.id).unwrap().unwrap();
+    assert_eq!(saved.models[0].request_budget, None);
+    assert_eq!(saved.models[1].request_budget, Some(60_000));
 }
 
 /// The stored array is the only place a provider's model list lives, and an
@@ -1904,6 +1975,7 @@ fn degraded_model_array_cannot_be_overwritten_by_update() {
         &db,
         &secrets,
         ProviderUpdateInput {
+            expected_updated_at: None,
             models: Some(vec![binding_with_limits("alpha", 128_000, 8_192)]),
             secret_value: Some("new-secret".into()),
             ..blank_update(provider.id.clone())

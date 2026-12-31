@@ -30,7 +30,7 @@ export function ComposerContextBudget({ t, providerId, modelId, disabled }: {
   if (!provider || !binding || provider.ownerPluginId) return null;
   const limits = contextBudgetLimitsFor({
     contextWindow: effectiveContextWindow(metadata?.contextWindow, binding.contextWindow, binding.contextWindowSource),
-    catalogContextWindow: metadata?.contextWindow,
+    catalogContextWindow: metadata?.catalogSource === "models.dev" ? metadata.contextWindow : undefined,
     maxTokens: binding.maxTokens,
   });
   const parse = (value: string): number | undefined => value === "" ? undefined : Number(value);
@@ -56,7 +56,7 @@ export function ComposerContextBudget({ t, providerId, modelId, disabled }: {
       const models = latest.models.map((item) => sameComposerModelId(item.id, modelId)
         ? { ...item, requestBudget: nextRequest, compactionThreshold: nextThreshold }
         : item);
-      const result = await api.updateProvider({ id: providerId, models });
+      const result = await api.updateProvider({ id: providerId, models, expectedUpdatedAt: latest.updatedAt });
       if (!result.provider) throw new Error(t("chat.modelBudgetMissing"));
       const updated = result.provider;
       useAppStore.setState((state) => ({
@@ -64,7 +64,8 @@ export function ComposerContextBudget({ t, providerId, modelId, disabled }: {
       }));
       if (reset) { setRequest(""); setThreshold(""); }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
+      const code = error instanceof Error && "code" in error ? error.code : undefined;
+      showToast(code === "PROVIDER_CONFLICT" ? t("chat.modelBudgetConflict") : error instanceof Error ? error.message : String(error), { variant: "error" });
     } finally {
       setSaving(false);
     }

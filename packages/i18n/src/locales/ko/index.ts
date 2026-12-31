@@ -564,6 +564,7 @@ export const ko = {
     modelBudgetSave: "예산 저장",
     modelBudgetReset: "예산 초기화",
     modelBudgetMissing: "선택한 모델을 더 이상 사용할 수 없습니다.",
+    modelBudgetConflict: "다른 창에서 서비스가 변경되었습니다. 값을 확인하고 다시 저장하세요.",
     usageContextAria: "컨텍스트 {{percent}}% {{state}}, 토큰 {{count}}개",
     usageContextAriaRemaining: "남음",
     usageContextAriaUsed: "사용됨",

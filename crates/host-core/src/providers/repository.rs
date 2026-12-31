@@ -313,6 +313,13 @@ pub fn update_provider(
     let Some(current) = get_provider(db, secrets, &input.id)? else {
         return Ok(None);
     };
+    if input
+        .expected_updated_at
+        .as_deref()
+        .is_some_and(|expected| expected != current.updated_at)
+    {
+        bail!("PROVIDER_CONFLICT: provider changed since it was read");
+    }
     // A plugin-declared row is refreshed from its manifest on every load, so a
     // generic edit would be silently reverted. The plugin path owns it.
     if let Some(owner) = current.owner_plugin_id.as_deref() {

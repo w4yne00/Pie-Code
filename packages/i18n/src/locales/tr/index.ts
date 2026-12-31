@@ -564,6 +564,7 @@ export const tr = {
     modelBudgetSave: "Bütçeleri kaydet",
     modelBudgetReset: "Bütçeleri sıfırla",
     modelBudgetMissing: "Seçilen model artık kullanılamıyor.",
+    modelBudgetConflict: "Hizmet başka bir pencerede değiştirildi. Değerleri kontrol edip yeniden kaydedin.",
     usageContextAria: "Bağlam %{{percent}} {{state}}, {{count}} token",
     usageContextAriaRemaining: "kaldı",
     usageContextAriaUsed: "kullanıldı",

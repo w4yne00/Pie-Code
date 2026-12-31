@@ -1,4 +1,4 @@
-# Per-model context budgets
+# ADR: Per-model context budgets
 
 - Status: Accepted (Pie Code #137)
 - Amends: ADR 0061 and ADR 0064's model-derived-only budget policy

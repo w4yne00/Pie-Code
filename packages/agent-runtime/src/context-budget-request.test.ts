@@ -60,6 +60,19 @@ it("uses per-model budgets for real requests to a local provider", async () => {
     const compactedRequests = requests.filter((request) => request.model === "threshold-model");
     expect(compactedRequests.length).toBeGreaterThanOrEqual(2);
     expect(JSON.stringify(compactedRequests.at(-1)?.messages)).toContain("Continue the task.");
+
+    const largeHistory: UiMessage[] = [
+      { id: "long-user", role: "user", content: "x".repeat(45_000), createdAt: "2026-01-01T00:00:00Z", status: "complete" },
+      { id: "long-answer", role: "assistant", content: "Earlier answer", createdAt: "2026-01-01T00:00:01Z", status: "complete" },
+    ];
+    const limitedSummary = runtime("summary-model", 12_000, 5_000, largeHistory);
+    await limitedSummary.prompt("Continue after summarizing.");
+    const summaryRequests = requests.filter((request) => request.model === "summary-model");
+    expect(summaryRequests.length).toBeGreaterThanOrEqual(2);
+    for (const request of summaryRequests) {
+      // This ASCII fixture is conservatively counted at 3.5 characters per token.
+      expect(Math.ceil(JSON.stringify(request.messages).length / 3.5)).toBeLessThan(12_000);
+    }
   } finally {
     for (const item of runtimes) await item.dispose();
     server.closeAllConnections();

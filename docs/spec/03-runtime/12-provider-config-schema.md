@@ -131,7 +131,9 @@ omission uses the derived defaults. Host writes reject zero and a threshold
 above an explicitly saved request budget. Runtime clamps the effective values
 to the current model window and output reserve. Existing provider JSON reads
 without migration; an older client can discard these new keys if it rewrites a
-provider, so users who roll back should retain a profile backup.
+provider, so users who roll back should retain a profile backup. The Composer
+sends `expectedUpdatedAt` with its provider update; host-core rejects a stale
+revision before any side effect so a concurrent edit cannot be overwritten.
 
 `models[].contextWindowSource` and `models[].maxTokensSource` independently
 record where their corresponding limit came from. `catalog` marks a models.dev

@@ -11,6 +11,7 @@ import {
   withCompactionRequestHeaders,
 } from "./compaction-request.js";
 import type { RuntimeProviderConfig } from "./provider-binding.js";
+import { genericModelConfig } from "./model-capabilities.js";
 
 const provider: RuntimeProviderConfig = {
   id: "row-uuid",
@@ -38,6 +39,18 @@ const model = {
 } as Model<Api>;
 
 const context = { messages: [] };
+
+it("does not send an oversized summary request through the provider boundary", async () => {
+  const completeSimple = vi.fn();
+  const configured = { ...provider, modelConfig: { ...genericModelConfig(model.id), requestBudget: 3_000 } };
+  const budgetModel = { ...model, requestBudget: 3_000 };
+  const wrapped = withCompactionRequestHeaders({ completeSimple } as unknown as Models, configured, "session-1");
+  await expect(wrapped.completeSimple(budgetModel, {
+    systemPrompt: "Summarize",
+    messages: [{ role: "user", content: "x".repeat(20_000), timestamp: 0 }],
+  })).rejects.toThrow("CONTEXT_TOO_LARGE");
+  expect(completeSimple).not.toHaveBeenCalled();
+});
 
 describe("compactionRequestOptions", () => {
   it("carries the session id pi-agent-core's per-call fallback replaced", () => {

@@ -2301,6 +2301,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         };
         const usageTurnId = this.turnId;
         const openAttempt = (retryOptions: SimpleStreamOptions, input = requestContext) => {
+          // Extensions and retry-time plugin context can change the request
+          // after preflight. Enforce the configured input limit on that final
+          // payload, including system instructions and tool declarations.
+          if (binding.provider.modelConfig?.requestBudget !== undefined &&
+              estimateOutputCapInputTokens(input, m) >= contextBudgetLimitsFor({
+                ...m, requestBudget: binding.provider.modelConfig.requestBudget,
+              }).hardLimit) {
+            throw new Error("CONTEXT_TOO_LARGE: transformed input token count exceeds the configured request budget");
+          }
           // Each network attempt owns its idle clock and abort signal.
           const stallAbort = new AbortController();
           const timedOptions = {
@@ -8017,6 +8026,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       hardLimit: budget.hardLimit,
       requestHeadroom: budget.requestHeadroom,
       modelMaxTokens: this.model.maxTokens,
+      requestBudget: this.provider.modelConfig?.requestBudget,
     });
   }
 
