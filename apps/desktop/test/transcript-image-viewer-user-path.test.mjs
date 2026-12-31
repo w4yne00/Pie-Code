@@ -131,7 +131,7 @@ window.fx = {
         .map((item) => item.getAttribute("aria-label")),
       download: dialog.querySelector("a[download]")?.getAttribute("download") ?? null,
       src: image?.getAttribute("src") ?? null,
-      loaded: Boolean(image?.complete && image.naturalWidth > 0),
+      loaded: Boolean(image?.complete && image.naturalWidth > 0 && image.hasAttribute("data-sized")),
     };
   },
   focused() {
@@ -168,10 +168,11 @@ app.whenReady().then(async () => {
   };
   // A hidden window takes no OS pointer input, so pointer events are
   // dispatched on the element; keys still travel as real input events.
-  const click = (selector, button = "left") => evaluate("(() => { const el = " + selector
+  const click = (selector, button = "left") => evaluate("(async () => { const el = " + selector
     + "; if (!el) throw Error('Missing ' + " + JSON.stringify(selector) + "); el.scrollIntoView({ block: 'center' });"
     + (button === "right"
-      ? " const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true,"
+      // Drain scrollIntoView's scroll event before it can dismiss the new menu.
+      ? " await window.fx.frames(); const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true,"
         + " cancelable: true, button: 2, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 }));"
       : " el.click();")
     + " })()");
@@ -270,6 +271,7 @@ app.whenReady().then(async () => {
   await wait("window.fx.viewer()?.loaded");
   const zoomIn = "document.querySelector('dialog[open] [aria-label=\\"Zoom In\\"]')";
   await click(zoomIn);
+  await wait("document.querySelector('dialog[open] .generated-image-viewer-zoom output')?.textContent === '125%'");
   await click(zoomIn);
   await wait("document.querySelector('dialog[open] .generated-image-viewer-zoom output')?.textContent === '156%'");
   await wait("document.querySelector('dialog[open] .generated-image-viewer-viewport img')?.hasAttribute('data-pannable')");

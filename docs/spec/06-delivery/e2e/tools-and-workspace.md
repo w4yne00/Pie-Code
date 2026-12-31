@@ -3162,7 +3162,8 @@ session data is used.
   binding with thinking, and a child-process fetch boundary redirected to a
   local HTTP/SSE fixture. No external model account is used.
 - Steps: run a two-turn session whose first turn reads a workspace file, then
-  run the same first turn in a second session. While the first session has a
+  run the same first turn in a second session after an unmetered 429 and
+  a network failure reporting 7 input and 2 output tokens. While the first session has a
   turn in flight, release idle runtimes. Send the released session its next
   prompt. Pause a Write tool for approval, approve it, release the runtime, and
   send a follow-up. Repeat release after an approved Plan, with a persisted
@@ -3175,6 +3176,10 @@ session data is used.
   approved write and usage once. The approved Plan retains its hidden
   instruction, the checkpoint survives rehydration, and the detached Bash job
   keeps running until the rebuilt runtime stops it.
+- Restart the Host and reopen the released session. The failed attempt remains
+  separate from the three successful requests (10 input and 5 output each).
+  The two timeline turns show 27/12 and 10/5 input/output tokens. The session
+  summary reports 37 input and 17 output tokens across four metered requests.
 - Automated: `scripts/e2e-sidecar-idle-release.mjs`; unit coverage in
   `idle-runtimes.test.ts` for the controlled TTL, approval-waiting request
   holds, owned sweep disposal, pins, release races, and failed disposal, and in

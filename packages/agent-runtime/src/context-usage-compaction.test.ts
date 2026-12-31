@@ -42,7 +42,7 @@ function respond(response: ServerResponse, requestNumber: number, usage: WireUsa
       type: "response.completed",
       response: {
         id: `response-${requestNumber}`, status: "completed", output: [item],
-        usage: requestNumber === 1 ? usage : { input_tokens: 10, output_tokens: 1, total_tokens: 11 },
+        usage,
       },
     },
   ];
@@ -50,7 +50,7 @@ function respond(response: ServerResponse, requestNumber: number, usage: WireUsa
   response.end(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""));
 }
 
-async function fixture(history: UiMessage[] = [], usage: WireUsage = highUsage, toolFirst = false) {
+async function fixture(history: UiMessage[] = [], usage: WireUsage | WireUsage[] = highUsage, toolFirst = false, contextWindow = 100_000) {
   const requests: WireRequest[] = [];
   const timeline: string[] = [];
   const events: AgentEventEnvelope[] = [];
@@ -59,7 +59,8 @@ async function fixture(history: UiMessage[] = [], usage: WireUsage = highUsage, 
     for await (const chunk of request) raw += chunk;
     requests.push(JSON.parse(raw) as WireRequest);
     timeline.push(`request:${requests.length}`);
-    respond(response, requests.length, usage, toolFirst);
+    const currentUsage = Array.isArray(usage) ? usage[requests.length - 1] : requests.length === 1 ? usage : undefined;
+    respond(response, requests.length, currentUsage ?? { input_tokens: 10, output_tokens: 1, total_tokens: 11 }, toolFirst);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   cleanups.push(async () => {
@@ -75,7 +76,7 @@ async function fixture(history: UiMessage[] = [], usage: WireUsage = highUsage, 
     modelConfig: {
       source: "generic", name: "Fixture model", baseUrl, reasoning: false, input: ["text"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      contextWindow: 100_000, maxTokens: 8_192,
+      contextWindow, maxTokens: 8_192,
     },
   };
   const runtime = new DesktopAgentRuntime({
@@ -101,6 +102,90 @@ async function fixture(history: UiMessage[] = [], usage: WireUsage = highUsage, 
 }
 
 describe("reported context occupancy and compaction", () => {
+  it("counts a pending system update before deciding to compact", async () => {
+    const f = await fixture([], { input_tokens: 70_000, output_tokens: 10, total_tokens: 70_010 });
+    await f.runtime.prompt("Start the task.", "user-1", "turn-1");
+    f.runtime.setPluginSkills([{ id: "fixture/large", name: "Large instructions", description: "x".repeat(40_000) }]);
+
+    await f.runtime.prompt("Continue the task.", "user-2", "turn-2");
+
+    expect(f.timeline).toEqual(["request:1", "checkpoint", "request:2"]);
+    expect(f.events.some(({ event }) => event.type === "compaction_end" && event.ok)).toBe(true);
+    expect(JSON.stringify(f.requests[1].input)).toContain("Continue the task.");
+    expect(JSON.stringify(f.requests[1].input)).toContain("Large instructions");
+    await f.runtime.prompt("Continue once more.", "user-3", "turn-3");
+    expect(f.timeline).toEqual(["request:1", "checkpoint", "request:2", "request:3"]);
+  });
+
+  it("does not send a request when a pending system update cannot fit after compaction", async () => {
+    const f = await fixture([], { input_tokens: 70_000, output_tokens: 10, total_tokens: 70_010 });
+    await f.runtime.prompt("Start the task.", "user-1", "turn-1");
+    f.runtime.setPluginSkills([{ id: "fixture/large", name: "Large instructions", description: "x".repeat(400_000) }]);
+
+    await f.runtime.prompt("Continue the task.", "user-2", "turn-2");
+
+    expect(f.requests).toHaveLength(1);
+    expect(f.events.some(({ event }) => event.type === "error")).toBe(true);
+  });
+
+  it("does not reject a request for an update revoked before dispatch", async () => {
+    const f = await fixture([], { input_tokens: 4_000, output_tokens: 10, total_tokens: 4_010 });
+    await f.runtime.prompt("Start the task.", "user-1", "turn-1");
+    f.runtime.setPluginSkills([{ id: "fixture/large", name: "Large instructions", description: "x".repeat(400_000) }]);
+    f.runtime.setPluginSkills([]);
+    await f.runtime.prompt("Continue the task.", "user-2", "turn-2");
+    expect(f.timeline).toEqual(["request:1", "request:2"]);
+    expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
+  });
+
+  it("does not count both versions of a replaced system section", async () => {
+    const f = await fixture([], { input_tokens: 60_000, output_tokens: 10, total_tokens: 60_010 });
+    f.runtime.setPluginSkills([{ id: "fixture/large", name: "Large instructions", description: "a".repeat(150_000) }]);
+    await f.runtime.prompt("Start the task.", "user-1", "turn-1");
+    f.runtime.setPluginSkills([{ id: "fixture/large", name: "Large instructions", description: "b".repeat(150_000) }]);
+    await f.runtime.prompt("Continue the task.", "user-2", "turn-2");
+    expect(f.timeline).toEqual(["request:1", "request:2"]);
+    expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
+  });
+
+  it("charges a denser replacement to an anchored request", async () => {
+    const f = await fixture([], { input_tokens: 65_000, output_tokens: 10, total_tokens: 65_010 });
+    f.runtime.setPluginSkills([{ id: "fixture/large", name: "Large instructions", description: "a".repeat(35_000) }]);
+    await f.runtime.prompt("Start the task.", "user-1", "turn-1");
+    f.runtime.setPluginSkills([{ id: "fixture/large", name: "Large instructions", description: "中".repeat(35_000) }]);
+    await f.runtime.prompt("Continue the task.", "user-2", "turn-2");
+    expect(f.timeline).toEqual(["request:1", "checkpoint", "request:2"]);
+    expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
+  });
+
+  it("does not apply learned text calibration twice to a Chinese system update", async () => {
+    const f = await fixture([], [38_000, 43_000, 48_000, 53_000, 73_000].map((input_tokens) => ({
+      input_tokens, output_tokens: 10, total_tokens: input_tokens + 10,
+    })));
+    for (let index = 0; index < 4; index++) {
+      await f.runtime.prompt("中".repeat(index === 0 ? 5 : 5_000), `user-${index}`, `turn-${index}`);
+    }
+    f.runtime.setPluginSkills([{ id: "fixture/cjk", name: "Instructions", description: "中".repeat(20_000) }]);
+    await f.runtime.prompt("Continue.", "user-4", "turn-4");
+    expect(f.timeline).toEqual(["request:1", "request:2", "request:3", "request:4", "request:5"]);
+    expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
+  });
+
+  it("applies unanchored calibration to system-heavy requests after checkpoints", async () => {
+    const f = await fixture([], Array.from({ length: 4 }, () => ({
+      input_tokens: 270_000, output_tokens: 10, total_tokens: 270_010,
+    })), false, 500_000);
+    f.runtime.setPluginSkills([{ id: "fixture/large", name: "Instructions", description: "x".repeat(300_000) }]);
+    for (let index = 0; index < 3; index++) {
+      await f.runtime.prompt("Continue.", `user-${index}`, `turn-${index}`);
+      await f.runtime.compactManually();
+    }
+    f.runtime.setPluginSkills([{ id: "fixture/large", name: "Instructions", description: "x".repeat(600_000) }]);
+    await f.runtime.prompt("Continue again.", "user-3", "turn-3");
+    expect(f.requests).toHaveLength(3);
+    expect(f.events.some(({ event }) => event.type === "error")).toBe(true);
+  });
+
   it("compacts before a new request when cached input is absent from the reported total", async () => {
     const f = await fixture();
     await f.runtime.prompt("Start the task.", "user-1", "turn-1");

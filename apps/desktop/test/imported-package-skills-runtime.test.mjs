@@ -227,7 +227,10 @@ test("loading a customized imported main.js does not rewrite the wrapper", async
   writeFileSync(join(imported.path, "main.js"), "module.exports = { custom: true };\n");
   const originalJs = readFileSync(join(imported.path, "main.js"), "utf8");
 
-  await assert.rejects(runtime.loadFromPath(imported.path), /module is not defined in ES module scope/);
+  await assert.rejects(runtime.loadFromPath(imported.path), {
+    code: "PLUGIN_LOAD_FAILED",
+    message: "Plugin initialization failed: imported.package-skills (PLUGIN_LOAD_FAILED)",
+  });
   assert.equal(JSON.parse(readFileSync(join(imported.path, "manifest.json"), "utf8")).main, "main.js");
   assert.equal(readFileSync(join(imported.path, "main.js"), "utf8"), originalJs);
 });

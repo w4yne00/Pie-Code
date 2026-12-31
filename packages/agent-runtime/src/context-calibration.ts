@@ -133,6 +133,7 @@ export type ContextCalibration = {
   /** The estimator's own total: anchor + trailing. Structurally this is the
    * object `estimateContextTokens` returns, so callers pass it straight in. */
   tokens: number;
+  systemEstimate?: { raw: number; safe: number; changed?: boolean };
 };
 
 export type CalibrationView = {
@@ -258,15 +259,22 @@ export class ContextEstimateCalibration {
    */
   correct(raw: ContextCalibration): number {
     const rawTokens = Math.max(0, Math.round(raw.tokens));
+    const system = raw.systemEstimate ?? { raw: 0, safe: 0 };
     const anchored =
       raw.lastUsageIndex !== null && usableNumber(raw.usageTokens);
+    const otherTokens = Math.max(0, (anchored ? raw.trailingTokens : rawTokens) - system.safe);
+    const rawScale = otherTokens + system.raw;
+    const ratio = anchored ? this.trailingRatio() : this.unanchoredRatio(rawScale) ?? 1;
+    // Calibration and the CJK floor are alternative estimates of the same
+    // system text; adding them would charge that text twice.
+    const systemTokens = Math.max(system.safe, system.raw * ratio);
     const corrected = anchored
       ? // The anchored part is the provider's own number for the prefix and
         // already contains the system/tool overhead of that request, so only
         // the guessed tail is scaled — the unanchored residual must not be
         // added here.
-        raw.usageTokens + Math.max(0, raw.trailingTokens) * this.trailingRatio()
-      : this.correctUnanchored(rawTokens);
+        raw.usageTokens + otherTokens * ratio + systemTokens
+      : this.correctUnanchored(rawScale) + Math.max(0, systemTokens - system.raw * ratio);
     const value = this.clampCorrection(corrected, rawTokens);
     this.lastCorrected = value;
     this.lastRawTokens = rawTokens;

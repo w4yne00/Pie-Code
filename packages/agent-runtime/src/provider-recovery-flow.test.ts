@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Type } from "typebox";
-import type { AgentEventEnvelope } from "@pi-desktop/shared";
+import { addUsage, usageForEvent, type AgentEventEnvelope, type MessageUsage } from "@pi-desktop/shared";
 import { DesktopAgentRuntime } from "./runtime.js";
 import { SubagentRun } from "./subagent.js";
 import type { RuntimeProviderConfig } from "./provider-binding.js";
@@ -63,7 +63,7 @@ function fixture(steps: Step[], retryAfterMs = 1) {
           }
         : { role: "assistant", content: step === "stream" ? "partial" : "Recovered" };
     const chunk = (value: unknown, finish: string | null) =>
-      `data: ${JSON.stringify({ id: "completion", object: "chat.completion.chunk", created: 1, model: "fixture-model", choices: [{ index: 0, delta: value, finish_reason: finish }] })}\n\n`;
+      `data: ${JSON.stringify({ id: "completion", object: "chat.completion.chunk", created: 1, model: "fixture-model", choices: [{ index: 0, delta: value, finish_reason: finish }], ...(finish ? { usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } } : {}) })}\n\n`;
     if (step === "stream") {
       let sent = false;
       return new Response(
@@ -168,6 +168,26 @@ afterEach(() => {
 });
 
 describe("provider recovery through real agent loops (#699)", () => {
+  it("counts metered requests after a retry and automatic tool continuation once per turn", async () => {
+    vi.useFakeTimers();
+    const f = fixture(["rate-limit", "tool", "success"]);
+    try {
+      await settle(f.runtime.prompt("Read, then report.", "user-1", "turn-1"));
+      expect(f.requests()).toBe(3);
+      expect(f.reads()).toBe(1);
+      const reports = f.events.flatMap((event) => {
+        const usage = usageForEvent(event);
+        return usage ? [usage] : [];
+      });
+      const total = reports.reduce<MessageUsage | undefined>((sum, usage) => addUsage(sum, usage), undefined);
+      expect(total).toMatchObject({ inputTokens: 20, outputTokens: 10, totalTokens: 30 });
+      expect(total?.operations).toHaveLength(2);
+      expect(f.events.filter(({ event }) => event.type === "error")).toEqual([]);
+    } finally {
+      await f.runtime.dispose();
+    }
+  });
+
   for (const [idleTimeout, failures] of [[180_000, 10], [30_000, 1]] as const) {
     it(`keeps ${failures} rate-limit waits outside the ${idleTimeout}ms stream idle budget`, async () => {
       vi.useFakeTimers();

@@ -131,6 +131,7 @@ test("a steering append emits user_message_persisted only after its transcript w
     assert.equal(ack.event.message.id, steeringId);
     assert.equal(await f.outbox.hasPendingMessage("s1", steeringId), false);
     await f.persistence.flush();
+    await f.outbox.flush(() => f.runtimeState.host);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -157,6 +158,7 @@ test("a steering append whose receipt does not insert its message id fails the d
     assert.deepEqual(failPersisted, [["s1", steeringId]]);
     assert.equal(f.events.some((event) => event.event.type === "user_message_persisted"), false);
     await f.persistence.flush();
+    await f.outbox.flush(() => f.runtimeState.host);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
