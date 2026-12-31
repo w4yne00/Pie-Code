@@ -102,6 +102,12 @@ The 1.11.0 npm archives used for the three patched packages have SHA-256:
   loopback Anthropic test still confirms no Pi attribution headers after its
   version expectation is updated. Do not infer a security failure from these
   differences without further wire-level review.
+- A follow-up scratch experiment set the desktop identity to
+  `{ attribution: null, client: "" }`. With the five version expectations
+  updated, all **2,263** runtime tests passed. A direct comparison of identity
+  headers for pi.dev, OpenRouter, NVIDIA and OpenCode matched 1.10.0 except
+  for the version number. This is an implementation candidate, not a release
+  qualification or a change to production dependencies.
 
 Individual startup samples, in execution order within each version:
 
@@ -129,3 +135,17 @@ an inspected offline 1.11.0 DEB. Run the installed desktop comparison,
 including actual startup and sustained resources, configured intranet model
 transport, public-egress tracing, and upgrade/rollback on Kylin. Record the
 actual candidate revision, DEB hash, environment and durable raw evidence.
+
+## Implementation path
+
+1. Port the three checked-in patches to the 1.11.0 package contents, review
+   each functional hunk, pin the entire Pi release group, and regenerate the
+   lockfile. Verify a clean frozen-lockfile installation from the audited
+   offline ARM64 dependency set.
+2. Set the desktop agent identity to `{ attribution: null, client: "" }` and
+   update version-specific expectations. Add regression coverage for both
+   first-party and third-party request headers, and verify that the native
+   session's separate attribution policy remains unchanged.
+3. Build the production ARM64 package and repeat the actual installed-desktop,
+   model-transport, egress, upgrade and rollback checks above. Keep the existing
+   1.10.0 release available until those gates and patch reviews pass.
