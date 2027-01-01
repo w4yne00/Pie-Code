@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkKylinInputs, checkKylinPlugins } from "../../../scripts/kylin-freeze.mjs";
 import { bundleScratchCalc } from "../../../scripts/bundle-scratch-calc.mjs";
 
@@ -73,4 +74,47 @@ test("inspection rejects a substituted dated release catalog", t => {
     fetchedAt: "2026-12-24T00:00:00Z", catalog: { local: { models: { m: { id: "m" } } } },
   }));
   assert.throws(() => checkKylinInputs(dir, "0.25.2"), /models.dev\/api.json/);
+});
+
+test("the release lock selects all five resource checks", async t => {
+  const root = mkdtempSync(join(tmpdir(), "pie-receipt-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const docs = join(root, "docs/project");
+  mkdirSync(docs, { recursive: true });
+  mkdirSync(join(root, "apps/desktop"), { recursive: true });
+  mkdirSync(join(root, "scripts"));
+  for (const script of ["kylin-freeze.mjs", "bundle-scratch-calc.mjs", "check-builtin-exclusions.mjs"]) {
+    cpSync(join(dirname(command), script), join(root, "scripts", script));
+  }
+
+  const version = "0.25.3";
+  writeFileSync(join(root, "apps/desktop/package.json"), JSON.stringify({ version }));
+  writeFileSync(join(docs, "kylin-0.25.2.lock.json"), JSON.stringify({ version }));
+  const receipt = "kylin-0.25.2.resources.sha256";
+  const lines = readFileSync(join(dirname(command), "../docs/project", receipt), "utf8").trim().split("\n");
+  const names = lines.map(line => line.split("  ")[1]);
+  assert.deepEqual(names, [
+    "models.dev/api.json",
+    "office-runtime/metadata/package-lock.json",
+    "office-runtime/metadata/python-dependencies.json",
+    "office-runtime/metadata/runtime-source.json",
+    "office-runtime/metadata/native-office/sources.json",
+  ]);
+  const resources = join(root, "resources");
+  const entries = names.map(name => {
+    const file = join(resources, name);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, name);
+    return createHash("sha256").update(name).digest("hex") + "  " + name;
+  });
+  writeFileSync(join(docs, receipt), entries.join("\n") + "\n");
+  const { checkKylinInputs } = await import(pathToFileURL(join(root, "scripts/kylin-freeze.mjs")).href);
+  checkKylinInputs(resources);
+  for (const name of names) {
+    const file = join(resources, name);
+    appendFileSync(file, "altered");
+    assert.throws(() => checkKylinInputs(resources), { message: "Kylin freeze mismatch: " + name });
+    checkKylinInputs(resources, "0.25.2");
+    writeFileSync(file, name);
+  }
 });

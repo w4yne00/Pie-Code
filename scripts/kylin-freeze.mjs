@@ -9,7 +9,8 @@ import { stageScratchCalc } from "./bundle-scratch-calc.mjs";
 import { checkBuiltinExclusions } from "./check-builtin-exclusions.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const lock = join(root, "docs/project/kylin-0.25.2.lock.json");
+const release = join(root, "docs/project/kylin-0.25.2");
+const readLock = () => JSON.parse(readFileSync(release + ".lock.json", "utf8"));
 const desktopVersion = JSON.parse(readFileSync(join(root, "apps/desktop/package.json"), "utf8")).version;
 
 function digest(path) {
@@ -72,13 +73,13 @@ function compare(expected, actual) {
 
 export function checkKylinPlugins(plugins, version = desktopVersion) {
   checkBuiltinExclusions(plugins, true);
-  const expected = JSON.parse(readFileSync(lock, "utf8"));
+  const expected = readLock();
   if (version === expected.version) compare(expected.plugins, inventory(plugins));
 }
 
 export function checkKylinInputs(resources, version = desktopVersion) {
-  if (version !== "0.25.2") return;
-  const receipt = readFileSync(join(root, "docs/project/kylin-0.25.2.resources.sha256"), "utf8");
+  if (version !== readLock().version) return;
+  const receipt = readFileSync(release + ".resources.sha256", "utf8");
   for (const line of receipt.trim().split("\n")) {
     const [expected, name] = line.split("  ");
     if (digest(join(resources, name)) !== expected) throw new Error(`Kylin freeze mismatch: ${name}`);
@@ -108,7 +109,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const result = rehearse();
   if (args.length) console.log(JSON.stringify(result, null, 2));
   else {
-    const expected = JSON.parse(readFileSync(lock, "utf8"));
+    const expected = readLock();
     compare(expected.plugins, result.plugins);
     compare(expected.inputs, result.inputs);
     if (expected.version !== result.version) throw new Error("Kylin freeze mismatch: version");

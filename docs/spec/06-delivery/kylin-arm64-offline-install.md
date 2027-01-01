@@ -227,7 +227,11 @@ conversion, legacy formats, PDF rendering, and tracked-change acceptance
 are outside this Word qualification.
 
 For 0.25.2, follow the [input freeze and replay](../../project/kylin-0.25.2-freeze.md)
-before packaging. A Linux ARM64 DEB can reuse a dated models.dev snapshot via
+before packaging. Preload the Rust image and locked Linux Cargo registry
+as described there. With the Office runtime selected on ARM64, verify that
+the Host builds from the staged cache with networking and image pulls disabled.
+An empty cache in a clean build directory must stop the build.
+A Linux ARM64 DEB can reuse a dated models.dev snapshot via
 `PIE_MODELS_DEV_SNAPSHOT`. Validate the kit receipt first. An invalid snapshot
 must stop the build without a download. Check the reviewed payloads after
 staging and again after extraction. Run the replay twice offline, then change

@@ -67,8 +67,10 @@ case-sensitive Linux. Obtain the Pie Code 0.25.0 ARM64 DEB from the
 and all four associated source and notice archives. Obtain the calculator
 through the approved channel. Keep the historical notices,
 runtime sources and native Office sources with the candidate. Do not commit
-any of these artifacts. The file `kylin-0.25.2.SHA256SUMS` pins the
-release inputs and the dated snapshot. The calculator requires its own
+any of these artifacts. Verify the historical DEB, four source and notice
+archives, and calculator with `kylin-0.25.2.SHA256SUMS`. After extraction,
+verify the dated snapshot and four Office metadata files with
+`kylin-0.25.2.resources.sha256`. The calculator requires its own
 distribution permission. The historical Office interpreter layer comes from
 `office-runtime`, **not** the older `plugins` directory or an active profile.
 
@@ -106,11 +108,28 @@ The ARM64 offline path preserves the dated bytes. Generic Linux builds
 continue to fetch by default. Confirm the extracted runtime and catalog
 before each run. Use a fresh extraction for each pass.
 
+During connected preparation on the ARM64 builder, cache the image and
+locked Linux sources for this revision. Transfer the image and the resulting
+`registry/cache` and `registry/index` directories to the offline builder
+under the same Cargo home. Keep credentials and host configuration out of
+the kit.
+
+```sh
+docker pull --platform linux/arm64 rust:1.94.0-bullseye
+CARGO_HOME="$PWD/target/kylin-linux-arm64/cargo" cargo fetch --locked --target aarch64-unknown-linux-gnu
+```
+
+For the disconnected replay, the ARM64 Office build mounts
+`target/kylin-linux-arm64` at `/build`, sets `CARGO_HOME=/build/cargo`,
+disables image pulls and container networking, and builds with Cargo
+`--locked --offline`. Start with only the prepared Cargo cache in that
+directory so a previous compilation cannot satisfy the check.
+
 ```sh
 set -euo pipefail
 (cd "$resources" && sha256sum --strict -c "$OLDPWD/docs/project/kylin-0.25.2.resources.sha256")
 pnpm install --offline --frozen-lockfile
-cargo fetch --locked --offline
+CARGO_HOME="$PWD/target/kylin-linux-arm64/cargo" cargo fetch --target aarch64-unknown-linux-gnu --locked --offline
 pnpm --filter @pi-desktop/desktop run dist:kylin
 candidate=apps/desktop/release/kylin-offline-office/pie-code_0.25.2_arm64.deb
 node scripts/check-linux-deb.mjs arm64 "$candidate" --with-offline-office
@@ -131,6 +150,13 @@ On macOS ARM64, Node 22.23.1 and Python 3, the reviewed calculator produced
 the same lock on two clean stagings. A mutation of Browser failed afterPack.
 A loopback #142 run reached two active workers, one queued task, inherited
 fixture model and explicit recovery after Host restart.
+
+In a separate Linux ARM64 replay on macOS ARM64, the local
+`rust:1.94.0-bullseye` image built the release Host with glibc 2.31, image
+pulls disabled and `--network none`. The target directory initially held
+only the registry index and crate archives. The resulting AArch64 ELF
+started in a second disconnected container. An empty Cargo home and empty
+target directory failed offline resolution for `anyhow` (exit 101).
 
 On Galaxy Kylin V10 SP1 (2403), build 20240407, aarch64, glibc 2.31, the
 approved 0.25.0 DEB was extracted under a fresh temporary directory. The
