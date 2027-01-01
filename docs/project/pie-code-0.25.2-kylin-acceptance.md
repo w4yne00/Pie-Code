@@ -62,7 +62,7 @@ desktop failures, so the Host Core result comes from a separate run.
 
 ## Long-session measurements
 
-The [raw samples](pie-code-0.25.2-kylin-arm64-acceptance/long-session.jsonl)
+The [raw samples](https://github.com/w4yne00/Pie-Code/blob/00366505bb1c78365173af844a2d82bf8f61dfc9/docs/project/pie-code-0.25.2-kylin-arm64-acceptance/long-session.jsonl)
 use the same 1280 × 900 Xvfb display, 12 large sessions, 100 messages per
 session and 96 stream chunks for both DEBs. The run alternated build order
 over three pairs after package operations and other guest tests had
