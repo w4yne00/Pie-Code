@@ -1,6 +1,8 @@
 // Real old-to-candidate desktop flow with synthetic data and a loopback model.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -54,6 +56,19 @@ async function waitFor(check, label, timeout = 45000) {
 async function launch(binary, hostBinary) {
   return launchPieCodeDesktop({ executable: binary, args: ["--user-data-dir=" + join(scratch, "profile")], env: { ...env, PI_DESKTOP_HOST_BIN: hostBinary } });
 }
+async function verifyVersion(instance, version, appPath, hostPath) {
+  const info = await instance.invoke(IPC.invoke.appGetVersion);
+  assert.equal(info.version, version, "desktop version");
+  assert.equal(info.hostVersion, version, "Host version");
+  assert.equal(info.platform, "linux");
+  assert.equal(info.arch, "arm64");
+  for (const path of [appPath, hostPath]) {
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(path)) hash.update(chunk);
+    console.log(`SHA256 ${hash.digest("hex")} ${path}`);
+  }
+  console.log(`Verified desktop and Host ${version} on linux arm64`);
+}
 let success = false;
 try {
   const setup = new Host(oldHost, env.PI_DESKTOP_DATA_DIR, { env, quiet: true });
@@ -63,12 +78,14 @@ try {
     await setup.call("settings.set", { closeBehavior: "quit", language: "en", defaultPermissionMode: "auto" });
   } finally { await setup.stop(); }
   desktop = await launch(oldApp, oldHost);
+  await verifyVersion(desktop, "0.25.0", oldApp, oldHost);
   await desktop.invoke(IPC.invoke.modesWrite, { id: "legacy-review", source: original });
   assert.equal((await desktop.invoke(IPC.invoke.modesRead, "legacy-review")).source, original);
   await desktop.quit(); desktop = null;
   console.log("PASS 0.25.0 created legacy mode in disposable profile");
 
   desktop = await launch(app, host);
+  await verifyVersion(desktop, "0.25.2", app, host);
   const { evaluate, invoke } = desktop;
   assert.equal((await invoke(IPC.invoke.modesRead, "legacy-review")).source, original);
   await waitFor(() => evaluate("Boolean(document.querySelector('[data-nav=settings]')) && !document.querySelector('.startup-splash')"), "settings navigation");

@@ -774,8 +774,11 @@ isolated Electron Settings component using a synthetic preload bridge. The sidec
 boundary is synthetic; neither check qualifies an installed Kylin package or a live
 provider.
 
-For the full desktop path, run `scripts/e2e-kylin-mode-upgrade.mjs` on the
-target with Node 24, a display, and these absolute executable paths:
+For the desktop upgrade scenario, build the matching checkout's shared package
+with `pnpm --filter @pi-desktop/shared build` and make its dependencies available
+on the target. Run `scripts/e2e-kylin-mode-upgrade.mjs` on Linux ARM64 with
+Node 24, a display, and these absolute executable paths. The script checks the
+desktop and Host versions (0.25.0 and 0.25.2) and prints executable hashes:
 
 ```sh
 PI_CODE_OLD_APP_BIN="$OLD_APP" PI_CODE_OLD_HOST_BIN="$OLD_HOST" \
@@ -783,10 +786,12 @@ PI_CODE_E2E_APP_BIN="$CANDIDATE_APP" PI_DESKTOP_HOST_BIN="$CANDIDATE_HOST" \
 node scripts/e2e-kylin-mode-upgrade.mjs
 ```
 
-In a disposable profile, the old desktop saves a custom mode. The candidate
-opens it in Settings, edits and saves it, creates a session, and sends a prompt
-to a loopback model fixture. After the desktop exits and restarts, the same
-session and edited instructions must work again. The fixture uses a failing
+In a disposable profile, the old desktop saves a simple, unstaged custom mode
+through IPC. The candidate opens it in Settings, edits and saves it, then creates
+a session and sends a prompt through production IPC to a loopback model fixture.
+After the desktop exits and restarts, IPC retrieves the same session and sends
+another prompt with the edited instructions. This does not cover choosing a mode
+or opening a session in the UI, or running a staged mode. The fixture uses a failing
 proxy for non-loopback requests; this is not an egress trace or proof of network
 isolation. Record whether the candidate came from an installed package or an
 extracted DEB, and retain installed-package qualification as a separate gate.
