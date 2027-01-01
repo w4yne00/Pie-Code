@@ -44,7 +44,7 @@ mode, file history and macOS fixture harnesses came from the build base.
 | Local PDF preview | The extracted desktop's bundled File Manager opened a project-local PDF with a Chinese filename and rendered the page contents in its viewer. |
 | Scratch Calculator | The extracted candidate desktop kept the opt-in command hidden until enabled. The calculator saved `6 * 7`, the result `42` and a note across restart and re-enable. Disabling closed the panel and removed the command. Project switching and the installed copy path remain unverified. |
 | Delegation and plugin grants | A macOS loopback fixture reached two workers and one queued task with the inherited model, then recovered after Host restart. The macOS storage relocation test also passed the plugin grant, revocation and restart checks. |
-| Long-session comparison | Incomplete. In the first six diagnostic runs, two out of three samples per build completed all 21 switches and reached the durable stream marker. A baseline run reached the reveal timeout after first mounting the tail. A candidate run hit a temporary-profile cleanup race. A later rehearsal on both builds also hit reveal timeouts. These samples cannot establish a resource or latency conclusion. |
+| Long-session comparison | Three controlled pairs completed the switching and streaming fixture. The wheel probe yielded no valid scroll latency measurements. See the timings and limitations below. |
 
 Reproduce the profile checks with `scripts/e2e-kylin-upgrade-0252.mjs` and
 the extracted Host binaries. Use `scripts/e2e-session-artifacts.mjs` with
@@ -60,14 +60,31 @@ Host Core tests passed locally. The native macOS workspace run reported
 fixtures passed when rerun individually. The workspace run stopped at the
 desktop failures, so the Host Core result comes from a separate run.
 
-The long-session diagnostic used `scripts/e2e-kylin-long-session-perf.mjs`
-with a 1280 × 900 Xvfb display, 12 large sessions, 100 messages per session
-and 96 stream chunks. The revised probe at `8473f4f49` completed 21 switches
-per build in a diagnostic pair. At reveal time the tail was unmounted for
-two switches in each build. Both builds subsequently persisted the stream
-marker. The diagnostic overlapped with package work on the guest. A complete
-comparison requires three controlled pairs, together with the peak memory,
-idle CPU and scrolling evidence in the
+## Long-session measurements
+
+The [raw samples](pie-code-0.25.2-kylin-arm64-acceptance/long-session.jsonl)
+use the same 1280 × 900 Xvfb display, 12 large sessions, 100 messages per
+session and 96 stream chunks for both DEBs. The run alternated build order
+over three pairs after package operations and other guest tests had
+finished. Each run completed 21 switches and persisted the stream marker.
+
+The probe used the session switching and stream script at `8473f4f49`.
+A local supplement sampled process CPU ticks over two seconds after the
+stream and attempted a CDP wheel measurement. The supplement SHA-256 was
+`55254c4deec34e5250cfb0fe38ec804021fcf8ebca7ed174e7e591bc3d5dc7b5`.
+
+| Metric | 0.25.0 | 0.25.2 |
+| --- | ---: | ---: |
+| Median run p95, click to first mounted tail | 152.3 ms | 153.6 ms |
+| Median run p95, click to pane reveal | 841.8 ms | 810.7 ms |
+| Median maximum sampled process-tree RSS | 1,530.4 MiB | 1,533.0 MiB |
+| Median run p95, stream frame gap | 16.8 ms | 16.8 ms |
+| Median idle CPU sample, as a share of one core | 3.44% | 4.42% |
+| Tail missing at reveal | 3 of 63 | 4 of 63 |
+
+The idle interval is short and RSS is sampled at four checkpoints.
+All six runs timed out on the wheel probe. Scrolling latency and peak
+process-tree memory still need the measurement in the
 [conversation test plan](../spec/06-delivery/e2e/conversation.md).
 
 ## Release decision
@@ -82,8 +99,9 @@ review.
   [freeze record](kylin-0.25.2-freeze.md) for included and deferred plugins.
 - Verify late delivery ownership, archive, deletion confirmation, low disk
   and recovery in the [session delivery scenario](../spec/06-delivery/e2e/tools-and-workspace.md#e2e-pie-session-deliveries).
-- Complete the long-session comparison and installed checks for large tool
-  output, folded search, Chinese input and narrow layouts.
+- Complete the long-session scrolling and peak memory measurements and
+  installed checks for large tool output, folded search, Chinese input
+  and narrow layouts.
 - Verify installed composer delivery, answer selection, compaction, context
   budgets and usage accounting. Exercise delegation cancellation and shared
   folder removal and revocation on the installed candidate.
