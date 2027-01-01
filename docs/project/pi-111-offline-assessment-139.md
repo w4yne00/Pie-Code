@@ -132,8 +132,11 @@ tracer, checkers and replay script. Selected original SHA-256 values:
 
 ## Corrected candidate and replay
 
-Base `1b52a6b8a14fc9c9a96f4c0604c5f343ac120107`. The candidate is identified
-by content because it has not yet been committed. The release group uses
+Base `1b52a6b8a14fc9c9a96f4c0604c5f343ac120107`. The corrected candidate was
+committed as `4a69ee38a2313f6940859dd06992bd7b332fb37f` and integrated in
+#162 at `f0e568ce262047b05f00884ad0586b869cefd48c`. The integrated build
+matches the recorded lockfile and sidecar entry hashes below.
+The release group uses
 1.11.0 throughout. All three patch ports preserve the 1.10.0 added and removed
 lines. The port removes scratch backup files and updates upstream context.
 It retains the existing AWS credential provider resolution. Desktop supplies
