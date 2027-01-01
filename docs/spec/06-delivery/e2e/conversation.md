@@ -1836,7 +1836,8 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   model × reasoning trigger. 2) Set it to 480px, then 450px. 3) At each width,
   inspect the mode, permission, context, enhancement, and Send/Stop controls;
   open the model menu from the narrow trigger; repeat the visual check in the
-  other Composer variant.
+  other Composer variant. 4) On Kylin ARM64, commit Chinese text with the
+  system input method, send it, and answer a pending permission request.
 - **Expected**: The toolbar remains one non-wrapping row and does not overflow
   its container. At 560px the reasoning label and separator yield first; at
   480px the model label is further capped; at the 450px floor the combined
@@ -1844,7 +1845,9 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   still available through the trigger's menu, tooltip, and accessible name.
   Mode and permission labels remain single-line and ellipsized, the context
   ring and action controls retain usable hit targets, and the single Send/Stop
-  slot remains reachable. Home and thread-docked composers match.
+  slot remains reachable. The input method's candidate selection does not send
+  prematurely, and the permission actions remain reachable. Home and
+  thread-docked composers match.
 - **Specs linked**: `04-ux/08-component-spec.md` (§11)
 - **Acceptance**: C (send/UI), Quality
 - **Milestone**: M2
@@ -1852,7 +1855,11 @@ folder/mixed-selection behavior. No system clipboard contents are changed.
   (base `cea6e02c`): `pnpm test:e2e:layout` 167/167 including the 450px
   model-chip assertion; `pnpm test:e2e:composer-autocomplete` and
   `pnpm test:e2e:composer-paste` passed. Source-covered by
-  `composer-responsive.test.mjs`.
+  `composer-responsive.test.mjs`. The isolated Electron test
+  `narrow-composer-permission-user-path.test.mjs` exercises both variants
+  at 560, 480 and 450px, Chromium composition events, and send and permission
+  actions through the renderer's IPC client. The backend is a fixture.
+  System IME and installed-app qualification on Kylin remain unverified.
 
 ## E2E-090: Transcript bottom reserve tracks the docked composer height
 
@@ -4355,8 +4362,15 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
      Press Enter on the image and Escape. In the same reply add
      `![cat](https://example.com/cat.png)`; click it and choose Open in browser.
      Click a loaded image wrapped in a Markdown link.
+  6. Reopen a session containing a local image whose path has Chinese
+     characters and spaces. Switch to another project, remove the file, then
+     return to the original session. Repeat on the installed Kylin build
+     with a persisted session.
 - **Expected**:
   - Contained image refs display inline within the 5MB cap.
+  - The reopened image loads with its original path; after removal, the
+    revalidation replaces any cached image with its file chip. When switching
+    projects, the hidden session does not start image reads.
   - Outside-root paths and mime spoofing of non-image extensions stay closed.
   - Clicking a loaded image chip or inline image opens the zoom viewer over
     that message's images instead of the side panel; Preview in the side

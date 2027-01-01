@@ -650,29 +650,6 @@ fn windows_path_exists_as_non_directory(path: &Path) -> bool {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn test_runner_config(
-    shell_id: &str,
-    command: &str,
-    workspace: &Path,
-    scratch: Option<&Path>,
-) -> Result<super::ToolRunnerStartConfig, (String, String)> {
-    let resolved =
-        resolve_shell(shell_id).map_err(|message| ("SHELL_NOT_FOUND".to_string(), message))?;
-    let invocation =
-        build_invocation_for_platform(current_platform(), shell_id, resolved.program, command)
-            .map_err(|message| ("INVALID_ARGUMENT".to_string(), message))?;
-    Ok(super::ToolRunnerStartConfig {
-        program: invocation.program,
-        args: invocation.args,
-        workspace: workspace.to_path_buf(),
-        scratch_dir: scratch
-            .map(|path| format_scratch_dir_for_shell(dialect_for_id(shell_id), path)),
-        env_path: user_login_path().map(str::to_string),
-        extra_env: Vec::new(),
-    })
-}
-
 #[cfg(all(test, unix))]
 pub(crate) fn isolate_test_shell(env: &mut Vec<(String, String)>, home: &Path) {
     env.push(("HOME".into(), home.to_string_lossy().into_owned()));
