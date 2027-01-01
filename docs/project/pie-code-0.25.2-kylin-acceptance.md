@@ -25,17 +25,23 @@ The target was a disposable copy of Galaxy Kylin Desktop V10 SP1 (2403),
 build `20240407/54202`, ARM64, glibc 2.31, four vCPUs and about 8 GiB of RAM. Both DEBs
 matched the recorded SHA-256 after transfer. The desktop checks below used
 temporary profiles, a loopback-only network and controlled model responses.
+The installed workbench and extracted-Host upgrade runs used the scripts
+recorded in `0368d1a9f`, verified against the files on the guest. The custom
+mode, file history and macOS fixture harnesses came from the build base.
 
 | Check | Result |
 | --- | --- |
 | Package inspection | Passed. The inspector verified five reviewed plugins, the dated catalog, 523 required ARM64 ELF files at glibc 2.31 or lower, Office interpreters, renderers and notices. Optional microphone variants were reported separately. |
+| System clean installation | Passed on the reused QA guest after removal of the existing package, with only loopback up. `dpkg` reported `install ok installed 0.25.2 arm64`. The installed desktop executable, application archive and Host matched the extracted candidate bytes. The install used the guest's existing dependency set. |
+| Installed offline workbench | Passed from `/opt/Pie Code` with a temporary profile. Verified coding on a manually configured model, approved MCP, project Skill, local release notes in two languages and disabled online updates and scheduling. The process trace showed loopback and five Chromium IPv6 route probes. In the same namespace the checker rejected a direct connection to `192.0.2.1`. |
 | Offline workbench from extracted DEB | Passed. Verified desktop boot, local release notes in two languages, disabled online updates and scheduling, manual model setup, approved MCP with a visible tool result, and a project Skill. Process-tree strace reported only loopback traffic and four Chromium IPv6 route probes. The checker rejected a separate connection attempt to `192.0.2.1`. |
 | Host profile migration and cold recovery | Passed with the Host binaries from both DEBs. Verified v34 relocation retry, settings, project grants and Office scope, first-open interruption, v38 restart, unchanged historical messages and old-session capture exclusion. The restored database matched the v34 backup before opening the old Host. The negative control rejected a v34 Host supplied as the upgrade candidate. |
 | Existing custom mode | Passed in both extracted desktops. Created the mode on 0.25.0, edited and ran it in 0.25.2, then reopened the session and completed a second turn after restart. |
 | Word, Excel and PDF history | Passed through the candidate Host. Verified the bytes of twelve delivered versions across two sessions, preview, export, restart, ownership, isolated cleanup and preservation of originals and exported copies. |
 | Original Office Skills | The extracted candidate desktop passed the Excel Skill scenario with denied and approved Bash, create and save-as, refreshed formula caches and unchanged source data. The available Word and PDF Skill copies lacked the recipes required by the published scenarios. Their full Skill checks remain unverified. |
+| Scratch Calculator | The extracted candidate desktop kept the opt-in command hidden until enabled. The calculator saved `6 * 7`, the result `42` and a note across restart and re-enable. Disabling closed the panel and removed the command. Project switching and the installed copy path remain unverified. |
 | Delegation and plugin grants | A macOS loopback fixture reached two workers and one queued task with the inherited model, then recovered after Host restart. The macOS storage relocation test also passed the plugin grant, revocation and restart checks. |
-| Long-session comparison | Incomplete. Both extracted builds completed some 21-switch runs and reached the durable stream marker. Both could also lose the fixture tail after it first mounted, leaving the measured reveal waiting until the 8-second timeout. A candidate run also hit a temporary-profile cleanup race. This sample cannot establish a resource or latency conclusion. |
+| Long-session comparison | Incomplete. In the first six diagnostic runs, two out of three samples per build completed all 21 switches and reached the durable stream marker. A baseline run reached the reveal timeout after first mounting the tail. A candidate run hit a temporary-profile cleanup race. A later rehearsal on both builds also hit reveal timeouts. These samples cannot establish a resource or latency conclusion. |
 
 Reproduce the profile checks with `scripts/e2e-kylin-upgrade-0252.mjs` and
 the extracted Host binaries. Use `scripts/e2e-session-artifacts.mjs` with
@@ -53,7 +59,18 @@ the [conversation test plan](../spec/06-delivery/e2e/conversation.md).
 
 ## Release decision
 
-Publication is pending system-level clean installation, UKUI launcher
-verification, package overlay and paired rollback, a valid long-session
-comparison, remaining installed feature checks and independent maintainer
+Publication is pending the following checks and independent maintainer
 review.
+
+- Verify the installed UKUI launcher, overlay and paired rollback. Complete
+  the Office scope, original Word and PDF Skill and local PDF preview checks.
+- Cover installed plugin copy selection, calculator project switching and
+  File Manager draft, search and positioning behavior. See the
+  [freeze record](kylin-0.25.2-freeze.md) for included and deferred plugins.
+- Verify late delivery ownership, archive, deletion confirmation, low disk
+  and recovery in the [session delivery scenario](../spec/06-delivery/e2e/tools-and-workspace.md#e2e-pie-session-deliveries).
+- Complete the long-session comparison and installed checks for large tool
+  output, folded search, Chinese input and narrow layouts.
+- Verify installed composer delivery, answer selection, compaction, context
+  budgets and usage accounting. Exercise delegation cancellation and shared
+  folder removal and revocation on the installed candidate.

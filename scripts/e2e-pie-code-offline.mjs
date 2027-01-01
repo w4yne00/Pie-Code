@@ -560,12 +560,15 @@ desktopChecks: try {
     if (!turn) return false;
     // Folded process sections can unmount their tool rows. Open the owning
     // turn and its activity group before looking for the successful call.
-    const closed = 'button.tool-activity-header[aria-expanded=false]:not(:disabled)';
+    const closed = 'button[aria-controls][aria-expanded=false]:not(:disabled)';
+    const disclosures = [...turn.querySelectorAll(closed)].filter((button) => button.getClientRects().length);
+    const enclosingDisclosure = (selector) => disclosures.find((button) =>
+      button.closest('.turn-process, .process-activity-group, .tool-row')?.matches(selector));
     const row = turn.querySelector(${JSON.stringify(toolRow)});
-    const toggle = turn.querySelector('.turn-process > ' + closed)
+    const toggle = enclosingDisclosure('.turn-process')
       ?? (row
-        ? row.querySelector('.tool-row-header[aria-expanded=false]:not(:disabled)')
-        : turn.querySelector('.process-activity-group > ' + closed));
+        ? row.querySelector(closed)
+        : enclosingDisclosure('.process-activity-group'));
     if (toggle) {
       toggle.click();
       return false;

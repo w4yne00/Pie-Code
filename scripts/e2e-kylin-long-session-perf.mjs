@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { bindingForCustomModel, IPC } from "../packages/shared/dist/index.js";
 import { Host } from "./e2e/host.mjs";
-import { launchPieCodeDesktop } from "./e2e/pie-code-desktop.mjs";
+import { finishCleanup, launchPieCodeDesktop } from "./e2e/pie-code-desktop.mjs";
 import { waitFor } from "./e2e/wait.mjs";
 
 const [executable, label] = process.argv.slice(2);
@@ -69,7 +69,9 @@ const env = {
   HOME: scratch, PI_DESKTOP_DATA_DIR: dataDir, PI_CODING_AGENT_DIR: join(scratch, "agent"),
 };
 const host = new Host(binary, dataDir, { env, quiet: true });
+const failures = [];
 let desktop;
+let measurements;
 try {
   await new Promise((resolve, reject) => provider.once("error", reject).listen(0, "127.0.0.1", resolve));
   await host.start();
@@ -112,16 +114,15 @@ try {
       const sample = () => {
         const pane = document.querySelector(${JSON.stringify(`[data-session-pane="${id}"][data-visible="true"]`)});
         const elapsed = performance.now() - started;
-        if (pane?.textContent.includes(${JSON.stringify(tail)})) {
-          ms ??= elapsed;
-          if (!pane.querySelector('.transcript-settle-veil[data-phase="covering"]')) {
-            resolve({ ms, revealMs: elapsed });
-            return;
-          }
+        const tailMounted = pane?.textContent.includes(${JSON.stringify(tail)}) ?? false;
+        if (tailMounted) ms ??= elapsed;
+        if (pane && ms !== undefined && !pane.querySelector('.transcript-settle-veil[data-phase="covering"]')) {
+          resolve({ ms, revealMs: elapsed, tailMountedAtReveal: tailMounted });
+          return;
         }
         if (elapsed > 8000) reject(new Error(ms === undefined
           ? "Session ${index}: tail marker did not mount"
-          : "Session ${index}: tail marker did not remain mounted through the loading veil"));
+          : "Session ${index}: selected pane did not finish revealing after the tail first mounted"));
         else requestAnimationFrame(sample);
       };
       requestAnimationFrame(sample);
@@ -177,15 +178,23 @@ try {
     const { session } = await invoke(IPC.invoke.sessionGet, sessionId);
     return session?.messages.at(-1)?.content?.endsWith(marker);
   }, 10_000, "durable loopback reply");
-  console.log(JSON.stringify({
+  measurements = {
     label, fixture: { sessionCount, messagesPerSession, bodyBytes: Buffer.byteLength(body), chunks, chunkIntervalMs },
     reads, initialMemory, hoverMemory, switchedMemory, settledMemory, stream,
-  }));
+  };
   await desktop.quit();
+} catch (error) {
+  failures.push(error);
 } finally {
-  await desktop?.forceStop();
-  await host.stop();
-  provider.closeAllConnections();
-  await new Promise(resolve => provider.close(resolve));
-  await rm(scratch, { recursive: true, force: true, maxRetries: 3 });
+  await finishCleanup(
+    failures,
+    () => desktop?.forceStop(),
+    () => host.stop(),
+    () => {
+      provider.closeAllConnections();
+      return new Promise(resolve => provider.close(resolve));
+    },
+    () => rm(scratch, { recursive: true, force: true, maxRetries: 3 }),
+  );
 }
+console.log(JSON.stringify(measurements));
