@@ -25,7 +25,7 @@ function parseArgs(argv) {
 }
 
 const root = parseArgs(process.argv.slice(2));
-const targetVersion = "1.10.0";
+const targetVersion = "1.11.0";
 
 function readJson(path) {
   return JSON.parse(readFileSync(join(root, path), "utf8"));
@@ -91,7 +91,7 @@ for (const id of expectedReleaseAgeExclusions) {
   if (!locked.has(id)) throw new Error(`Missing Pi release in lockfile: ${id}`);
 }
 if (JSON.stringify(actualReleaseAgeExclusions) !== JSON.stringify(expectedReleaseAgeExclusions)) {
-  throw new Error("Pi minimumReleaseAgeExclude entries must match only the exact 1.10.0 release packages");
+  throw new Error("Pi minimumReleaseAgeExclude entries must match only the exact 1.11.0 release packages");
 }
 
 process.stdout.write(`Pi direct pins and installed package instances are aligned at ${targetVersion}.\n`);
