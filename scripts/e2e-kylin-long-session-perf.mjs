@@ -119,7 +119,9 @@ try {
             return;
           }
         }
-        if (elapsed > 8000) reject(new Error("selected history did not become visible"));
+        if (elapsed > 8000) reject(new Error(ms === undefined
+          ? "Session ${index}: tail marker did not mount"
+          : "Session ${index}: tail marker did not remain mounted through the loading veil"));
         else requestAnimationFrame(sample);
       };
       requestAnimationFrame(sample);
@@ -185,5 +187,5 @@ try {
   await host.stop();
   provider.closeAllConnections();
   await new Promise(resolve => provider.close(resolve));
-  await rm(scratch, { recursive: true, force: true });
+  await rm(scratch, { recursive: true, force: true, maxRetries: 3 });
 }

@@ -74,6 +74,11 @@ verify the dated snapshot and four Office metadata files with
 distribution permission. The historical Office interpreter layer comes from
 `office-runtime`, **not** the older `plugins` directory or an active profile.
 
+The historical source archive in the receipt matches the published 0.25.0
+asset and `git archive --prefix=pie-code-0.25.0/ pie-code-v0.25.0`. The
+pre-merge 0.25.0 acceptance commit has a different Office test harness and
+produces a different archive digest.
+
 Set `kit` to the absolute kit directory and `work` to a fresh absolute
 directory. Run the following in Bash from the repository root with the
 approved, previously downloaded files. Keep the pnpm store, Cargo sources,

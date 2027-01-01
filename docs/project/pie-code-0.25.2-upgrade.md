@@ -12,7 +12,7 @@ No provider requests or real user profiles were needed.
 ## Reproduce from the repository root
 
 Use the repository toolchain and shared dependencies. Save a separate
-v34 Host executable before building the integrated v35 candidate. Set
+v34 Host executable before building the integrated v38 release candidate. Set
 `OLD_HOST` and `NEW_HOST` to their absolute paths on the test platform.
 
 ```bash

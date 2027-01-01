@@ -1,4 +1,4 @@
-/** Run from the repo root with the v34 and v35 Host executables, in that order. */
+/** Run from the repo root with the v34 and v38 Host executables, in that order. */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -16,7 +16,8 @@ import { writeFixturePlugin } from "./e2e/kylin-upgrade-plugin.mjs";
 const [old, next] = process.argv.slice(2);
 const rehearsal = next === "--rehearse-v34";
 const candidate = rehearsal ? old : next;
-assert.ok(old && candidate, "Supply the v34 and v35 Host binaries");
+const expectedSchema = rehearsal ? 34 : 38;
+assert.ok(old && candidate, "Supply the v34 and v38 Host binaries");
 const run = promisify(execFile);
 const root = await realpath(await mkdtemp(join(tmpdir(), "pie-0252-")));
 const home = join(root, "home");
@@ -191,7 +192,7 @@ try {
     assert.deepEqual(await inspect(host, id), expected);
     fresh = (await host.call("session.create", { title: "After upgrade", projectPath: project })).session.id;
   });
-  assert.equal((await readFile(db)).readUInt32BE(60), rehearsal ? 34 : 35, "Wrong schema after restart");
+  assert.equal((await readFile(db)).readUInt32BE(60), expectedSchema, "Wrong schema after restart");
   const upgraded = transcript(id);
   if (!rehearsal) {
     for (const row of upgraded) {
@@ -220,7 +221,7 @@ try {
     }
   });
   console.log(rehearsal ? "PASS v34-only restart rehearsal (no upgrade)" :
-    "PASS v35 first-open interruption, restart, old messages and new session");
+    `PASS v${expectedSchema} first-open interruption, restart, old messages and new session`);
   await profile("restore", ...args);
   assert.equal(await hash(db), before);
   await withHost(old, roots.data, async host => {
