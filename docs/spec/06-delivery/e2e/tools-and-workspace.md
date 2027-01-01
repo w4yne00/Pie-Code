@@ -7,8 +7,8 @@
 
 **0.25.2 decision: defer shared secondary roots.** The following assessment
 uses Pie main `a706827ea` and does not qualify the feature for release. The
-current Host rejects a canonical folder already owned by another stored project
-both when creating and editing groups (`crates/host-core/src/db/project_groups.rs`).
+current Host rejects a canonical folder already owned by another persisted,
+non-legacy group both when creating and editing groups (`crates/host-core/src/db/project_groups.rs`).
 This applies to secondary roots as well as primary roots. The single-owner
 lookup and session-rooted tool resolution cannot represent two independent
 project memberships for the same secondary root. Registered roots within a
@@ -31,15 +31,17 @@ at admission. The impact on shared files, both projects' grants and session
 ownership across those operations remains unverified. No release claim should
 be made from the existing separate-root checks.
 
-Before reconsidering this deferral, design an explicit project-identity and
-per-project root authorization model, with migration and security review. On
-an isolated profile and the target offline ARM64 build:
+- **Preconditions**: An explicit project-identity and per-project root
+  authorization model has passed migration and security review. Use an isolated
+  profile and the target offline ARM64 build, with synthetic files and sessions.
+- **Steps and expected results**:
 
 1. Create projects A and B with distinct primary roots and one shared secondary
    root. Confirm neither primary root can be claimed by the other project.
    Independently grant the shared root to each and verify reads and writes from
    each project's sessions. Revoke A, prove A is denied, and prove B still
    operates; verify denial and isolation after restart and when switching tabs.
+   Grant A access again and verify both A and B can operate before relocation.
 2. Relocate application storage and restart. Check file bytes, both grants and
    denials, and both sessions' project ownership before and after relocation.
    Remove A and verify its intended session and grant cleanup, while B's
@@ -48,6 +50,14 @@ an isolated profile and the target offline ARM64 build:
 3. Record the tested candidate and base commits, package hash, environment,
    observed results and any failed or skipped checks. Exercise denied access,
    interrupted relocation and recovery before changing the release decision.
+
+- **Expected**: Independent grants and denials survive restart and relocation;
+  removing A preserves B's session, grant and access, and all original files.
+- **Specs linked**: [Tools and permissions](../../03-runtime/03-tools-and-permissions.md),
+  [Data storage](../../03-runtime/04-data-storage.md), and Pie release issue #118.
+- **Acceptance criterion**: C, E, F, Security and Quality.
+- **Milestone**: M6+ (Pie 0.25.2 conditional qualification).
+- **Status**: Draft; deferred, not run.
 
 ## E2E-PIE-session-deliveries
 

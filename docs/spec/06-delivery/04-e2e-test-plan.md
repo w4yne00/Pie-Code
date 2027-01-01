@@ -230,6 +230,7 @@ identify the platform validation still needed.
 | C / Quality — Destination loading and focus | E2E-087b |
 | A / H / Quality — Renderer process crash recovery | E2E-RUNTIME-renderer-crash-recovery |
 | A / H / Quality — Recover a frozen window during a live turn | E2E-RUNTIME-renderer-stall |
+| C / E / F / Security / Quality / M6+ — Shared secondary root qualification | [E2E-PIE-shared-secondary-roots](e2e/tools-and-workspace.md#e2e-pie-shared-secondary-roots-pie-143-qualification) |
 | C / F / Quality — Project folder with chats detaches and deletes safely | E2E-048c |
 | C / D / F / M6+ — Single-root relocation preserves a copied profile | E2E-PROJECT-relocate-single-root-with-existing-sessions |
 | B / F / Security — Provider copy | E2E-PROVIDER-copy-config-without-credentials |
