@@ -767,34 +767,13 @@ Coverage: `mode-planning-approval.test.mjs`, `session_mode_create_tests.rs`.
 `scripts/e2e-mode-definitions.mjs` also loads and edits a pre-existing mode file,
 creates a session, and exercises production prompt IPC and the coordinator against
 an isolated real Host. After a Host process restart it checks the session mode,
-run identity, snapshot dispatch and contract-mode write denial; it also covers
+run identity and snapshot dispatch. A write denied by the mode's default policy
+before the run succeeds with the recovered stage's Agent policy. This also covers
 catalog edit/removal, durable claim settlement and unavailable-mode cleanup.
 `mode-definitions-user-path.test.mjs` separately edits an existing user mode in an
 isolated Electron Settings component using a synthetic preload bridge. The sidecar
 boundary is synthetic; neither check qualifies an installed Kylin package or a live
 provider.
-
-For the desktop upgrade scenario, build the matching checkout's shared package
-with `pnpm --filter @pi-desktop/shared build` and make its dependencies available
-on the target. Run `scripts/e2e-kylin-mode-upgrade.mjs` on Linux ARM64 with
-Node 24, a display, and these absolute executable paths. The script checks the
-desktop and Host versions (0.25.0 and 0.25.2) and prints executable hashes:
-
-```sh
-PI_CODE_OLD_APP_BIN="$OLD_APP" PI_CODE_OLD_HOST_BIN="$OLD_HOST" \
-PI_CODE_E2E_APP_BIN="$CANDIDATE_APP" PI_DESKTOP_HOST_BIN="$CANDIDATE_HOST" \
-node scripts/e2e-kylin-mode-upgrade.mjs
-```
-
-In a disposable profile, the old desktop saves a simple, unstaged custom mode
-through IPC. The candidate opens it in Settings, edits and saves it, then creates
-a session and sends a prompt through production IPC to a loopback model fixture.
-After the desktop exits and restarts, IPC retrieves the same session and sends
-another prompt with the edited instructions. This does not cover choosing a mode
-or opening a session in the UI, or running a staged mode. The fixture uses a failing
-proxy for non-loopback requests; this is not an egress trace or proof of network
-isolation. Record whether the candidate came from an installed package or an
-extracted DEB, and retain installed-package qualification as a separate gate.
 
 Upgrade schema 28/29/30/31 fixtures that retain the builtin-only `sessions.mode`
 CHECK, then select a custom mode in an existing session and create a session in a
@@ -805,6 +784,47 @@ failed replacement or foreign-key validation rolls back with a pre-upgrade backu
 Coverage: `rpc/session_mode_migration_tests.rs` and
 `db/session_mode_migration_tests.rs`. This is isolated real SQLite/Host RPC coverage,
 not a claim of installed-client or live-provider acceptance.
+
+### E2E-KYLIN-legacy-mode-recovery: Edit, run and reopen a legacy mode
+
+- **Preconditions**: Kylin V10 SP1 ARM64 with a display and network isolation,
+  the reviewed 0.25.0 ARM64 DEB and the installed 0.25.2 candidate. Use Node 24
+  with the matching checkout's shared package built
+  (`pnpm --filter @pi-desktop/shared build`).
+- **Steps**: Start 0.25.0 with a disposable profile and save an unstaged custom
+  mode over IPC. Open the same profile in 0.25.2, edit the existing mode in
+  Settings, select it in the composer and send to a loopback model. Quit
+  normally, restart, reopen the session from the sidebar and send again.
+- **Expected**: Both requests include the edited mode instructions. The
+  desktop shows each completed assistant reply, and the reopened session
+  shows the original reply and selected mode. The harness checks persisted
+  completion and waits for settlement before each exit.
+- **Specs linked**: [Custom mode definitions](../../../adr/mode-definitions.md)
+  and [Kylin upgrade](../kylin-arm64-upgrade-0252.md).
+- **Acceptance criterion**: C (conversation and stream), F (persistence).
+- **Milestone**: M6+ (Pie 0.25.2).
+- **Status**: Automated. Record the installed-package result for each candidate.
+
+Set the four variables to absolute paths to the package executables. Point
+`CANDIDATE_APP` and `CANDIDATE_HOST` at the installed files for qualification.
+
+```sh
+PI_CODE_OLD_APP_BIN="$OLD_APP" PI_CODE_OLD_HOST_BIN="$OLD_HOST" \
+PI_CODE_E2E_APP_BIN="$CANDIDATE_APP" PI_DESKTOP_HOST_BIN="$CANDIDATE_HOST" \
+node scripts/e2e-kylin-mode-upgrade.mjs
+```
+
+Keep the test checkout, candidate build and base revisions, script SHA-256,
+both DEB SHA-256 values, installed package version, target build, architecture,
+glibc version and command output with the result. The script checks both
+desktop and Host versions and prints the launcher, `resources/app.asar` and
+Host SHA-256 for each package. Compare the installed files with the same paths
+in the inspected candidate DEB extracted into a temporary directory. Compare
+the old files with the reviewed old DEB as well. Record an extracted-candidate
+run separately as a diagnostic. The desktop path uses a simple mode and
+synthetic profile; the Host scenario above covers staged policy recovery.
+Proxy variables only support the local fixture. Use the isolated environment
+and retain separate network evidence for release qualification.
 
 ## Pie 0.25.2 session experts qualification
 

@@ -83,7 +83,7 @@ await withScenario("mode-workflow", async ({ host, workspace }) => {
 await withScenario("mode-snapshot-dispatch", async ({ host, workspace, dataDir }) => {
   const modeDir = join(dataDir, "modes");
   const modeFile = join(modeDir, "review", "mode.md");
-  const original = "---\nname: review\npermission: contract\nstages:\n  work:\n    prompt: Original stage.\n    exit: [{ ask: user }]\n---\nOriginal instructions.\n";
+  const original = "---\nname: review\npermission: contract\nstages:\n  work:\n    permission: agent\n    prompt: Original stage.\n    exit: [{ ask: user }]\n---\nOriginal instructions.\n";
   const updated = original.replace("Original stage.", "Keep the edited stage.");
   await mkdir(join(modeDir, "review"), { recursive: true });
   await writeFile(modeFile, original);
@@ -93,6 +93,7 @@ await withScenario("mode-snapshot-dispatch", async ({ host, workspace, dataDir }
   assert.equal(await readFile(modeFile, "utf8"), updated);
   const definition = await catalog.definition("review");
   assert.equal(definition.permission, "contract");
+  assert.equal(definition.stages[0].permission, "agent");
   assert.equal(definition.stages[0].prompt, "Keep the edited stage.");
   const { session } = await host.call("session.create", {
     title: "Snapshot dispatch", projectPath: workspace, mode: "review", modeSnapshot: definition,
@@ -136,6 +137,14 @@ await withScenario("mode-snapshot-dispatch", async ({ host, workspace, dataDir }
     activeTurns.delete(session.id);
     return prompts.at(-1);
   };
+  const write = (path) => host.call("tools.execute", {
+    sessionId: session.id, toolCallId: path, toolName: "Write",
+    args: { path, content: "Mode policy fixture." }, mode: "plan", permissionScope: "accept-edits",
+  }, 5_000);
+  const denied = await write("denied.txt");
+  assert.equal(denied.ok, false);
+  assert.equal(denied.errorCode, "WRITE_DISABLED_IN_PLAN");
+  await assert.rejects(readFile(join(workspace, "denied.txt")), { code: "ENOENT" });
   const first = await send();
   assert.deepEqual(first.modeDefinition, definition);
   assert.ok(first.modeTurn.runId);
@@ -143,13 +152,9 @@ await withScenario("mode-snapshot-dispatch", async ({ host, workspace, dataDir }
   assert.equal((await host.call("session.get", { id: session.id })).session.mode, "review");
   const recovered = (await host.call("modes.get", { sessionId: session.id })).run;
   assert.equal(recovered.id, first.modeTurn.runId);
-  const denied = await host.call("tools.execute", {
-    sessionId: session.id, toolCallId: "recovered-contract-write", toolName: "Write",
-    args: { path: "denied.txt", content: "must not be written" }, mode: "agent",
-  });
-  assert.equal(denied.ok, false);
-  assert.equal(denied.errorCode, "WRITE_DISABLED_IN_PLAN");
-  await assert.rejects(readFile(join(workspace, "denied.txt")), { code: "ENOENT" });
+  const allowed = await write("recovered-stage.txt");
+  assert.equal(allowed.ok, true, JSON.stringify(allowed));
+  assert.equal(await readFile(join(workspace, "recovered-stage.txt"), "utf8"), "Mode policy fixture.");
   const afterRestart = await send();
   assert.deepEqual(afterRestart.modeDefinition, definition);
   assert.equal(afterRestart.modeTurn.runId, first.modeTurn.runId);
@@ -173,5 +178,5 @@ await withScenario("mode-snapshot-dispatch", async ({ host, workspace, dataDir }
   assert.equal(prompts.length, 4);
   assert.equal(activeTurns.size, 0);
   assert.deepEqual((await host.call("session.get", { id: session.id })).session.messages, before);
-  console.log("PASS legacy mode edit -> production prompt IPC -> real Host restart and snapshot recovery; catalog edit/removal and missing-mode admission");
+  console.log("PASS legacy mode edit -> production prompt IPC -> real Host restart and stage policy recovery; catalog edit/removal and missing-mode admission");
 }, resolveHostBinary(), temp);
