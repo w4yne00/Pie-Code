@@ -774,6 +774,23 @@ isolated Electron Settings component using a synthetic preload bridge. The sidec
 boundary is synthetic; neither check qualifies an installed Kylin package or a live
 provider.
 
+For the full desktop path, run `scripts/e2e-kylin-mode-upgrade.mjs` on the
+target with Node 24, a display, and these absolute executable paths:
+
+```sh
+PI_CODE_OLD_APP_BIN="$OLD_APP" PI_CODE_OLD_HOST_BIN="$OLD_HOST" \
+PI_CODE_E2E_APP_BIN="$CANDIDATE_APP" PI_DESKTOP_HOST_BIN="$CANDIDATE_HOST" \
+node scripts/e2e-kylin-mode-upgrade.mjs
+```
+
+In a disposable profile, the old desktop saves a custom mode. The candidate
+opens it in Settings, edits and saves it, creates a session, and sends a prompt
+to a loopback model fixture. After the desktop exits and restarts, the same
+session and edited instructions must work again. The fixture uses a failing
+proxy for non-loopback requests; this is not an egress trace or proof of network
+isolation. Record whether the candidate came from an installed package or an
+extracted DEB, and retain installed-package qualification as a separate gate.
+
 Upgrade schema 28/29/30/31 fixtures that retain the builtin-only `sessions.mode`
 CHECK, then select a custom mode in an existing session and create a session in a
 custom mode. Both paths persist the definition and retain its tool policy; builtin
