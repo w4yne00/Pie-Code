@@ -1,0 +1,124 @@
+# Pie Code 0.25.2 · Kylin ARM64 Office input freeze (#144)
+
+Review base `f5f91a599`. The [lock](kylin-0.25.2.lock.json) records the five
+staged plugins, their manifest permissions, first-discovery defaults and
+SHA-256, plus build inputs. The host retains installed copies, choices and
+revocations. A new permission needs consent. See [#125](../adr/plugin-copy-selection.md).
+An inclusion here selects a build candidate. [#145](../spec/06-delivery/kylin-arm64-upgrade-0252.md)
+owns installed acceptance and the release decision.
+
+## Distribution check
+
+Checked the [distribution catalog](https://github.com/AIUO-Net/pi-desktop-plugins/blob/91e7e313ce441cc8180c9dd0fc057b6806c87297/catalog.json)
+on 2027-01-01. Downloaded the following ZIPs from its `packages/` directory
+outside the checkout. All four passed ZIP CRC, manifest ID/version, byte count
+and catalog SHA-256 checks. No plugin code was executed for comparison.
+Only the calculator ZIP enters staging. The reviewed upstream desktop reference
+is v0.25.2 at `b24bb2ab77b6e69bc15be2bae28c7218ed73fe8e`.
+
+| Archive | Bytes | SHA-256 |
+| --- | ---: | --- |
+| pi.file-manager-0.17.0.piplug | 7349387 | `1deed45a463b974235b7a70455bcd7f1a55659e8140b3f4d4210b98d50a5d886` |
+| pi.official-enhancements-0.14.1.piplug | 425635 | `222bdd66e89494abf70f2bae7fe6a04d9493b7d898d85a0a13f34f2138e829d6` |
+| pi.scratch-calc-0.3.4.piplug | 444471 | `21c759a0caf1f776a77342ae5aa8b20dfed4418ed18b484dbe184e2ef04effb6` |
+| pi.log-viewer-0.2.1.piplug | 165457 | `38aeba9db46f570cf3933da13da804e9df1c897d23b5373fea33bc3ff1f89a76` |
+
+The review used the first non-yanked version for each catalog ID. The
+File Manager ZIP omits the top-level license and requests ui.contextCards.
+Use the tagged MIT source and Pie grants. Official Enhancements 0.14.1
+requests agent.prompt.inject, while the adapted 0.15.0 uses agent.modelContext.
+The staged permissions and defaults take precedence over market metadata.
+
+## Reviewed payloads
+
+The lock hashes the delivered files, including local notices, manifests,
+panels and executable entries. A marketplace checksum alone cannot identify
+a Pie adaptation. Inspect each manifest for filesystem scope and contributions
+in addition to the permission array in the lock.
+
+| Plugin | Source, rights, changes and access |
+| --- | --- |
+| File Manager 0.17.0-pi.1 | #120–125. Market 0.17.0 is newer than Desktop 0.16.0-pi.2. The [reviewed source build](../../apps/desktop/resources/plugins/pi.file-manager/UPSTREAM.md) pins tag, commit, DevKit and patch. Retain MIT and PDF.js notices. Pie adds version-bound artifact access and positioning, bounded previews, project and Git guards. Review local Node filesystem operations in addition to declared grants. Keep preview and read independent. |
+| Official Enhancements 0.15.0 | #126. Market stops at 0.14.1. Use the [upstream 0.15.0 source port](../../apps/desktop/plugin-sources/official-enhancements/README.md) with LGPL v3 text and third-party notices. Retain Pie opt-ins, proposal review and intranet transport. Require explicit model-context consent. [Upgrade, settings and disabled writes](pie-code-0.25.2-official-enhancements.md). |
+| Browser 1.0.0 | #127. No matching market ID. Retain the Pie 0.25.0 tree `3367b1c84130aee7ef45924e0b6a4a4f690cdd98`, covered by the repository LGPL v3 license. Upstream has the same version and different chrome. Keep the existing CDP and [origin policy](../adr/browser-deployment-origins.md). [Defer element references and opener-preserving login windows](../spec/06-delivery/e2e/tools-and-workspace.md#e2e-059-intranet-browser-element-reference-qualification-pie-127) pending end-to-end delivery and isolation. |
+| Scratch Calculator 0.3.4 | #129. [Pinned archive, publisher source, permission and notices](../spec/06-delivery/kylin-scratch-calc.md). Permission covers bundling this version with Pie only. Copy seven runtime files, add the third-party notice and disable initial discovery. Only ui.panel. No project read grant. |
+| Office Runtime 1.0.0 | Pie source tree `94b253569a3a0da31bf2c710464c6907b07c6670`, repository LGPL v3. Disabled, no manifest permissions, selected local project scope only. The separate ARM64 1.0.2 runtime requires its own [licenses, source metadata and staged dependencies](../spec/06-delivery/kylin-arm64-offline-install.md#office-runtime-and-a-self-installed-word-skill). Supply user Skills separately. |
+
+## Candidate decisions
+
+| Candidate | Disposition and evidence |
+| --- | --- |
+| #128 Log Viewer 0.2.1 | Exclude even disabled. [No distribution grant and selected-file isolation failed](../spec/06-delivery/kylin-log-viewer.md). Local drop-only adaptation stays outside the kit. |
+| #139 Pi | Include 1.11.0 with the three lockfile patch ports. [Controlled offline transport and ARM64 evidence](pi-111-offline-assessment-139.md) covers the corrected sidecar. Retain 1.10.0 rollback. Installed intranet and resource measurements remain open. |
+| #140–141 experts | Preserve custom modes. Defer session experts and each of Chinese Expert Studio 1.0.0, Release Guard 1.2.0 and Rust Auditor Suite 2.0.0. [Migration and individual reviews](../spec/06-delivery/e2e/plans-goals-automation.md#pie-0252-session-experts-qualification) document custom-mode loss, missing compatibility evidence and demonstration-only tools. |
+| #142 multi-agent | Include [explicit opt-in](../adr/opt-in-bounded-delegation.md), two active workers per session, queue, cancellation and explicit recovery. Run `scripts/e2e-subagent-capacity.mjs` with its fixture. Measure approved intranet capacity before operational use. |
+| #143 shared folders | Include [project-specific grants](../adr/project-shared-folder-grants.md). Exclusive primary roots, independent secondary grants and revocation. Repeat the [move, removal and recovery checks](../spec/06-delivery/e2e/tools-and-workspace.md#e2e-pie-shared-secondary-roots-pie-143-qualification). |
+
+Review [session deliveries](../spec/06-delivery/e2e/tools-and-workspace.md#e2e-pie-session-deliveries) and installed-copy behavior together. #130–138 are application changes, including
+host recovery, bounded tool output and rendering, session search, immediate
+send, continuation recovery, context budgets, provider search and narrow
+layout. They require no additional marketplace downloads.
+
+## Reuse the same kit
+
+Use a clean checkout of the reviewed revision with Node 22.23.1, Python 3
+and POSIX paths. Preserve the calculator privately. The release reviewer
+keeps the approved Office staging tar (including relative links and notices),
+a dated `resources/models.dev/api.json` from a reviewed Linux DEB build,
+and the calculator in a trusted kit. Retain a separately authenticated
+SHA-256 receipt for those three files. Name the staged runtime archive
+`office-runtime.tar` and the snapshot `api.json`. On the trusted preparation
+host run `sha256sum office-runtime.tar api.json pi.scratch-calc-0.3.4.piplug > SHA256SUMS`
+inside the kit. Authenticate that receipt before transfer. Preserve the pnpm store, Cargo sources,
+Electron and builder caches for that runner with the toolchain versions.
+These platform-specific caches and private runtime bytes are external to Git.
+
+```sh
+export PIE_SCRATCH_CALC_ARCHIVE="$kit/pi.scratch-calc-0.3.4.piplug"
+node scripts/kylin-freeze.mjs
+node scripts/kylin-freeze.mjs --print > "$work/replay.json"
+cmp docs/project/kylin-0.25.2.lock.json "$work/replay.json"
+(cd apps/desktop && node --test test/kylin-freeze.test.mjs test/local-scratch-calc.test.mjs test/offline-office.test.mjs test/models-dev-catalog.test.mjs)
+```
+
+The verifier stages only the plugins in temporary storage. No Office
+binaries, marketplace, or build cache are required for that check. File
+digests use SHA-256. Directory digests concatenate each sorted relative
+file name (UTF-8, slash separators), NUL and the raw 32-byte file digest into
+SHA-256. Links and special files fail the plugin check. Review changes to
+`--print` output before explicitly replacing a lock. Keep the old lock with
+the old release.
+
+For the dedicated build, verify the receipt on each pass, extract the same
+approved tar into a fresh directory on case-sensitive Linux and point
+`PI_CODE_OFFICE_RUNTIME_DIR` at its root. Set `PIE_MODELS_DEV_SNAPSHOT` to the
+absolute path of the reviewed dated JSON. The checked-in baseline catalog
+has no fetch date. The offline path copies the validated dated bytes exactly.
+Leave the variable unset for the normal online build.
+
+```sh
+(cd "$kit" && sha256sum -c SHA256SUMS)
+export PIE_MODELS_DEV_SNAPSHOT="$kit/api.json"
+pnpm install --offline --frozen-lockfile
+cargo fetch --locked --offline
+pnpm --filter @pi-desktop/desktop run dist:kylin
+node scripts/check-linux-deb.mjs arm64 apps/desktop/release/kylin-offline-office/pie-code_0.25.2_arm64.deb --with-offline-office
+```
+
+Run on the prepared builder with public egress blocked. Save the commit,
+kit receipt, inspection log, and DEB SHA-256. Compare the extracted snapshot
+to the staged bytes. Both afterPack and the extracted DEB check enforce the
+five reviewed payloads. Record any cache miss as a failed rehearsal. Use the
+same inspected DEB on both #145 profiles. This lock covers inputs and plugin
+content, not deterministic DEB timestamps, signatures or installed behavior.
+
+## Local replay observations
+
+On Darwin arm64 with Node 22.23.1 and Python 3, two independent scratch
+directories produced the same JSON with the real 0.3.4 ZIP. The afterPack
+hook ran against a synthetic Office tree and a dated fixture with the
+checked-in catalog contents. The output matched the input bytes. The same
+hook rejected a modified Browser entry. The loopback #142 run observed a peak
+of two workers, one queued task, inherited fixture model and manual recovery
+after Host restart. This exercise did not inspect a private Office tar,
+rebuild Electron from an empty cache or run an installed Kylin system.

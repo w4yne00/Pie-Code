@@ -2201,3 +2201,25 @@ test("a canonical translation never displaces an id that already resolves", asyn
   });
   assert.equal(match?.modelId, "gemini-3-flash", "the served id keeps its own record");
 });
+
+test("Kylin reuses the reviewed dated catalog bytes without fetching", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pie-catalog-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const resources = join(dir, "resources", "models.dev");
+  await mkdir(resources, { recursive: true });
+  const output = join(resources, "api.json");
+  const snapshot = join(dir, "catalog.json");
+  const bytes = JSON.stringify({ fetchedAt: "2026-12-31T12:00:00Z", catalog: catalogFixture });
+  await writeFile(snapshot, bytes);
+  const { default: bundleCatalog } = await import("../../../scripts/bundle-models-dev-catalog.mjs");
+  const context = { electronPlatformName: "linux", arch: 3, appOutDir: dir, targets: [{ name: "deb" }] };
+  const offline = () => assert.fail("unexpected catalog download");
+  await bundleCatalog(context, offline, snapshot);
+  assert.equal(await readFile(output, "utf8"), bytes);
+  for (const invalid of [{ catalog: catalogFixture }, { fetchedAt: "invalid", catalog: catalogFixture },
+    { fetchedAt: "2026-12-31T12:00:00Z", catalog: {} }]) {
+    await writeFile(snapshot, JSON.stringify(invalid));
+    await assert.rejects(bundleCatalog(context, offline, snapshot), /snapshot/);
+    assert.equal(await readFile(output, "utf8"), bytes);
+  }
+});

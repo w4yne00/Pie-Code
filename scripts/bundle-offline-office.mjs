@@ -246,5 +246,7 @@ export default async function bundleOfflineOffice(context, runtime = process.env
   await symlink("python3.12", join(output, "python/bin/python3"));
   await symlink("python", join(output, "bin/python3"));
   await verifyOfflineOfficeRuntime(output);
-  await cp(plugin, join(resources, "plugins", "pie.office-runtime"), { recursive: true });
+  const plugins = join(resources, "plugins");
+  await cp(plugin, join(plugins, "pie.office-runtime"), { recursive: true });
+  return plugins;
 }

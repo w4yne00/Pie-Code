@@ -1,0 +1,76 @@
+{
+  "version": "0.25.2",
+  "inputs": {
+    "package.json": "619d36852280106c8adbc30bcffb872df5cf3a316040b46d05ccb8a4234152ef",
+    "apps/desktop/package.json": "8936c5a7559f84663044f6522855ecca1d51329a544f2b477fd8ae7ea0ca02d5",
+    "pnpm-lock.yaml": "4178a4a2c7cc85c2103e532d1ba7ac0f531107d34c49f66e5d9047aa37dff37d",
+    "pnpm-workspace.yaml": "c29f252f41636a4f32525636fb71cc2a4b70969c83095a14b7781932d7b141db",
+    "Cargo.lock": "b5ea08ebc07ccf245ed7a49a3911f660a47af86e6cd0f528274a88bc928f2ee3",
+    "patches": "ee92e1c4de3639b57dd2c645009dea86af155023d6a788719c4f213be25e4023",
+    "apps/desktop/resources/models.dev/api.json": "93be3a1c7515ebd1704a87811cd47905187123b8eee1fa9a1d1eefcc151c1d5e",
+    "scripts/office-runtime-bin": "767c52c5c80e0cf7674e5a5a8d66addea6c4fa02ada585488267494b577d1a31",
+    "scripts/bundle-offline-office.mjs": "54c3182e045e07a02dd9cef04281cd89578212ec4b531de6383a1669655b6be0",
+    "scripts/inspect-local-scratch-calc.py": "b39300ea8091a4428282143edae48c3aff1244b1ff0060267900a626dc2524c2",
+    "scripts/scratch-calc-NOTICE.txt": "1f5c741ad0a4eae2bf1b4832c18eb09088461fd38ed45c6d57786c7f6e9f8f65",
+    "scripts/bundle-models-dev-catalog.mjs": "e42acac4310fb6024c680789d27f4da7c77c5716409dd5b6f7a99df49afbbee8",
+    "scripts/bundle-desktop-resources.mjs": "40f1df16a234fbe8d17af88525c1de7d293248e2af6de63f30213cdff4acc2dc",
+    "scripts/bundle-scratch-calc.mjs": "610e64d9748b426bfd47150482bcaf29434696facf4d218c012d34be12f269dc",
+    "apps/desktop/resources/skills": "42f5bd7bbbd32cb2e2ecbb2bdf0fc0147369c440f809f4410914986c57168586",
+    "apps/desktop/resources/gen-ui": "ac664839015ce91419d6bb9ae8e80f4f0b416c815445328f5fa8d5238710bf0b"
+  },
+  "plugins": {
+    "pi.browser": {
+      "version": "1.0.0",
+      "permissions": [
+        "ui.view",
+        "agent.tool.register",
+        "browser.cdp"
+      ],
+      "enabledByDefault": true,
+      "sha256": "0d9f51c6894eb4690402fcc6eaa487ecfa381cda0ccc5db49a80d323967c3d8c"
+    },
+    "pi.file-manager": {
+      "version": "0.17.0-pi.1",
+      "permissions": [
+        "ui.view",
+        "fs.read",
+        "shell.openExternal",
+        "session.artifacts.read",
+        "session.artifacts.preview"
+      ],
+      "enabledByDefault": true,
+      "sha256": "43ea6b5676f793c11937d18c5ff7cc9fb3f36d3e3856cf2a3ba4831462e8eb7b"
+    },
+    "pi.official-enhancements": {
+      "version": "0.15.0",
+      "permissions": [
+        "ui.panel",
+        "composer.transform",
+        "models.list",
+        "agent.complete",
+        "session.read.all",
+        "session.autoTitle",
+        "composer.suggest",
+        "agent.tool.register",
+        "agent.modelContext",
+        "agent.extension"
+      ],
+      "enabledByDefault": true,
+      "sha256": "33d8e23b7ad56eced85619236f2cfb8484ec84ec1e2efe2b58ec37f2baca2f75"
+    },
+    "pi.scratch-calc": {
+      "version": "0.3.4",
+      "permissions": [
+        "ui.panel"
+      ],
+      "enabledByDefault": false,
+      "sha256": "4b9cfeeb11e209976a14ba4a66e3f41e788493bd43cea881b94448973616fa04"
+    },
+    "pie.office-runtime": {
+      "version": "1.0.0",
+      "permissions": [],
+      "enabledByDefault": false,
+      "sha256": "929bcfbb2fa89860dd4c43f6f730d209f80fa1a6cf787d56b428d3c1c7247c44"
+    }
+  }
+}

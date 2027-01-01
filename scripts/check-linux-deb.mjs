@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { MIN_LINUX_GLIBC, formatGlibcVersion, hostGlibcWithinFloor, maxNeededGlibc } from "../apps/desktop/electron/main/linux-glibc.ts";
+import { checkKylinPlugins } from "./kylin-freeze.mjs";
 import { checkBuiltinExclusions } from "./check-builtin-exclusions.mjs";
 import { smokeTestOfflineOffice, verifyOfflineOfficeRuntime } from "./bundle-offline-office.mjs";
 
@@ -58,7 +59,9 @@ try {
   const runtime = path.join(resources, "office-runtime");
   const officePlugin = path.join(resources, "plugins/pie.office-runtime");
   const withOffice = Boolean(officeFlag || existsSync(runtime) || existsSync(officePlugin));
-  checkBuiltinExclusions(path.join(resources, "plugins"), arch === "arm64" && withOffice);
+  const plugins = path.join(resources, "plugins");
+  if (arch === "arm64" && withOffice) checkKylinPlugins(plugins);
+  else checkBuiltinExclusions(plugins);
   const oldOffice = /(?:^|[\\/])(?:pie\.offline-office|wx-runtime|offline-office)(?:[\\/]|$)/i;
   for (const name of readdirSync(resources, { recursive: true })) {
     if (oldOffice.test(name)) throw new Error(`Legacy Office resource is packaged: ${name}`);
