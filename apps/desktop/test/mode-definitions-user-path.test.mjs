@@ -35,9 +35,10 @@ import { useModesStore } from "../../apps/desktop/src/features/modes/modes-store
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
 const GOAL_SOURCE = "---\nname: goal\nlabel: Goal\nbudget: { maxTurns: 20 }\n---\nWork until the objective is verified.\n";
+const REVIEW_SOURCE = "---\nname: review\npermission: contract\n---\nReview the old changes.\n";
 const calls = [];
 const listeners = new Map();
-const userDocs = new Map();
+const userDocs = new Map([["review", REVIEW_SOURCE]]);
 const GOAL_OVERRIDE_PATH = "/home/user/.pi/modes/goal/mode.md";
 let goalOverride;
 let run = {
@@ -64,7 +65,7 @@ function catalog() {
       entry("review", { label: "Code review", description: "Review the current diff", staged: true }),
       entry("broken", { label: "Broken mode", available: false }),
       entry("plan", { label: "Shadow plan", available: false, reserved: true }),
-      ...[...userDocs.keys()].map((id) => entry(id, { label: "Goal", staged: true })),
+      ...[...userDocs.keys()].filter((id) => id !== "review").map((id) => entry(id, { label: "Goal", staged: true })),
     ],
     diagnostics: [
       { modeId: "broken", errors: ["stages.work: unknown key \"deploy\""], warnings: [] },
@@ -287,6 +288,16 @@ window.modesProbe = async () => {
   flushSync(() => button("Click again to restore").click());
   await waitFor(() => source()?.value === GOAL_SOURCE && !button("Restore default"), "shipped source not restored");
   result.overrideDeletes = sent(IPC.invoke.modesDelete);
+
+  // Edit a user mode that was already present when Settings opened.
+  flushSync(() => document.querySelector('.modes-settings-row[data-mode-id="review"]').click());
+  await waitFor(() => source()?.value === REVIEW_SOURCE, "existing mode source not opened");
+  typeInto(source(), REVIEW_SOURCE.replace("old changes", "updated changes"));
+  await waitFor(() => text().includes("No problems found") && !button("Save").disabled, "existing mode edit not confirmed");
+  flushSync(() => button("Save").click());
+  await waitFor(() => userDocs.get("review").includes("updated changes"), "existing mode edit not saved");
+  flushSync(() => document.querySelector('.modes-settings-row[data-mode-id="goal"]').click());
+  await waitFor(() => source()?.value === GOAL_SOURCE, "builtin source not reopened");
   flushSync(() => button("Duplicate").click());
   const idInput = await waitFor(() => document.querySelector(".modes-settings-new input"), "id prompt missing");
   typeInto(idInput, "plan");
@@ -309,7 +320,7 @@ window.modesProbe = async () => {
   flushSync(() => button("Click again to delete").click());
   await waitFor(() => !document.querySelector('.modes-settings-row[data-mode-id="my-goal"]'), "deleted mode still listed");
   result.deletes = sent(IPC.invoke.modesDelete);
-  result.validations = sent(IPC.invoke.modesValidate).every((input) => input.id === "my-goal" || input.id === "goal");
+  result.validations = sent(IPC.invoke.modesValidate).every((input) => ["my-goal", "goal", "review"].includes(input.id));
 
   stopSync();
   return result;
@@ -456,6 +467,10 @@ app.whenReady().then(async () => {
     assert.equal(result.saveBlockedByErrors, true);
     assert.deepEqual(result.writes, [
       ...result.overrideWrites,
+      {
+        id: "review",
+        source: "---\nname: review\npermission: contract\n---\nReview the updated changes.\n",
+      },
       {
         id: "my-goal",
         source: "---\nname: my-goal\nlabel: My goal\nbudget: { maxTurns: 20 }\n---\nWork until the objective is verified.\n",

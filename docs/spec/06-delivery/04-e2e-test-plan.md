@@ -244,6 +244,7 @@ identify the platform validation still needed.
 | A — App startup | E2E-001, E2E-002, E2E-003, E2E-004, E2E-067, E2E-076, E2E-079, E2E-092, E2E-097, E2E-143, E2E-150, E2E-168, E2E-204 |
 | A / C / F / Quality — Tray session navigation | E2E-TRAY-bounded-session-navigation |
 | A / B / C / D / E / F — Pie Code offline workbench | E2E-PIE-CODE-offline-workbench |
+| C / F — Installed Kylin legacy-mode editing and recovery | [E2E-KYLIN-legacy-mode-recovery](e2e/plans-goals-automation.md#e2e-kylin-legacy-mode-recovery-edit-run-and-reopen-a-legacy-mode) |
 | A / C / E / G / Quality — Installed Kylin ARM64 Offline Office Word | [E2E-PIE-OFFICE-WORD](e2e/release-and-platform.md#e2e-pie-office-word-offline-word-on-kylin-arm64) |
 | A / C / E / G / Quality — Installed Kylin ARM64 Offline Office PowerPoint | [E2E-PIE-OFFICE-PPTX](e2e/release-and-platform.md#e2e-pie-office-pptx-offline-powerpoint-on-kylin-arm64) |
 | A / C / E / G / Quality — Installed Kylin ARM64 Offline Office Excel | [E2E-PIE-OFFICE-XLSX](e2e/release-and-platform.md#e2e-pie-office-xlsx-offline-excel-on-kylin-arm64) |

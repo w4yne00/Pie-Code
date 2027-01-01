@@ -764,10 +764,16 @@ after an injected session-insert failure. Approve a legacy Goal proposal: live
 events and pending-proposal restoration show Agent. Inactive polling with no
 approval preserves staged Goal/custom modes, including after older Goal history.
 Coverage: `mode-planning-approval.test.mjs`, `session_mode_create_tests.rs`.
-`scripts/e2e-mode-definitions.mjs` also exercises production prompt IPC and the
-coordinator against an isolated real Host, including edit/removal, durable claim
-settlement and unavailable-mode cleanup. The sidecar boundary is synthetic; this
-does not qualify native Electron interaction or live-provider execution.
+`scripts/e2e-mode-definitions.mjs` also loads and edits a pre-existing mode file,
+creates a session, and exercises production prompt IPC and the coordinator against
+an isolated real Host. After a Host process restart it checks the session mode,
+run identity and snapshot dispatch. A write denied by the mode's default policy
+before the run succeeds with the recovered stage's Agent policy. This also covers
+catalog edit/removal, durable claim settlement and unavailable-mode cleanup.
+`mode-definitions-user-path.test.mjs` separately edits an existing user mode in an
+isolated Electron Settings component using a synthetic preload bridge. The sidecar
+boundary is synthetic; neither check qualifies an installed Kylin package or a live
+provider.
 
 Upgrade schema 28/29/30/31 fixtures that retain the builtin-only `sessions.mode`
 CHECK, then select a custom mode in an existing session and create a session in a
@@ -778,6 +784,72 @@ failed replacement or foreign-key validation rolls back with a pre-upgrade backu
 Coverage: `rpc/session_mode_migration_tests.rs` and
 `db/session_mode_migration_tests.rs`. This is isolated real SQLite/Host RPC coverage,
 not a claim of installed-client or live-provider acceptance.
+
+### E2E-KYLIN-legacy-mode-recovery: Edit, run and reopen a legacy mode
+
+- **Preconditions**: Kylin V10 SP1 ARM64 with a display and network isolation,
+  the reviewed 0.25.0 ARM64 DEB and the installed 0.25.2 candidate. Use Node 24
+  with the matching checkout's shared package built
+  (`pnpm --filter @pi-desktop/shared build`).
+- **Steps**: Start 0.25.0 with a disposable profile and save an unstaged custom
+  mode over IPC. Open the same profile in 0.25.2, edit the existing mode in
+  Settings, select it in the composer and send to a loopback model. Quit
+  normally, restart, reopen the session from the sidebar and send again.
+- **Expected**: Both requests include the edited mode instructions. The
+  desktop shows each completed assistant reply, and the reopened session
+  shows the original reply and selected mode. The harness checks persisted
+  completion and waits for settlement before each exit.
+- **Specs linked**: [Custom mode definitions](../../../adr/mode-definitions.md)
+  and [Kylin upgrade](../kylin-arm64-upgrade-0252.md).
+- **Acceptance criterion**: C (conversation and stream), F (persistence).
+- **Milestone**: M6+ (Pie 0.25.2).
+- **Status**: Automated. Record the installed-package result for each candidate.
+
+Set the four variables to absolute paths to the package executables. Point
+`CANDIDATE_APP` and `CANDIDATE_HOST` at the installed files for qualification.
+
+```sh
+PI_CODE_OLD_APP_BIN="$OLD_APP" PI_CODE_OLD_HOST_BIN="$OLD_HOST" \
+PI_CODE_E2E_APP_BIN="$CANDIDATE_APP" PI_DESKTOP_HOST_BIN="$CANDIDATE_HOST" \
+node scripts/e2e-kylin-mode-upgrade.mjs
+```
+
+Keep the test checkout, candidate build and base revisions, script SHA-256,
+both DEB SHA-256 values, installed package version, target build, architecture,
+glibc version and command output with the result. The script checks both
+desktop and Host versions and prints the launcher, `resources/app.asar` and
+Host SHA-256 for each package. Compare the installed files with the same paths
+in the inspected candidate DEB extracted into a temporary directory. Compare
+the old files with the reviewed old DEB as well. Record an extracted-candidate
+run separately as a diagnostic. The desktop path uses a simple mode and
+synthetic profile; the Host scenario above covers staged policy recovery.
+Proxy variables only support the local fixture. Use the isolated environment
+and retain separate network evidence for release qualification.
+
+## Pie 0.25.2 session experts qualification
+
+**Decision: defer session experts and their companion expert plugins.** The Pie
+candidate based on `78ea477fb3eb2df28dc08750a8caeceea91fe230` has no session
+expert implementation to qualify. Importing the upstream Epoch 2 migration at
+[`11b874d`](https://github.com/vastsa/PI-Desktop/blob/11b874d3592e8272a8672d7f0b6afda5b48c188a/crates/host-core/src/db/epoch_migration.rs)
+unchanged would convert custom-mode sessions to Agent, clear their mode snapshot
+references and stop open mode runs. That conflicts with the Pie requirement to
+preserve custom-mode workflows. The migration correction in
+[upstream #3080](https://github.com/vastsa/PI-Desktop/pull/3080) fixes the
+upstream v43 migration path; it does not establish compatibility with Pie's v34
+upgrade baseline or preserve those mode sessions. This is a decision about the
+examined upstream implementation, not a claim that coexistence is impossible.
+
+Existing custom-mode coverage is described above; it does not test experts or
+prove installed Kylin acceptance. Before reconsidering experts, validate an
+upgrade from a disposable Pie 0.25.0 profile and a fresh 0.25.2 profile on the
+candidate package. Edit and run an old mode definition, create and restart a
+new custom-mode session, and verify its mode and execution policy survive.
+Separately verify expert authorization and denial, exact version binding and
+recovery after restart, including the effect of an expert update. Record the
+candidate and base commits, package hash, environment and results. Until all
+these checks pass, neither experts nor the companion expert plugins are release
+qualified; do not substitute ordinary plugin permissions for expert consent.
 
 ## E2E-custom-mode-legacy-goal-upgrade: Retire the old turn snapshot writer
 
