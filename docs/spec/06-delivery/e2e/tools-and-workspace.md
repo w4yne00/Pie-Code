@@ -3,6 +3,52 @@
 > Part of the [E2E test plan](../04-e2e-test-plan.md). Agent tools, permissions, files, projects, worktrees, browser, and computer use.
 > Scenario template, gates, and traceability live in the plan.
 
+## E2E-PIE-shared-secondary-roots: Pie #143 qualification
+
+**0.25.2 decision: defer shared secondary roots.** The following assessment
+uses Pie main `a706827ea` and does not qualify the feature for release. The
+current Host rejects a canonical folder already owned by another stored project
+both when creating and editing groups (`crates/host-core/src/db/project_groups.rs`).
+This applies to secondary roots as well as primary roots. The single-owner
+lookup and session-rooted tool resolution cannot represent two independent
+project memberships for the same secondary root. Registered roots within a
+group are used as tool containment bases, rather than being separately granted
+per project. Relaxing the duplicate check alone would therefore not establish
+independent authorization or safe removal.
+
+The existing `project_group_roundtrips_roots_and_shared_context` test covers a
+duplicate primary root in one group, not two projects sharing a secondary root.
+`projects_remove_ignores_only_tombstoned_turns_and_preserves_sibling` covers
+separate roots in one group and checks their files and the surviving session;
+it does not establish shared-root authorization. Data relocation tests cover
+individual project capability settings and plugin activation scope; they do
+not prove independent shared-root grants. These are narrower baseline checks,
+not evidence that the requested shared-root scenarios passed.
+
+No two-project shared-root revocation, storage relocation, project removal or
+installed Kylin acceptance was run: the required shared membership is rejected
+at admission. The impact on shared files, both projects' grants and session
+ownership across those operations remains unverified. No release claim should
+be made from the existing separate-root checks.
+
+Before reconsidering this deferral, design an explicit project-identity and
+per-project root authorization model, with migration and security review. On
+an isolated profile and the target offline ARM64 build:
+
+1. Create projects A and B with distinct primary roots and one shared secondary
+   root. Confirm neither primary root can be claimed by the other project.
+   Independently grant the shared root to each and verify reads and writes from
+   each project's sessions. Revoke A, prove A is denied, and prove B still
+   operates; verify denial and isolation after restart and when switching tabs.
+2. Relocate application storage and restart. Check file bytes, both grants and
+   denials, and both sessions' project ownership before and after relocation.
+   Remove A and verify its intended session and grant cleanup, while B's
+   session, authorization and access remain intact. Verify both primary roots,
+   the shared originals and independently saved copies remain on disk.
+3. Record the tested candidate and base commits, package hash, environment,
+   observed results and any failed or skipped checks. Exercise denied access,
+   interrupted relocation and recovery before changing the release decision.
+
 ## E2E-PIE-session-deliveries
 
 1. Run [the Kylin upgrade](../kylin-arm64-upgrade-0252.md) and continue a
