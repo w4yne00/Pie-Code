@@ -764,10 +764,15 @@ after an injected session-insert failure. Approve a legacy Goal proposal: live
 events and pending-proposal restoration show Agent. Inactive polling with no
 approval preserves staged Goal/custom modes, including after older Goal history.
 Coverage: `mode-planning-approval.test.mjs`, `session_mode_create_tests.rs`.
-`scripts/e2e-mode-definitions.mjs` also exercises production prompt IPC and the
-coordinator against an isolated real Host, including edit/removal, durable claim
-settlement and unavailable-mode cleanup. The sidecar boundary is synthetic; this
-does not qualify native Electron interaction or live-provider execution.
+`scripts/e2e-mode-definitions.mjs` also loads and edits a pre-existing mode file,
+creates a session, and exercises production prompt IPC and the coordinator against
+an isolated real Host. After a Host process restart it checks the session mode,
+run identity, snapshot dispatch and contract-mode write denial; it also covers
+catalog edit/removal, durable claim settlement and unavailable-mode cleanup.
+`mode-definitions-user-path.test.mjs` separately edits an existing user mode in an
+isolated Electron Settings component using a synthetic preload bridge. The sidecar
+boundary is synthetic; neither check qualifies an installed Kylin package or a live
+provider.
 
 Upgrade schema 28/29/30/31 fixtures that retain the builtin-only `sessions.mode`
 CHECK, then select a custom mode in an existing session and create a session in a

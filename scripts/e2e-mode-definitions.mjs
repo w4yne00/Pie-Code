@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Offline staged-mode acceptance against a real isolated Host process. */
 import assert from "node:assert/strict";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { register } from "node:module";
 import { resolveHostBinary } from "./e2e/host.mjs";
@@ -81,9 +81,19 @@ await withScenario("mode-workflow", async ({ host, workspace }) => {
 }, resolveHostBinary(), temp);
 
 await withScenario("mode-snapshot-dispatch", async ({ host, workspace, dataDir }) => {
-  const catalog = createModeCatalogService({ dir: join(dataDir, "modes") });
-  await catalog.write("review", "---\nname: review\npermission: contract\nstages:\n  work:\n    prompt: Keep the original stage.\n    exit: [{ ask: user }]\n---\nOriginal instructions.\n");
+  const modeDir = join(dataDir, "modes");
+  const modeFile = join(modeDir, "review", "mode.md");
+  const original = "---\nname: review\npermission: contract\nstages:\n  work:\n    prompt: Original stage.\n    exit: [{ ask: user }]\n---\nOriginal instructions.\n";
+  const updated = original.replace("Original stage.", "Keep the edited stage.");
+  await mkdir(join(modeDir, "review"), { recursive: true });
+  await writeFile(modeFile, original);
+  const catalog = createModeCatalogService({ dir: modeDir });
+  assert.equal((await catalog.read("review")).source, original);
+  await catalog.write("review", updated);
+  assert.equal(await readFile(modeFile, "utf8"), updated);
   const definition = await catalog.definition("review");
+  assert.equal(definition.permission, "contract");
+  assert.equal(definition.stages[0].prompt, "Keep the edited stage.");
   const { session } = await host.call("session.create", {
     title: "Snapshot dispatch", projectPath: workspace, mode: "review", modeSnapshot: definition,
   });
@@ -129,6 +139,20 @@ await withScenario("mode-snapshot-dispatch", async ({ host, workspace, dataDir }
   const first = await send();
   assert.deepEqual(first.modeDefinition, definition);
   assert.ok(first.modeTurn.runId);
+  await host.restart();
+  assert.equal((await host.call("session.get", { id: session.id })).session.mode, "review");
+  const recovered = (await host.call("modes.get", { sessionId: session.id })).run;
+  assert.equal(recovered.id, first.modeTurn.runId);
+  const denied = await host.call("tools.execute", {
+    sessionId: session.id, toolCallId: "recovered-contract-write", toolName: "Write",
+    args: { path: "denied.txt", content: "must not be written" }, mode: "agent",
+  });
+  assert.equal(denied.ok, false);
+  assert.equal(denied.errorCode, "WRITE_DISABLED_IN_PLAN");
+  await assert.rejects(readFile(join(workspace, "denied.txt")), { code: "ENOENT" });
+  const afterRestart = await send();
+  assert.deepEqual(afterRestart.modeDefinition, definition);
+  assert.equal(afterRestart.modeTurn.runId, first.modeTurn.runId);
   await catalog.write("review", "---\nname: review\npermission: agent\n---\nReplacement simple mode.\n");
   const edited = await send();
   assert.deepEqual(edited.modeDefinition, definition);
@@ -141,13 +165,13 @@ await withScenario("mode-snapshot-dispatch", async ({ host, workspace, dataDir }
   await coordinator.control({ sessionId: session.id, runId: current.id, expectedRevision: current.revision, action: "remove" });
   await host.call("session.configure", { id: session.id, mode: "review", modeSnapshot: { ...definition, stages: [] } });
   const before = (await host.call("session.get", { id: session.id })).session.messages;
-  assert.equal(before.length, 3);
+  assert.equal(before.length, 4);
   await assert.rejects(
     handlers.get(IPC.invoke.agentPrompt)({ sessionId: session.id, content: "Unavailable mode." }),
     { errorCode: "MODE_NOT_FOUND" },
   );
-  assert.equal(prompts.length, 3);
+  assert.equal(prompts.length, 4);
   assert.equal(activeTurns.size, 0);
   assert.deepEqual((await host.call("session.get", { id: session.id })).session.messages, before);
-  console.log("PASS production prompt IPC -> coordinator -> real Host snapshot after catalog edit/removal; missing mode closes admission");
+  console.log("PASS legacy mode edit -> production prompt IPC -> real Host restart and snapshot recovery; catalog edit/removal and missing-mode admission");
 }, resolveHostBinary(), temp);
