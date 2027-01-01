@@ -9,8 +9,10 @@ export function bundleScratchCalc({ electronPlatformName, arch, targets, appOutD
   if (electronPlatformName !== "linux" || arch !== ARM64 || !env.PI_CODE_OFFICE_RUNTIME_DIR ||
       !targets.some(target => target.name === "deb")) return;
   if (targets.length !== 1) throw new Error("Build Scratch Calculator only with dist:kylin.");
-  const archive = env.PIE_SCRATCH_CALC_ARCHIVE;
+  stageScratchCalc(env.PIE_SCRATCH_CALC_ARCHIVE, join(appOutDir, "resources/plugins/pi.scratch-calc"));
+}
+
+export function stageScratchCalc(archive, destination) {
   if (!archive || !isAbsolute(archive)) throw new Error("Set PIE_SCRATCH_CALC_ARCHIVE to the absolute 0.3.4 archive path.");
-  const destination = join(appOutDir, "resources/plugins/pi.scratch-calc");
   execFileSync("python3", [inspector, archive, destination], { stdio: "pipe" });
 }

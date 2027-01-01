@@ -18,15 +18,18 @@ const release = path.join(root, "target", "release");
 mkdirSync(build, { recursive: true });
 rmSync(source, { force: true });
 
+const offline = process.arch === "arm64" && process.env.PI_CODE_OFFICE_RUNTIME_DIR;
 execFileSync("docker", [
   "run", "--rm", "--platform", platform,
+  ...(offline ? ["--pull", "never", "--network", "none", "--env", "CARGO_HOME=/build/cargo"] : []),
   "--user", `${process.getuid()}:${process.getgid()}`,
   "--mount", `type=bind,src=${root},dst=/src,readonly`,
   "--mount", `type=bind,src=${build},dst=/build`,
   "--workdir", "/src",
   "--env", "CARGO_TARGET_DIR=/build",
   "rust:1.94.0-bullseye", "sh", "-ec",
-  'test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.31"; cargo build --release --locked -p host-core',
+  'test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.31"; ' +
+    `cargo build --release --locked ${offline ? "--offline " : ""}-p host-core`,
 ], { stdio: "inherit" });
 
 if (!statSync(source, { throwIfNoEntry: false })?.isFile()) {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -342,4 +342,38 @@ test("PDF acceptance requires both recipes in the loaded Skill", () => {
   verifyPdfSkillRecipes(pdfRecipes);
   assert.throws(() => verifyPdfSkillRecipes(pdfRecipes.replace("page.extract_text()", "str(page)")), /text extraction recipe/);
   assert.throws(() => verifyPdfSkillRecipes(pdfRecipes.replace("writer.add_page(page)", "pass")), /ordered merge recipe/);
+});
+
+test("Office afterPack replays the offline kit and refuses unreviewed plugin bytes", {
+  skip: !process.env.PIE_SCRATCH_CALC_ARCHIVE && "requires the reviewed 0.3.4 archive",
+}, async () => {
+  const hook = new URL("../../../scripts/bundle-desktop-resources.mjs", import.meta.url);
+  await withRuntime(async ({ runtime, resources }) => {
+    const snapshot = join(runtime, "snapshot.json");
+    const bytes = JSON.stringify({
+      fetchedAt: "2026-12-31T12:00:00Z",
+      catalog: JSON.parse(await readFile(new URL("../resources/models.dev/api.json", import.meta.url))),
+    });
+    await writeFile(snapshot, bytes);
+    const context = {
+      electronPlatformName: "linux", arch: 3, appOutDir: dirname(resources), targets: [{ name: "deb" }],
+    };
+    const pack = () => execFileSync(process.execPath, ["--input-type=module", "-e",
+      `import afterPack from "${hook.href}"; await afterPack(${JSON.stringify(context)});`], {
+      stdio: "pipe",
+      env: { ...process.env, PI_CODE_OFFICE_RUNTIME_DIR: runtime, PIE_MODELS_DEV_SNAPSHOT: snapshot },
+    });
+    for (const changed of [false, true]) {
+      await rm(resources, { recursive: true, force: true });
+      await cp(new URL("../resources/plugins/", import.meta.url), join(resources, "plugins"), { recursive: true });
+      await mkdir(join(resources, "models.dev"));
+      if (changed) {
+        await writeFile(join(resources, "plugins/pi.browser/main.js"), "altered");
+        assert.throws(pack, /pi.browser/);
+      } else {
+        pack();
+        assert.equal(await readFile(join(resources, "models.dev/api.json"), "utf8"), bytes);
+      }
+    }
+  });
 });

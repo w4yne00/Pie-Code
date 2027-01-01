@@ -91,7 +91,7 @@ generic ARM64 installer. Keep the qualified artifacts byte-for-byte.
    using `pnpm --filter @pi-desktop/desktop run dist:linux --linux deb --arm64`.
    Run `node scripts/check-linux-deb.mjs arm64 <package.deb>` on the build
    host, with workspace dependencies installed and `pnpm build:js` completed.
-   The packager needs access to models.dev and records the catalog fetch time
+   By default the packager needs access to models.dev and records the catalog fetch time
    inside the package. Keep the candidate commit, inspection output (including
    the catalog date), and package together.
    The workflow names its downloaded package `*_generic.deb`; use the
@@ -226,13 +226,26 @@ scenario uses the Skill's XML extraction route; optional pandoc-based
 conversion, legacy formats, PDF rendering, and tracked-change acceptance
 are outside this Word qualification.
 
-For 0.25.2, stage the [reviewed Scratch Calculator archive](kylin-scratch-calc.md)
+For 0.25.2, follow the [input freeze and replay](../../project/kylin-0.25.2-freeze.md)
+before packaging. Preload the Rust image and locked Linux Cargo registry
+as described there. With the Office runtime selected on ARM64, verify that
+the Host builds from the staged cache with networking and image pulls disabled.
+An empty cache in a clean build directory must stop the build.
+A Linux ARM64 DEB can reuse a dated models.dev snapshot via
+`PIE_MODELS_DEV_SNAPSHOT`. Validate the kit receipt first. An invalid snapshot
+must stop the build without a download. Check the reviewed payloads after
+staging and again after extraction. Run the replay twice offline, then change
+a staged plugin file and verify that inspection fails for that plugin.
+
+Stage the [reviewed Scratch Calculator archive](kylin-scratch-calc.md)
 outside the checkout on the build host. The dedicated build requires Python 3
 and the pinned archive. A clean profile starts with the calculator disabled.
 
 ```sh
+export PIE_MODELS_DEV_SNAPSHOT=/absolute/path/to/approved/dated/api.json
 export PIE_SCRATCH_CALC_ARCHIVE=/absolute/path/to/pi.scratch-calc-0.3.4.piplug
 export PI_CODE_OFFICE_RUNTIME_DIR=/absolute/path/to/staged/office-runtime
+node scripts/kylin-freeze.mjs
 pnpm --filter @pi-desktop/desktop run dist:kylin
 version=$(node -p 'require("./apps/desktop/package.json").version')
 deb="apps/desktop/release/kylin-offline-office/pie-code_${version}_arm64.deb"

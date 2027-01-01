@@ -17,14 +17,27 @@ test("a Linux build with no new host-core artifact fails even if an old binary e
     copyFileSync(new URL("../../../scripts/build-linux-host-core.mjs", import.meta.url), script);
     writeFileSync(path.join(dir, "target/release/pi-desktop-host-core"), "old host");
     writeFileSync(path.join(dir, "scripts/check-linux-host-glibc.mjs"), "");
-    writeFileSync(path.join(dir, "bin/docker"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(path.join(dir, "bin/docker"), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
 
     const result = spawnSync(process.execPath, [script], {
       encoding: "utf8",
-      env: { ...process.env, PATH: path.join(dir, "bin") },
+      env: { ...process.env, PATH: path.join(dir, "bin"), PI_CODE_OFFICE_RUNTIME_DIR: "" },
     });
     assert.notEqual(result.status, 0, result.stdout);
     assert.match(result.stderr, /did not produce pi-desktop-host-core/);
+    assert.doesNotMatch(result.stdout, /--network|--offline/);
+
+    if (process.arch === "arm64") {
+      const offline = spawnSync(process.execPath, [script], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: path.join(dir, "bin"), PI_CODE_OFFICE_RUNTIME_DIR: "/fixture" },
+      });
+      assert.match(offline.stdout, /--network\nnone\n/);
+      assert.match(offline.stdout, /--pull\nnever\n/);
+      assert.match(offline.stdout, /CARGO_HOME=\/build\/cargo\n/);
+      assert.match(offline.stdout, /cargo build --release --locked --offline -p host-core/);
+      assert.match(offline.stderr, /did not produce pi-desktop-host-core/);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
