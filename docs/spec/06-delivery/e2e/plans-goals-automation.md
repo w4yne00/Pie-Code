@@ -779,6 +779,31 @@ Coverage: `rpc/session_mode_migration_tests.rs` and
 `db/session_mode_migration_tests.rs`. This is isolated real SQLite/Host RPC coverage,
 not a claim of installed-client or live-provider acceptance.
 
+## Pie 0.25.2 session experts qualification
+
+**Decision: defer session experts and their companion expert plugins.** The Pie
+candidate based on `78ea477fb3eb2df28dc08750a8caeceea91fe230` has no session
+expert implementation to qualify. Importing the upstream Epoch 2 migration at
+[`11b874d`](https://github.com/vastsa/PI-Desktop/blob/11b874d3592e8272a8672d7f0b6afda5b48c188a/crates/host-core/src/db/epoch_migration.rs)
+unchanged would convert custom-mode sessions to Agent, clear their mode snapshot
+references and stop open mode runs. That conflicts with the Pie requirement to
+preserve custom-mode workflows. The migration correction in
+[upstream #3080](https://github.com/vastsa/PI-Desktop/pull/3080) fixes the
+upstream v43 migration path; it does not establish compatibility with Pie's v34
+upgrade baseline or preserve those mode sessions. This is a decision about the
+examined upstream implementation, not a claim that coexistence is impossible.
+
+Existing custom-mode coverage is described above; it does not test experts or
+prove installed Kylin acceptance. Before reconsidering experts, validate an
+upgrade from a disposable Pie 0.25.0 profile and a fresh 0.25.2 profile on the
+candidate package. Edit and run an old mode definition, create and restart a
+new custom-mode session, and verify its mode and execution policy survive.
+Separately verify expert authorization and denial, exact version binding and
+recovery after restart, including the effect of an expert update. Record the
+candidate and base commits, package hash, environment and results. Until all
+these checks pass, neither experts nor the companion expert plugins are release
+qualified; do not substitute ordinary plugin permissions for expert consent.
+
 ## E2E-custom-mode-legacy-goal-upgrade: Retire the old turn snapshot writer
 
 - **Preconditions**: Isolated schema-31 and schema-32 fixtures retain the
