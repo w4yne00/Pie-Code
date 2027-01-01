@@ -851,6 +851,33 @@ candidate and base commits, package hash, environment and results. Until all
 these checks pass, neither experts nor the companion expert plugins are release
 qualified; do not substitute ordinary plugin permissions for expert consent.
 
+### Pie #141: individual bundled expert decisions
+
+The following decisions apply to Pie 0.25.2, based on Pie main
+`6da4dd40bb5ac19e7376e1e75743f03e57bbf911` and the upstream v0.25.2 source
+tree at `b24bb2ab77b6e69bc15be2bae28c7218ed73fe8e`. They are deferrals,
+not approvals of upstream packages. None of these three plugin directories is
+present under `apps/desktop/resources/plugins` in that Pie revision.
+
+| Candidate and upstream manifest | Decision and evidence |
+| --- | --- |
+| [Chinese Expert Studio](https://github.com/vastsa/PI-Desktop/blob/b24bb2ab77b6e69bc15be2bae28c7218ed73fe8e/apps/desktop/resources/plugins/pi.expert-cn-studio/manifest.json), `pi.expert-cn-studio` 1.0.0 | **Defer.** Declares `agent.expert`, experts `cn-sec-auditor` and `cn-code-helper` 1.0.0, and the private `sec_quick_check` tool. The declared experts are a security auditor and code helper, so the source alone does not establish a Chinese writing capability. Its [tool implementation](https://github.com/vastsa/PI-Desktop/blob/b24bb2ab77b6e69bc15be2bae28c7218ed73fe8e/apps/desktop/resources/plugins/pi.expert-cn-studio/experts/cn-sec-auditor.mjs) returns example findings. |
+| [Release Guard](https://github.com/vastsa/PI-Desktop/blob/b24bb2ab77b6e69bc15be2bae28c7218ed73fe8e/apps/desktop/resources/plugins/pi.expert-release-guard/manifest.json), `pi.expert-release-guard` 1.2.0 | **Defer.** Declares `agent.expert`, `release-checklist` versions 1.0.0 and 1.2.0, private `check_changelog`, and a delivery gate. The [1.2.0 implementation](https://github.com/vastsa/PI-Desktop/blob/b24bb2ab77b6e69bc15be2bae28c7218ed73fe8e/apps/desktop/resources/plugins/pi.expert-release-guard/experts/checklist-v1_2.mjs) reads `CHANGELOG.md` and records state; the gate uses markers in the candidate text. |
+| [Rust Auditor Suite](https://github.com/vastsa/PI-Desktop/blob/b24bb2ab77b6e69bc15be2bae28c7218ed73fe8e/apps/desktop/resources/plugins/pi.expert-rust-auditor/manifest.json), `pi.expert-rust-auditor` 2.0.0 | **Defer.** Declares `agent.expert`, `rust-reviewer` 1.0.0 and 2.0.0 and `cargo-release` 1.0.0. The v2 manifest assigns `v2_strict_scan` to the main role and `v2_ffi_inspector` only to the local `ffi-auditor` role; its [implementation](https://github.com/vastsa/PI-Desktop/blob/b24bb2ab77b6e69bc15be2bae28c7218ed73fe8e/apps/desktop/resources/plugins/pi.expert-rust-auditor/experts/reviewer-v2.mjs) counts `unsafe` occurrences and returns a fixed FFI verdict. These demonstration tools do not establish a complete Rust security review. |
+
+These are source inspections, not package integrity, license, runtime permission
+enforcement, or intranet model validation. No representative task was run for
+any candidate in a disconnected Pie environment: the expert mechanism is
+deferred as explained above. Intranet model selection, private-tool isolation,
+and actual task results remain unverified for all three. Before reversing any
+individual deferral, satisfy the expert coexistence gate above, inspect and
+pin the actual package and its permissions, and run that candidate's relevant
+task on the disconnected target using an approved intranet model. Verify denied
+as well as granted private capabilities and record the package hash, model,
+environment, network evidence and observable results. In particular, establish
+whether Chinese writing is supported rather than inferring it from the suite's
+name. Until then these records do not satisfy the offline task acceptance.
+
 ## E2E-custom-mode-legacy-goal-upgrade: Retire the old turn snapshot writer
 
 - **Preconditions**: Isolated schema-31 and schema-32 fixtures retain the
