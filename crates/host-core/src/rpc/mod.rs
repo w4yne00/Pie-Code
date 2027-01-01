@@ -43,6 +43,9 @@ mod project_removal_tests;
 mod review_rpc_tests;
 #[cfg(test)]
 mod scratch_tests;
+mod shared_roots;
+#[cfg(test)]
+mod shared_roots_tests;
 #[cfg(test)]
 mod visualization_tests;
 
@@ -1430,78 +1433,7 @@ fn resolve_tool_workspace(
     state: &AppState,
     session_id: &str,
 ) -> Result<Option<String>, JsonRpcError> {
-    match sessions::session_summary(&state.db, session_id) {
-        Ok(Some(summary)) => {
-            // An isolated session's root is its worktree and never falls back
-            // to the main checkout (ADR 0329).
-            match crate::session_worktrees::lifecycle::tool_root(&state.db, session_id) {
-                Ok(Some(root)) => return Ok(Some(root.to_string_lossy().into_owned())),
-                Ok(None) => {}
-                Err(error) => return Err(worktree_rpc::to_rpc(error)),
-            }
-            if let Some(project_path) = summary.project_path {
-                return Ok(Some(project_path));
-            }
-            let scratch = scratch::session_dir(&state.data_dir, session_id)
-                .ok_or_else(|| rpc_err(1000, "temporary session has an invalid id", "INTERNAL"))?;
-            std::fs::create_dir_all(&scratch)
-                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
-            Ok(Some(scratch.to_string_lossy().into_owned()))
-        }
-        // A tool request must name a persisted session: an unknown id never
-        // inherits the mutable global workspace.
-        Ok(None) => Err(rpc_err(1007, "session not found", "SESSION_NOT_FOUND")),
-        Err(error) => Err(rpc_err(1000, error.to_string(), "INTERNAL")),
-    }
-}
-
-/// Select a registered logical-project root for an absolute tool path.
-///
-/// The active workspace remains the session's primary root by default. A path
-/// inside another root of the same host-owned project group may use that root
-/// as its containment base; arbitrary external paths still follow the normal
-/// permission flow and never become group roots implicitly.
-fn resolve_tool_workspace_for_call(
-    state: &AppState,
-    session_id: &str,
-    args: &Value,
-) -> Result<Option<String>, JsonRpcError> {
-    let primary = resolve_tool_workspace(state, session_id)?;
-    let Some(primary_path) = primary.as_deref() else {
-        return Ok(primary);
-    };
-    if primary_path.starts_with(crate::db::REMOTE_PROJECT_PREFIX) {
-        let remote = state
-            .db
-            .remote_workspace_for_path(primary_path)
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?
-            .ok_or_else(|| rpc_err(1002, "remote workspace binding missing", "INVALID_PARAMS"))?;
-        return Ok(Some(remote.path));
-    }
-    let Some(raw_path) = args.get("path").and_then(Value::as_str) else {
-        return Ok(primary);
-    };
-    if !Path::new(raw_path).is_absolute() {
-        return Ok(primary);
-    }
-    let group = state
-        .db
-        .project_group_for_path(primary_path)
-        .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
-    // Resolve the spelling before containment. macOS can expose the same
-    // directory as `/var` and `/private/var`, while the database stores the
-    // canonical spelling. Non-existent leaves are still supported by the
-    // workspace resolver's existing-ancestor behavior.
-    let comparable_path = workspace::resolve_external_path(Path::new(primary_path), raw_path)
-        .unwrap_or_else(|_| PathBuf::from(raw_path));
-    if let Some(group) = group {
-        if let Some(root) = group.roots.iter().find(|root| {
-            workspace::lexically_inside(Path::new(&root.path), &comparable_path.to_string_lossy())
-        }) {
-            return Ok(Some(root.path.clone()));
-        }
-    }
-    Ok(primary)
+    shared_roots::session_root(state, session_id).map(|(root, _)| Some(root))
 }
 
 /// Read/search tools are low risk inside their normal roots, but an explicit
@@ -1515,10 +1447,7 @@ fn requires_external_path_permission(
     tool_name: &str,
     args: &Value,
 ) -> bool {
-    if !matches!(tool_name, "Read" | "Glob" | "Grep" | "Write" | "Edit") {
-        return false;
-    }
-    let Some(path) = args.get("path").and_then(Value::as_str) else {
+    let Some(path) = shared_roots::tool_path(tool_name, args) else {
         return false;
     };
     if let Some(root) = roots.lexical_root(path) {
@@ -2193,6 +2122,15 @@ pub(crate) async fn handle_request(
                 .map(str::to_string)
                 .collect::<Vec<_>>();
             let primary = params.get("primary").and_then(Value::as_str);
+            let shared_roots = params
+                .get("sharedRoots")
+                .map(|roots| {
+                    serde_json::from_value::<
+                            Vec<crate::db::shared_project_roots::SharedProjectRoot>,
+                        >(roots.clone())
+                        .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))
+                })
+                .transpose()?;
             let protected_paths = params
                 .get("protectedPaths")
                 .and_then(Value::as_array)
@@ -2203,12 +2141,15 @@ pub(crate) async fn handle_request(
             let mut st = state.lock().await;
             let updated = st
                 .db
-                .update_project_group(
+                .update_project_group_with_sharing(
                     group_id,
                     name,
                     &folders,
                     primary,
-                    &protected_paths,
+                    crate::db::ProjectFolderPolicy {
+                        protected_paths: &protected_paths,
+                        shared_roots: shared_roots.as_deref(),
+                    },
                     |from, to| {
                         let has_override = |path| {
                             st.mcp_servers.has_project_override(path)
@@ -2386,6 +2327,9 @@ pub(crate) async fn handle_request(
                 .stored_project_path(path)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                 .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+            st.db
+                .check_exclusive_project_path(&path)
+                .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
             let impact = crate::session_artifacts::storage::project_impact(&st, &path)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             if method == "projects.removalImpact" {
@@ -2500,6 +2444,11 @@ pub(crate) async fn handle_request(
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
             let mut st = state.lock().await;
+            if let Some(canonical) = crate::db::canonical_project_path(path) {
+                st.db
+                    .check_exclusive_project_path(&canonical)
+                    .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
+            }
             st.hashline.drop_all();
             let ws = if path.starts_with(crate::db::REMOTE_PROJECT_PREFIX) {
                 let group = st
@@ -4431,7 +4380,7 @@ pub(crate) async fn handle_request(
             let outcome: Result<Value, JsonRpcError> = async {
                 let (
                     auto_decision,
-                    workspace_path,
+                    workspace,
                     scratch_path,
                     external_path_permission,
                     pending_rx,
@@ -4480,16 +4429,13 @@ pub(crate) async fn handle_request(
                     // isolated when the renderer switches between project tabs.
                     // The session's project remains the containment root for all
                     // known sessions.
-                    let ws = match crate::session_worktrees::delegate::tool_root(
-                        &st.db,
+                    let ws = shared_roots::resolve_workspace(
+                        &st,
                         &p.session_id,
                         p.delegation_id.as_deref(),
-                    )
-                    .map_err(worktree_rpc::to_rpc)?
-                    {
-                        Some(root) => Some(root.to_string_lossy().into_owned()),
-                        None => resolve_tool_workspace_for_call(&st, &p.session_id, &p.args)?,
-                    };
+                        &p.tool_name,
+                        &p.args,
+                    )?;
                     let scratch = scratch::session_dir(&st.data_dir, &p.session_id);
                     let contained_roots = if workspace_only {
                         ContainedRoots::new()
@@ -4502,13 +4448,13 @@ pub(crate) async fn handle_request(
                     };
                     let external_path_permission = if remote_workspace.is_some() {
                         remote_tools::requires_external_permission(
-                            ws.as_deref(),
+                            Some(ws.root.as_str()),
                             &p.tool_name,
                             &p.args,
                         )
                     } else {
                         requires_external_path_permission(
-                            ws.as_deref(),
+                            Some(ws.root.as_str()),
                             &contained_roots,
                             &p.tool_name,
                             &p.args,
@@ -4516,8 +4462,7 @@ pub(crate) async fn handle_request(
                     };
                     if workspace_only
                         && (remote_workspace.is_some()
-                            || ws.is_none()
-                            || ws.as_deref().map(Path::new) == scratch.as_deref()
+                            || Some(Path::new(&ws.root)) == scratch.as_deref()
                             || external_path_permission)
                     {
                         return Err(rpc_err(
@@ -4762,7 +4707,7 @@ pub(crate) async fn handle_request(
                     let own = if remote_workspace.is_none()
                         && crate::file_resources::is_file_tool(&p.tool_name)
                     {
-                        file_batches::verify_root(&st, &p, workspace_path.as_deref())?
+                        file_batches::verify_root(&st, &p, &workspace)?
                     } else {
                         matches!(
                             crate::session_worktrees::delegate::tool_root(
@@ -4778,7 +4723,7 @@ pub(crate) async fn handle_request(
                 let file_resources = if remote_workspace.is_none()
                     && crate::file_resources::is_file_tool(&p.tool_name)
                 {
-                    let root = workspace_path.clone().map(PathBuf::from);
+                    let root = PathBuf::from(&workspace.root);
                     let roots = {
                         let st = state.lock().await;
                         local_contained_roots(&st.data_dir, &p.session_id, false)
@@ -4788,7 +4733,7 @@ pub(crate) async fn handle_request(
                     Some(
                         tokio::task::spawn_blocking(move || {
                             crate::file_resources::FileResources::resolve(
-                                root.as_deref(),
+                                Some(&root),
                                 &roots,
                                 &name,
                                 &args,
@@ -4848,17 +4793,13 @@ pub(crate) async fn handle_request(
                     }
                 };
 
-                let ws_path = workspace_path.map(PathBuf::from);
+                let ws_path = Some(PathBuf::from(&workspace.root));
                 tracing::debug!(tool = %p.tool_name, admission_wait_ms = tool_permit.wait_ms,
                     initial_wait_reason = tool_permit.initial_wait_reason, "tool admitted");
                 if let Some(resources) = &file_resources {
                     let roots = {
                         let st = state.lock().await;
-                        file_batches::verify_root(
-                            &st,
-                            &p,
-                            ws_path.as_deref().and_then(Path::to_str),
-                        )?;
+                        file_batches::verify_root(&st, &p, &workspace)?;
                         local_contained_roots(&st.data_dir, &p.session_id, false)
                     };
                     resources
@@ -5052,8 +4993,13 @@ pub(crate) async fn handle_request(
                                 .as_deref()
                                 .filter(|_| !workspace_only),
                         },
-                        Some(tool_permit.clone()),
-                        file_resources.clone(),
+                        file_resources
+                            .clone()
+                            .map(|resources| tools::FileToolAdmission {
+                                _permit: tool_permit.clone(),
+                                resources,
+                                edit_move: workspace.edit_move,
+                            }),
                     );
                     if matches!(p.tool_name.as_str(), "Read" | "Glob" | "Grep") {
                         let mut read_cancellation = cancellation_receiver.clone();
@@ -5244,17 +5190,14 @@ pub(crate) async fn handle_request(
                 .unwrap_or_else(|| "ask".into());
             let effective_pm = authorization.cap_permission_mode(effective_pm);
             let args = params.get("args").cloned().unwrap_or_else(|| json!({}));
-            let workspace_path = resolve_tool_workspace_for_call(&st, session_id, &args)?;
+            let ws = shared_roots::resolve_workspace(&st, session_id, None, tool_name, &args)?;
+            let workspace_path = Some(ws.root.as_str());
             let external_path_permission =
                 if remote_tools::session_remote_workspace(&st, session_id)?.is_some() {
-                    remote_tools::requires_external_permission(
-                        workspace_path.as_deref(),
-                        tool_name,
-                        &args,
-                    )
+                    remote_tools::requires_external_permission(workspace_path, tool_name, &args)
                 } else {
                     requires_external_path_permission(
-                        workspace_path.as_deref(),
+                        workspace_path,
                         &local_contained_roots(&st.data_dir, session_id, false),
                         tool_name,
                         &args,
@@ -6064,8 +6007,8 @@ mod tests {
     use super::{
         capability_err, handle_request, parse_capability_query, parse_capability_target,
         peek_jsonrpc_id, provider_rpc_err, request_budget_ms, resolve_plan_workspace,
-        resolve_tool_workspace, resolve_tool_workspace_for_call, response_for, rpc_err, scope_err,
-        skill_err, with_request_budget, JsonRpcError, RPC_REQUEST_BUDGET_MS,
+        resolve_tool_workspace, response_for, rpc_err, scope_err, shared_roots, skill_err,
+        with_request_budget, JsonRpcError, RPC_REQUEST_BUDGET_MS,
     };
     use crate::agent_capabilities::CapabilityLevel;
     use crate::plans::{PlanResolveParams, PlanSubmitParams};
@@ -8503,10 +8446,15 @@ mod tests {
         .unwrap();
 
         let member_file = member.join("README.md");
-        let resolved =
-            resolve_tool_workspace_for_call(&state, &session.id, &json!({ "path": member_file }))
-                .unwrap()
-                .unwrap();
+        let resolved = shared_roots::resolve_workspace(
+            &state,
+            &session.id,
+            None,
+            "Read",
+            &json!({ "path": member_file }),
+        )
+        .unwrap()
+        .root;
         assert_eq!(
             crate::workspace::simple_canonicalize(Path::new(&resolved)).unwrap(),
             crate::workspace::simple_canonicalize(&member).unwrap()
@@ -8522,10 +8470,15 @@ mod tests {
         );
 
         let outside = data_dir.path().join("outside").join("file.txt");
-        let fallback =
-            resolve_tool_workspace_for_call(&state, &session.id, &json!({ "path": outside }))
-                .unwrap()
-                .unwrap();
+        let fallback = shared_roots::resolve_workspace(
+            &state,
+            &session.id,
+            None,
+            "Read",
+            &json!({ "path": outside }),
+        )
+        .unwrap()
+        .root;
         assert_eq!(
             crate::workspace::simple_canonicalize(Path::new(&fallback)).unwrap(),
             crate::workspace::simple_canonicalize(&primary).unwrap()

@@ -12,6 +12,7 @@ export const frEntries: ChangelogEntry[] = [
       "Consultez l’espace utilisé avant d’effacer l’historique. Les originaux et les copies exportées sont conservés.",
       "Les messages en file d’attente survivent au changement de session et aux redémarrages, et Envoyer maintenant conserve la ligne jusqu’à l’enregistrement sûr de la réponse ; l’envoi immédiat et les versions de réponse sont préservés.",
       "Les résultats d’arrière-plan restent dans leur session après une interruption du runtime et n’apparaissent qu’une fois. Une sortie normale est indiquée comme une sortie, pas comme un échec.",
+      "Partagez un dossier entre plusieurs projets et gérez séparément l’accès de chaque agent.",
     ],
   },
   {

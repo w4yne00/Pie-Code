@@ -271,7 +271,9 @@ type ToolBudgetHealth = {
   live turn never loses the transcript it is writing and a rejected delete
   leaves the project group unchanged. A stored path takes precedence over a
   retargeted symlink. Group membership, scheduled pauses, session rows, memory
-  and project deletion commit together before any transcript cleanup.
+  and project deletion commit together before any transcript cleanup. Removing
+  the primary clears the shared registrations of the removed owner. Other
+  groups' registrations remain intact. A shared path is not a removal target.
 - `project.memory.get({ path })` — returns the durable memory for the canonical
   project path, or an empty record when no memory has been saved
 - `project.memory.set({ path, entries })` — normalizes and stores visual memory
@@ -289,13 +291,21 @@ type ToolBudgetHealth = {
   without changing the active workspace. A non-legacy root cannot belong to a
   second group.
 - `project.group.rename({ groupId, name })` — persists the group display name.
-- `project.group.update({ groupId, name, folders, primary?, protectedPaths? })` — edits the group
+- `project.group.update({ groupId, name, folders, primary?, protectedPaths?, sharedRoots? })` — edits the group
   name and ordered roots. The stored primary root must remain first; naming a
   `primary` promotes that selected root and reorders the roots around it, while
   omitting it keeps the stored primary and refuses dropping it. Duplicate roots
   are removed, a `primary` outside `folders` is rejected, and roots owned by
   another non-legacy group are rejected. Removed roots without chats are
   suppressed; removed roots with chats remain standalone projects.
+  `sharedRoots`, when present, replaces the local group's shared registrations
+  with `{ path, granted }` rows. An omitted field preserves existing grants.
+  Shared paths must be distinct from all exclusive roots. Different shared
+  paths cannot overlap; identical paths may be registered in different groups.
+  Shared paths cannot overlap application-managed session storage. Saving a
+  legacy project's first shared registration preserves its existing group ID.
+  Explicit `granted: false` revokes this group's access without forgetting the
+  registration. A group update does not grant access in another group.
   An edit replacing the only local root with one other root relocates its
   project only if the old path is missing. Successful updates return
   `{ group, relocatedFrom?, sidebarRelocations? }`; `relocatedFrom` is the old
@@ -327,7 +337,8 @@ type ToolBudgetHealth = {
   Legacy groups return no group context so the path-scoped compatibility APIs
   remain authoritative. Builtin tools default to the primary root; absolute
   paths under registered additional roots use the same canonical containment
-  resolver and never become arbitrary external access.
+  resolver and never become arbitrary external access. Context includes only
+  shared roots granted to this group. Shared roots do not select a group by path.
 
 ### Secrets
 - `secrets.set`

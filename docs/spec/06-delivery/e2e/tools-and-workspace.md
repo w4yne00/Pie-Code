@@ -5,51 +5,40 @@
 
 ## E2E-PIE-shared-secondary-roots: Pie #143 qualification
 
-**0.25.2 decision: defer shared secondary roots.** The following assessment
-uses Pie main `a706827ea` and does not qualify the feature for release. The
-current Host rejects a canonical folder already owned by another persisted,
-non-legacy group both when creating and editing groups (`crates/host-core/src/db/project_groups.rs`).
-This applies to secondary roots as well as primary roots. The single-owner
-lookup and session-rooted tool resolution cannot represent two independent
-project memberships for the same secondary root. Registered roots within a
-group are used as tool containment bases, rather than being separately granted
-per project. Relaxing the duplicate check alone would therefore not establish
-independent authorization or safe removal.
+Pie implements project-specific shared folder grants following the
+[shared folder ADR](../../../adr/project-shared-folder-grants.md). The Host
+regression suite (`cargo test -p host-core --locked shared_roots`) covers two
+projects, a third project without a grant, primary-root conflicts, read and
+write before and after revocation, a partial profile copy and retry, and
+project removal, Edit moves, and rejection of managed session folders.
+`node --test apps/desktop/test/project-edit.test.mjs` checks that the registered
+Main IPC handler forwards grant, revoke, omission, and clearing to the Host.
+`pnpm test:e2e:project-edit` covers adding a shared folder,
+grants starting off, saving access, and reopening and revoking access.
 
-The existing `project_group_roundtrips_roots_and_shared_context` test verifies
-that creating a second group with the first group's primary root is rejected.
-It does not exercise two projects sharing a secondary root.
-`projects_remove_ignores_only_tombstoned_turns_and_preserves_sibling` covers
-separate roots in one group and checks their files and the surviving session;
-it does not establish shared-root authorization. Data relocation tests cover
-individual project capability settings and plugin activation scope; they do
-not prove independent shared-root grants. These are narrower baseline checks,
-not evidence that the requested shared-root scenarios passed.
-
-No two-project shared-root revocation, storage relocation, project removal or
-installed Kylin acceptance was run: the required shared membership is rejected
-at admission. The impact on shared files, both projects' grants and session
-ownership across those operations remains unverified. No release claim should
-be made from the existing separate-root checks.
-
-- **Preconditions**: An explicit project-identity and per-project root
-  authorization model has passed migration and security review. Use an isolated
-  profile and the target offline ARM64 build, with synthetic files and sessions.
+- **Preconditions**: Use an isolated profile and the target offline ARM64
+  build with synthetic files and sessions.
 - **Steps and expected results**:
 
-1. Create projects A and B with distinct primary roots and one shared secondary
-   root. Record their project and session IDs. Try to register each primary
+1. Create projects A and B with distinct primary roots. In Edit project, add
+   the same separate folder to Shared folders for each project and save. Record
+   their project and session IDs. Try to register each primary
    root with the other project as a primary and as a secondary root. All
    attempts must fail. Place a fixture file in each root and save a copy of the
    shared original outside both projects and the profile. Record the SHA-256
    hashes of the originals and the copy. Use separate files in the shared root
    for write probes.
+   Verify that a folder under application-managed session storage cannot be
+   registered. Saving the first shared folder on a legacy project preserves its
+   group and session IDs.
 2. With neither project granted access, verify that reads and writes from
    both sessions are denied and denied writes leave the files unchanged. Grant
    access to A only. Verify A can read and write while B is still denied. Grant
    access to B and confirm both sessions can read and write. Revoke A and
    verify A is denied while B still has access, including after restart and
    when switching tabs.
+   Verify an Edit move into the shared folder is denied for A and leaves both
+   operands unchanged. B can move its own fixture file into the shared folder.
 3. Relocate application storage and restart. Verify Settings shows the new
    storage location, A is still denied, and B can still read and write. Verify
    both sessions retain their project ownership and the fixture hashes match.
@@ -80,7 +69,7 @@ be made from the existing separate-root checks.
   [Data storage](../../03-runtime/04-data-storage.md), and Pie release issue #118.
 - **Acceptance criterion**: C, E, F, Security and Quality.
 - **Milestone**: M6+ (Pie 0.25.2 conditional qualification).
-- **Status**: Draft; deferred, not run.
+- **Status**: Partially automated; installed Kylin qualification pending.
 
 ## E2E-PIE-session-deliveries
 

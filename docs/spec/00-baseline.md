@@ -1,5 +1,8 @@
 # PI-Desktop Baseline Freeze
 
+> [Project shared folder grants](../adr/project-shared-folder-grants.md) keep
+> Pie project roots exclusive and authorize access to shared folders per project.
+
 > [Session-owned Plan approval permissions](../adr/plan-approval-session-permission.md)
 > makes the Plan/legacy Goal approval default follow the owning Session's effective
 > permission. Device-wide approval history no longer overrides that Session.

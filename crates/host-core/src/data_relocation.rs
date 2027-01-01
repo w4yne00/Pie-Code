@@ -4,6 +4,7 @@
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OpenFlags};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Component, Path, PathBuf};
@@ -507,6 +508,59 @@ fn column_exists(connection: &Connection, table: &str, column: &str) -> Result<b
     Ok(false)
 }
 
+fn relocate_shared_folders(
+    roots: &Roots,
+    value: &mut Value,
+    projects: &[(String, String)],
+    seen: &mut BTreeMap<String, String>,
+) -> Result<bool> {
+    use crate::db::{
+        canonical_project_path, normalize_project_path,
+        shared_project_roots::{check_shareable_project_folder, paths_overlap, SharedProjectRoot},
+    };
+    let mut changed = false;
+    if let Some(shared) = value
+        .as_object_mut()
+        .and_then(|record| record.remove("sharedRoots"))
+    {
+        let mut entries: Vec<SharedProjectRoot> = serde_json::from_value(shared)?;
+        for entry in &mut entries {
+            let source = entry.path.clone();
+            if let Some(mapped) = roots.remap(&source) {
+                let mapped = Path::new(&mapped);
+                let expected = roots
+                    .canonical_destination
+                    .join(mapped.strip_prefix(&roots.destination)?);
+                let expected = normalize_project_path(&expected.to_string_lossy())
+                    .context("normalize relocated shared folder")?;
+                if (Path::new(&source).is_dir() && !regular_directory(mapped)?)
+                    || canonical_project_path(&mapped.to_string_lossy()).as_deref()
+                        != Some(&expected)
+                {
+                    bail!("relocation cannot verify the copied shared folder");
+                }
+                changed |= entry.path != expected;
+                entry.path = expected;
+            }
+            check_shareable_project_folder(&roots.canonical_destination, Path::new(&entry.path))?;
+            if projects
+                .iter()
+                .any(|(_, project)| paths_overlap(Path::new(project), Path::new(&entry.path)))
+                || seen.iter().any(|(other, original)| {
+                    original != &source && paths_overlap(Path::new(other), Path::new(&entry.path))
+                })
+            {
+                bail!("relocation would change shared folder access");
+            }
+            seen.insert(entry.path.clone(), source);
+        }
+        changed |= roots.structured(value);
+        value["sharedRoots"] = serde_json::to_value(entries)?;
+        return Ok(changed);
+    }
+    Ok(roots.structured(value))
+}
+
 fn relocate_database(roots: &Roots) -> Result<Vec<(String, String)>> {
     let mut projects = Vec::new();
     let path = roots.destination.join("pi.sqlite");
@@ -581,6 +635,7 @@ fn relocate_database(roots: &Roots) -> Result<Vec<(String, String)>> {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             rows
         };
+        let mut shared_folders = BTreeMap::new();
         for (namespace, key, text) in rows {
             let next_key = if matches!(namespace.as_str(), "projectMemory" | "projectInstructions")
             {
@@ -595,7 +650,9 @@ fn relocate_database(roots: &Roots) -> Result<Vec<(String, String)>> {
                 serde_json::from_str(&text).context("parse relocation settings metadata")?;
             let changed = if namespace == "app" && key == "currentProjectId" {
                 roots.string(&mut value)
-            } else if matches!(namespace.as_str(), "app" | "ui" | "projectGroups") {
+            } else if namespace == "projectGroups" {
+                relocate_shared_folders(roots, &mut value, &projects, &mut shared_folders)?
+            } else if matches!(namespace.as_str(), "app" | "ui") {
                 roots.structured(&mut value)
             } else {
                 false

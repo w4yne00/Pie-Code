@@ -26,6 +26,7 @@ git history.
 
 | ID | Title | Status |
 |---|---|---|
+| project-shared-folder-grants | [Project-scoped grants for shared secondary folders](project-shared-folder-grants.md) | Implemented candidate |
 | opt-in-bounded-delegation | [Opt-in bounded delegation](opt-in-bounded-delegation.md) | Accepted |
 | per-model-context-budgets | [Per-model context budgets](per-model-context-budgets.md) | Accepted |
 | desktop-request-boundary-model-switching | [Desktop model selection at request boundaries](desktop-request-boundary-model-switching.md) | Accepted |

@@ -60,6 +60,7 @@ ipcMain.handle('pi-desktop/project-group/update',(_event,input)=>{
  const primary=requested==='/fixture/alias/replacement'?'/fixture/replacement':requested;
  const ordered=[primary,...input.folders.filter(p=>p!==requested)];
  group={...group,name:input.name,primaryPath:primary,
+  sharedRoots:input.sharedRoots??group.sharedRoots,
   roots:ordered.map((p,i)=>({path:p,name:path.basename(p),position:i}))};
  return {ok:true,data:{group,...(${relocation}?{
   relocatedFrom:previous,sidebarRelocations:[

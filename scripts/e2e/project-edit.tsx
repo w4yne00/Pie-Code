@@ -76,14 +76,14 @@ function inputName(value: string) {
   return input;
 }
 
-async function openEditor() {
+async function openEditor(name = "Website") {
   (await until(() => [...document.querySelectorAll<HTMLButtonElement>(".projects-row")]
-    .find((row) => row.textContent?.includes("Website")) ?? null, "project row")).click();
-  await click("Open actions for Website");
+    .find((row) => row.textContent?.includes(name)) ?? null, "project row")).click();
+  await click(`Open actions for ${name}`);
   (await until(() => document.querySelector<HTMLButtonElement>('[data-action="edit-project"]'), "edit action")).click();
   await until(() => {
     const input = document.querySelector<HTMLInputElement>("#project-edit-name");
-    return input && !input.disabled && input.value === "Website" ? input : null;
+    return input && !input.disabled && input.value === name ? input : null;
   }, "loaded editor");
 }
 
@@ -150,6 +150,10 @@ globalThis.projectEditProbe = async () => {
   if (!preserved || !foldersPreserved || !primaryPreserved || !promoted) {
     return { ok: false, name: input.value, preserved, foldersPreserved, primaryPreserved, promoted };
   }
+  await click("Add shared folder");
+  const access = await until(() => document.querySelector<HTMLInputElement>('[aria-label="Allow access: replacement"]'), "shared folder access");
+  if (access.checked) return { ok: false, grantedByDefault: true };
+  access.click();
   await click("Save changes");
   await until(() => !document.querySelector("#project-edit-name"), "saved editor closed");
   await until(() => document.body.textContent?.includes("Website redesign"), "updated project visible");
@@ -158,6 +162,16 @@ globalThis.projectEditProbe = async () => {
     groups[0]?.primaryPath === "/fixture/assets" &&
     groups[0]?.roots.length === 2 &&
     groups[0]?.roots[0]?.path === "/fixture/assets" &&
-    groups[0]?.roots[1]?.path === "/fixture/website";
-  return { ok: saved, preserved, foldersPreserved, primaryPreserved, promoted, saved };
+    groups[0]?.roots[1]?.path === "/fixture/website" &&
+    groups[0]?.sharedRoots?.[0]?.path === "/fixture/alias/replacement" &&
+    groups[0]?.sharedRoots?.[0]?.granted === true;
+  await openEditor("Website redesign");
+  const savedAccess = await until(() => document.querySelector<HTMLInputElement>('[aria-label="Allow access: replacement"]'), "saved access");
+  if (!savedAccess.checked) return { ok: false, saved, grantDidNotReload: true };
+  savedAccess.click();
+  await click("Save changes");
+  await until(() => !document.querySelector("#project-edit-name"), "revocation saved");
+  const reopened = await api.listProjectGroups();
+  const revoked = reopened.groups[0]?.sharedRoots?.[0]?.granted === false;
+  return { ok: saved && revoked, preserved, foldersPreserved, primaryPreserved, promoted, saved, revoked };
 };

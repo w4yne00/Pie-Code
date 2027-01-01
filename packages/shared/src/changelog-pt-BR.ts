@@ -12,6 +12,7 @@ export const ptBREntries: ChangelogEntry[] = [
       "Confira o espaço usado antes de limpar o histórico. Os originais e as cópias exportadas serão mantidos.",
       "As mensagens na fila sobrevivem à troca de sessão e a reinícios, e Enviar agora mantém a linha até que a resposta seja salva com segurança; o envio imediato e as versões de resposta são preservados.",
       "Resultados em segundo plano permanecem na sessão após uma interrupção do runtime e aparecem uma única vez. Uma saída limpa é uma saída, não uma falha.",
+      "Compartilhe uma pasta entre projetos e controle separadamente o acesso do agente de cada projeto.",
     ],
   },
   {

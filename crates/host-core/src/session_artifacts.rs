@@ -133,14 +133,16 @@ impl Outcome {
     }
 }
 
+pub(crate) fn base_dir(data: &Path) -> PathBuf {
+    data.join("session-artifacts")
+}
+
 fn session_root(data: &Path, session_id: &str) -> Result<PathBuf> {
     ensure!(
         scratch::safe_session_id(session_id),
         "invalid session identity"
     );
-    Ok(simple_canonicalize(data)?
-        .join("session-artifacts")
-        .join(session_id))
+    Ok(base_dir(&simple_canonicalize(data)?).join(session_id))
 }
 
 pub(crate) fn visible_owner(
@@ -446,7 +448,7 @@ pub(crate) fn remove_session(data: &Path, session_id: &str) {
 }
 
 pub(crate) fn sweep(db: &Database, live: &HashSet<String>) {
-    let base = db.data_dir().join("session-artifacts");
+    let base = base_dir(db.data_dir());
     if !base
         .symlink_metadata()
         .is_ok_and(|metadata| metadata.is_dir())
