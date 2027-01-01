@@ -10,6 +10,7 @@ import { checkBuiltinExclusions } from "./check-builtin-exclusions.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const lock = join(root, "docs/project/kylin-0.25.2.lock.json");
+const desktopVersion = JSON.parse(readFileSync(join(root, "apps/desktop/package.json"), "utf8")).version;
 
 function digest(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -55,7 +56,7 @@ function buildInputs() {
     "apps/desktop/resources/skills", "apps/desktop/resources/gen-ui",
   ];
   return {
-    version: JSON.parse(readFileSync(join(root, "apps/desktop/package.json"), "utf8")).version,
+    version: desktopVersion,
     inputs: Object.fromEntries(paths.map(name => {
       const path = join(root, name);
       return [name, lstatSync(path).isDirectory() ? tree(path) : digest(path)];
@@ -69,10 +70,19 @@ function compare(expected, actual) {
   }
 }
 
-export function checkKylinPlugins(plugins) {
+export function checkKylinPlugins(plugins, version = desktopVersion) {
   checkBuiltinExclusions(plugins, true);
   const expected = JSON.parse(readFileSync(lock, "utf8"));
-  compare(expected.plugins, inventory(plugins));
+  if (version === expected.version) compare(expected.plugins, inventory(plugins));
+}
+
+export function checkKylinInputs(resources, version = desktopVersion) {
+  if (version !== "0.25.2") return;
+  const receipt = readFileSync(join(root, "docs/project/kylin-0.25.2.resources.sha256"), "utf8");
+  for (const line of receipt.trim().split("\n")) {
+    const [expected, name] = line.split("  ");
+    if (digest(join(resources, name)) !== expected) throw new Error(`Kylin freeze mismatch: ${name}`);
+  }
 }
 
 function rehearse() {

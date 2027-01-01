@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkKylinPlugins } from "../../../scripts/kylin-freeze.mjs";
+import { checkKylinInputs, checkKylinPlugins } from "../../../scripts/kylin-freeze.mjs";
 import { bundleScratchCalc } from "../../../scripts/bundle-scratch-calc.mjs";
 
 const command = fileURLToPath(new URL("../../../scripts/kylin-freeze.mjs", import.meta.url));
@@ -38,16 +38,39 @@ test("Office inspection requires the calculator", t => {
   assert.throws(() => checkKylinPlugins(stage(t).dir), /pi.scratch-calc/);
 });
 
-test("inspection rejects added and silently modified packaged inputs", {
-  skip: !archive && "requires the reviewed 0.3.4 archive",
-}, t => {
+function stageOfficePlugins(t) {
   const { appOutDir, dir } = stage(t);
   bundleScratchCalc({ electronPlatformName: "linux", arch: 3, targets: [{ name: "deb" }], appOutDir },
     { PI_CODE_OFFICE_RUNTIME_DIR: "/fixture", PIE_SCRATCH_CALC_ARCHIVE: archive });
+  return dir;
+}
+
+test("inspection rejects added and silently modified packaged inputs", {
+  skip: !archive && "requires the reviewed 0.3.4 archive",
+}, t => {
+  const dir = stageOfficePlugins(t);
   checkKylinPlugins(dir);
   mkdirSync(join(dir, "pi.expert-cn-studio"));
   assert.throws(() => checkKylinPlugins(dir), /pi.expert-cn-studio/);
   rmSync(join(dir, "pi.expert-cn-studio"), { recursive: true });
   appendFileSync(join(dir, "pi.browser/main.js"), "// altered");
   assert.throws(() => checkKylinPlugins(dir), /pi.browser/);
+});
+
+test("other Office versions retain their own packaging policy", {
+  skip: !archive && "requires the reviewed 0.3.4 archive",
+}, t => {
+  const dir = stageOfficePlugins(t);
+  appendFileSync(join(dir, "pi.browser/main.js"), "// next version");
+  checkKylinPlugins(dir, "0.25.3");
+  assert.throws(() => checkKylinPlugins(dir, "0.25.2"), /pi.browser/);
+});
+
+test("inspection rejects a substituted dated release catalog", t => {
+  const dir = join(stage(t).appOutDir, "resources");
+  mkdirSync(join(dir, "models.dev"));
+  appendFileSync(join(dir, "models.dev/api.json"), JSON.stringify({
+    fetchedAt: "2026-12-24T00:00:00Z", catalog: { local: { models: { m: { id: "m" } } } },
+  }));
+  assert.throws(() => checkKylinInputs(dir, "0.25.2"), /models.dev\/api.json/);
 });
