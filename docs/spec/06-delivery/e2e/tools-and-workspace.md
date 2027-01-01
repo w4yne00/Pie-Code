@@ -41,9 +41,11 @@ be made from the existing separate-root checks.
    Independently grant the shared root to each and verify reads and writes from
    each project's sessions. Revoke A, prove A is denied, and prove B still
    operates; verify denial and isolation after restart and when switching tabs.
-   Grant A access again and verify both A and B can operate before relocation.
-2. Relocate application storage and restart. Check file bytes, both grants and
-   denials, and both sessions' project ownership before and after relocation.
+   Relocate application storage and restart; verify A remains denied, B
+   remains allowed, and both sessions and file bytes remain intact. Grant A
+   access again and verify both A and B can operate.
+2. Relocate application storage again and restart. Check file bytes, both grants
+   and both sessions' project ownership before and after relocation.
    Remove A and verify its intended session and grant cleanup, while B's
    session, authorization and access remain intact. Verify both primary roots,
    the shared originals and independently saved copies remain on disk.
