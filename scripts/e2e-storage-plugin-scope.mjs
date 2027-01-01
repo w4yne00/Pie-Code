@@ -1,7 +1,7 @@
 /** Offline copy, real Host registry and a Node child behind the plugin tool dispatcher. */
 import assert from "node:assert/strict";
 import { execFileSync, fork } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { isActiveInProject } from "../packages/shared/src/activation.ts";
 
-const root = await mkdtemp(join(tmpdir(), "activation-"));
+const root = await mkdtemp(join(await realpath(tmpdir()), "activation-"));
 process.env.PI_DESKTOP_DATA_DIR = join(root, "runtime");
 const main = resolve("apps/desktop/electron/main");
 register(pathToFileURL(resolve("apps/desktop/test/helpers/ts-import-hooks.mjs")));

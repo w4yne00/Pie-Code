@@ -1,4 +1,4 @@
 import type { ClientIdentity } from "@earendil-works/pi-ai";
 
-/** Preserve pi-ai's detailed User-Agent without opting requests into pi attribution headers. */
-export const DESKTOP_AGENT_IDENTITY: ClientIdentity = { attribution: null };
+/** Preserve pi-ai's detailed User-Agent without the default first-party client suffix or attribution. */
+export const DESKTOP_AGENT_IDENTITY: ClientIdentity = { attribution: null, client: "" };
