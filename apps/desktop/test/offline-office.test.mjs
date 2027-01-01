@@ -344,6 +344,13 @@ test("PDF acceptance requires both recipes in the loaded Skill", () => {
   assert.throws(() => verifyPdfSkillRecipes(pdfRecipes.replace("writer.add_page(page)", "pass")), /ordered merge recipe/);
 });
 
+test("PDF acceptance recognizes recipes that import pypdf constructors directly", () => {
+  const directImports = pdfRecipes.replaceAll("import pypdf", "from pypdf import PdfWriter, PdfReader")
+    .replaceAll("pypdf.", "");
+  verifyPdfSkillRecipes(directImports);
+  assert.throws(() => verifyPdfSkillRecipes(directImports.replaceAll("from pypdf import", "from other import")), /text extraction recipe/);
+});
+
 test("Office afterPack replays the offline kit and refuses unreviewed plugin bytes", {
   skip: !process.env.PIE_SCRATCH_CALC_ARCHIVE && "requires the reviewed 0.3.4 archive",
 }, async () => {
