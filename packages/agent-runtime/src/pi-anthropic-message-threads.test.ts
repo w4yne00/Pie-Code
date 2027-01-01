@@ -206,7 +206,7 @@ it("omits Pi attribution on main and delegated requests at the loopback gateway"
   await delegate.run();
   expect(headers).toHaveLength(2);
   for (const request of headers) {
-    expect(request["user-agent"]).toMatch(/^pi\/1\.10\.0 /);
+    expect(request["user-agent"]).toMatch(/^pi\/1\.11\.0 /);
     for (const name of ["http-referer", "x-openrouter-title", "x-openrouter-categories"])
       expect(name in request).toBe(false);
   }
