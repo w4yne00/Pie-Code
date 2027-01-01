@@ -4,6 +4,7 @@ export const enEntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
     highlights: [
+      "Enable subagent delegation in Settings. Up to two subtasks run per conversation; additional tasks wait until capacity is free.",
       "Search configured services and set each model’s request budget and compaction threshold from the Composer.",
       "Plugin file scans run asynchronously. Unresponsive plugin hosts are stopped so you can enable the plugin again.",
       "Keep installed plugins on upgrade or switch to a bundled copy after restart. File Manager asks separately for new file access and external links.",

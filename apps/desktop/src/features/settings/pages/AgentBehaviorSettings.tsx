@@ -69,6 +69,13 @@ export function AgentBehaviorSettings({
       </SettingsCard>
 
       <SettingsCard title={t("settings.execution")}>
+        <SettingsRow title={t("settings.subagentDelegation")} description={t("settings.subagentDelegationDesc")}>
+          <SettingsToggle
+            checked={settings.subagentDelegationEnabled === true}
+            label={t("settings.subagentDelegation")}
+            onChange={() => void saveSettings({ subagentDelegationEnabled: settings.subagentDelegationEnabled !== true })}
+          />
+        </SettingsRow>
         <SettingsRow title={t("settings.backgroundJobContinuation")} description={t("settings.backgroundJobContinuationDesc")}>
           <SettingsToggle
             checked={settings.backgroundJobContinuationEnabled === true}

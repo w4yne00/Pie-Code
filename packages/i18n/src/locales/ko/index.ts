@@ -742,6 +742,8 @@ export const ko = {
     subagentFinishedCount: "{{finished}}/{{total}} 완료",
     subagentCreating: "하위 에이전트 생성 중…",
     subagentStatus: {
+      queued: "대기 중",
+      interrupted: "중단됨",
       running: "실행 중",
       completed: "완료",
       timed_out: "시간 초과",
@@ -1831,6 +1833,8 @@ sklm: {
     noResults: "일치하는 설정 없음",
     enterToSend: "Enter로 보내기",
     enterToSendDesc: "끔: ⌘/Ctrl+Enter를 눌러 보내세요.",
+    subagentDelegation: "하위 에이전트 위임",
+    subagentDelegationDesc: "작업 위임을 허용합니다. 대화당 최대 두 작업이 동시에 실행되고 나머지는 대기합니다. 기본값은 꺼짐입니다. 변경 사항은 다음 요청부터 적용되며 실행 중인 작업은 중지하지 않습니다.",
     backgroundJobContinuation: "백그라운드 작업 완료 후 계속",
     backgroundJobContinuationDesc: "요청한 로컬 테스트나 빌드가 끝나면 기존 권한 모드로 대화를 재개합니다. 기본값은 꺼짐입니다. 끄면 대기 중인 재개만 취소되며 프로세스는 계속 실행됩니다.",
     codemode: "Codemode 스크립트",

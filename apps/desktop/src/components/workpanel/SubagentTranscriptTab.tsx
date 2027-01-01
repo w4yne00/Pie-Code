@@ -53,18 +53,21 @@ function SubagentTranscriptSurface({ delegationId }: { delegationId: string }) {
   // the empty key keeps the hook's contract while nothing is active.
   const transcript = useTranscriptView(activeSessionId ?? "");
   const { messages } = transcript;
+  const isRunning = useAppStore(
+    (state) => (activeSessionId ? state.runningSessions[activeSessionId] ?? false : false),
+  );
   const delegateRunning = useMemo(() => {
     const items = messages
       .filter(message => message.role === "tool")
       .map(message => ({ kind: "tool" as const, message }));
-    const statuses = collectDelegationStatuses(items);
+    const statuses = collectDelegationStatuses(items, { turnLive: isRunning });
     return items.some(({ message }) => {
       const payload = toolResultPayload(message);
       return payload && typeof payload === "object" &&
         "delegationId" in payload && payload.delegationId === delegationId &&
-        subagentOutcome(message, statuses) === "running";
+        ["running", "queued"].includes(subagentOutcome(message, statuses));
     });
-  }, [messages, delegationId]);
+  }, [messages, delegationId, isRunning]);
   const delegateSettings = useMemo(() => {
     const result = messages.find((message) => {
       if (message.role !== "tool") return false;
@@ -77,9 +80,6 @@ function SubagentTranscriptSurface({ delegationId }: { delegationId: string }) {
       thinkingLevel: result ? delegateThinkingLevel(result) : undefined,
     };
   }, [messages, delegationId]);
-  const isRunning = useAppStore(
-    (state) => (activeSessionId ? state.runningSessions[activeSessionId] ?? false : false),
-  );
   const transcriptResult = useMemo(
     () => buildSubagentTranscript(messages, delegationId),
     [messages, delegationId],

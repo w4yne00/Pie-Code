@@ -466,7 +466,7 @@ function HostToolRow({
             <span className="tool-spinner" aria-label={t("chat.running")} />
           ) : null}
         </button>
-        {typeof delegationId === "string" && <SubagentStopButton delegationId={delegationId} running={outcome === "running" && !creating} name={agentName} />}
+        {typeof delegationId === "string" && <SubagentStopButton delegationId={delegationId} running={(outcome === "running" || outcome === "queued") && !creating} name={agentName} />}
         </div>
       ) : (
         <div className={`tool-row-head${runHead ? " is-run" : ""}`}>

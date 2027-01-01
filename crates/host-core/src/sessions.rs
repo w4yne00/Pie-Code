@@ -2704,9 +2704,9 @@ fn indexed_message_record(
     })
 }
 
-/// Task is already a completed tool call while its delegated work is running.
-/// Only its matching terminal result may replace that provisional result; replay
-/// must neither reopen a settled delegate nor overwrite another call's metadata.
+/// Task is already a completed tool call while its delegated work is pending.
+/// Matching snapshots may advance queued work to running or a terminal state;
+/// replay must neither reopen a settled delegate nor overwrite other metadata.
 fn update_delegation_snapshot(
     db: &Database,
     session_id: &str,
@@ -2725,7 +2725,7 @@ fn update_delegation_snapshot(
     let details = &next["result"]["details"];
     if !matches!(
         details["status"].as_str(),
-        Some("completed" | "stopped" | "aborted" | "failed" | "timed_out")
+        Some("running" | "completed" | "stopped" | "aborted" | "failed" | "timed_out")
     ) {
         return Ok(());
     }
@@ -2747,7 +2747,19 @@ fn update_delegation_snapshot(
     };
     if block["callId"] != next["callId"]
         || block["result"]["details"]["delegationId"].as_str() != Some(id)
-        || block["result"]["details"]["status"] != "running"
+        || !matches!(
+            (
+                block["result"]["details"]["status"].as_str(),
+                details["status"].as_str()
+            ),
+            (
+                Some("queued"),
+                Some("running" | "completed" | "stopped" | "aborted" | "failed" | "timed_out")
+            ) | (
+                Some("running"),
+                Some("completed" | "stopped" | "aborted" | "failed" | "timed_out")
+            )
+        )
     {
         return Ok(());
     }
@@ -5987,6 +5999,48 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .messages,
+        );
+    }
+
+    #[test]
+    fn queued_delegation_snapshots_advance_without_reopening() {
+        let db = test_db();
+        let session = create_session(&db, None, None, None, None, None).unwrap();
+        let mut queued = user_msg("queued-task", "partial", "2026-10-05T00:00:00Z");
+        queued.role = "tool".into();
+        queued.tool_name = Some("Task".into());
+        queued.tool_call_id = Some(queued.id.clone());
+        queued.tool_result =
+            Some(json!({"details": {"delegationId": "delegate", "status": "queued"}}));
+        append_message(&db, &session.id, &queued, None).unwrap();
+        let mut running = queued.clone();
+        running.tool_result =
+            Some(json!({"details": {"delegationId": "delegate", "status": "running"}}));
+        append_message(&db, &session.id, &running, None).unwrap();
+        let read = || {
+            get_session(&db, &session.id).unwrap().unwrap().messages[0]
+                .tool_result
+                .clone()
+        };
+        assert_eq!(read(), running.tool_result);
+        append_message(&db, &session.id, &queued, None).unwrap();
+        assert_eq!(read(), running.tool_result);
+        let mut stopped = queued.clone();
+        stopped.tool_result =
+            Some(json!({"details": {"delegationId": "delegate", "status": "stopped"}}));
+        append_message(&db, &session.id, &stopped, None).unwrap();
+        append_message(&db, &session.id, &running, None).unwrap();
+        assert_eq!(read(), stopped.tool_result);
+
+        let mut queued_cancel = queued.clone();
+        queued_cancel.id = "queued-cancel".into();
+        queued_cancel.tool_call_id = Some(queued_cancel.id.clone());
+        append_message(&db, &session.id, &queued_cancel, None).unwrap();
+        queued_cancel.tool_result = stopped.tool_result.clone();
+        append_message(&db, &session.id, &queued_cancel, None).unwrap();
+        assert_eq!(
+            get_session(&db, &session.id).unwrap().unwrap().messages[1].tool_result,
+            stopped.tool_result
         );
     }
 

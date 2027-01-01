@@ -34,6 +34,7 @@ import { remoteMutationIdentity } from "./remote-workspace.js";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import {
+  formatDelegationResults,
   settledDelegationMessage,
   taskMessageSnapshot,
 } from "./delegation-message.js";
@@ -229,6 +230,7 @@ import {
 } from "./context-budget.js";
 import { PathMutex } from "./path-lock.js";
 import { DelegationChainRegistry } from "./delegation-chain.js";
+import { DelegationScheduler } from "./delegation-scheduler.js";
 import { retainedTailForContext } from "./checkpoint-retained-tail.js";
 import { readArchivedTaskRows } from "./session-history-archive.js";
 import {
@@ -596,14 +598,10 @@ const DELEGATION_DEFAULT_MODEL_GUIDANCE =
  */
 const TASKWAIT_DEFAULT_TIMEOUT_SECONDS = 600;
 const TASKWAIT_MAX_TIMEOUT_SECONDS = 900;
-/**
- * A `TaskWait` result is the parent's context; like a delegate's report, it
- * must not become the context problem delegation exists to avoid.
- */
-const MAX_TASKWAIT_RESULT_CHARS = 50_000;
 
 export type DelegationStatus =
   | "running"
+  | "queued"
   | SubagentRunStatus
   | "stopped";
 
@@ -622,6 +620,7 @@ export type DelegationRecord = {
    * worktree in an isolated session (ADR 0329); absent otherwise.
    */
   worktreeKey?: string;
+  worktreeReady?: boolean;
   /** Original Task transcript snapshot, available after its immediate result. */
   taskMessage?: UiMessage;
   taskTurnId?: string;
@@ -752,35 +751,6 @@ function formatDelegationHeartbeat(record: DelegationRecord): string {
 const DELEGATION_RESUME_PROMPT =
   "The following subagents have finished. Integrate their reports and continue the user's original task. Call TaskStop only if you have decided a still-running delegate should not continue.";
 
-/** Join delegation results into one bounded text block for the model. */
-function formatDelegationResults(
-  results: Array<{ delegationId: string; agent: string; status: string; report: string }>,
-  note?: string,
-): { text: string; includedDelegationIds: Set<string> } {
-  const parts: string[] = [];
-  const includedDelegationIds = new Set<string>();
-  let total = 0;
-  let omitted = 0;
-  for (const result of results) {
-    const block = `## ${result.agent} (${result.delegationId}) — ${result.status}\n${result.report}`;
-    if (total + block.length > MAX_TASKWAIT_RESULT_CHARS) {
-      omitted += 1;
-      continue;
-    }
-    parts.push(block);
-    includedDelegationIds.add(result.delegationId);
-    total += block.length + 2;
-  }
-  if (omitted > 0) {
-    parts.push(
-      `[${omitted} more result${omitted === 1 ? "" : "s"} omitted to protect this context; call TaskWait with their delegationIds to re-read one.]`,
-    );
-  }
-  return {
-    text: [note, ...parts].filter((part) => part?.trim()).join("\n\n"),
-    includedDelegationIds,
-  };
-}
 const COMPACTION_FALLBACK_MAX_SUMMARY_CHARS = 12_000;
 /**
  * Room held back from a fallback's tail for the recovery notice the checkpoint
@@ -1850,6 +1820,7 @@ export class DesktopAgentRuntime {
    * returns; `TaskWait`/`TaskList`/`TaskStop` drive it afterwards.
    */
   private delegations = new Map<string, DelegationRecord>();
+  private readonly delegationScheduler = new DelegationScheduler(MAX_SUBAGENT_CONCURRENCY);
   /** Resumable chains rebuilt from the transcript and updated as Task settles. */
   private readonly delegationChains = new DelegationChainRegistry();
   /** Transcript rows used to rebuild a resumed delegate's context (ADR 0279):
@@ -5103,7 +5074,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       originalTaskFromTranscript(this.transcriptHistory, chain);
     if (!originalTask) return undefined;
     const rows = selectChainRows(this.transcriptHistory, chain);
-    if (rows.length === 0) return undefined;
+    if (rows.length === 0 && chain.latestStatus !== "queued_interrupted") return undefined;
     // The seed is truncated against the delegate's own budget (ADR 0299 §7),
     // derived from the same model the resumed run will use, so the first
     // request fits the window instead of overflowing on arrival.
@@ -5149,7 +5120,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               `No delegation model overrides are configured. ${DELEGATION_DEFAULT_MODEL_GUIDANCE} ${DELEGATION_MODEL_OPT_IN_GUIDANCE}`,
             ]),
         "`task` is the delegate's only instruction. It cannot see this conversation, and you cannot correct it while it runs, so state the goal, the paths and facts it cannot infer, and exactly what to report back.",
-        "To run delegates concurrently, emit several Task calls in one assistant message. A message that mixes Task with any other tool runs one call at a time. You may keep working or talk to the user while they run; the runtime delivers their reports when they finish. Call TaskStop only to cancel.",
+        "To run delegates concurrently, emit several Task calls in one assistant message. A message that mixes Task with any other tool runs one call at a time. At most two delegates run per session; additional tasks queue. You may keep working or talk to the user while they run; the runtime delivers their reports when they finish. Call TaskStop only to cancel.",
         "To continue a previous subagent, pass its `resume` id (the `delegationId` returned by Task). Saying \"reuse\" in prose is not enough. Do not pass `model` when resuming; start a new delegation to change models.",
         `Available subagents:\n${catalog}`,
       ].join("\n\n"),
@@ -5309,12 +5280,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           const current = this.resolveResumeChain(resume, definition.name);
           if (!current.ok) return this.subagentToolError(toolCallId, current.message);
         }
-        if (this.runningDelegations().length >= MAX_SUBAGENT_CONCURRENCY) {
-          return this.subagentToolError(
-            toolCallId,
-            `${MAX_SUBAGENT_CONCURRENCY} subagents are already running for this session. Wait for some with TaskWait or stop them with TaskStop before delegating more.`,
-          );
-        }
         if (resumedProvider) provider = resumedProvider;
         const modelChangedFrom =
           resumedChain?.latestModelId && !resumedProvider
@@ -5339,25 +5304,6 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const worktreeKey = this.delegateNeedsWorktree(declaredToolNames)
           ? resumedChain?.delegateSessionId ?? delegationId
           : undefined;
-        if (worktreeKey) {
-          try {
-            await this.host.call("worktree.delegate.create", {
-              sessionId: this.sessionId,
-              delegationId: worktreeKey,
-            });
-          } catch (error) {
-            return this.subagentToolError(
-              toolCallId,
-              `Could not prepare an isolated worktree for the ${definition.name} subagent: ${
-                error instanceof Error ? error.message : String(error)
-              }. No work was started.`,
-            );
-          }
-          if (parentEnded()) {
-            void this.settleDelegateWorktree(worktreeKey, false, delegationId);
-            return this.subagentToolError(toolCallId, parentEndedMessage);
-          }
-        }
         const controller = new AbortController();
         const thinkingLevel: SubagentThinkingLevel =
           definition.thinkingLevel === "omit"
@@ -5400,7 +5346,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           agentName: definition.name,
           modelId: provider.modelId,
           thinkingLevel,
-          status: "running",
+          status: "queued",
           startedAt,
           completion,
           resolveCompletion,
@@ -5418,106 +5364,133 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           ...(modelChangedFrom ? { modelChangedFrom } : {}),
         };
         this.delegations.set(delegationId, record);
-        let subagentRun: SubagentRun;
-        try {
-          const delegatePrompt = (instructions: ProjectInstructions | undefined) => composeSubagentSystemPrompt({
-            definition,
-            guidance: this.subagentGuidance(definition, instructions ?? null),
-            toolNames: declaredToolNames,
-          });
-          const applyInstructions = (instructions: ProjectInstructions | undefined) => {
-            subagentRun.setSystemPrompt(delegatePrompt(instructions));
-          };
-          const builtinToolNames = new Set(tools.filter((tool) => this.builtinTools.has(tool)).map((tool) => tool.name));
-          const scopedTools = this.scopeDelegateTools(tools, definition, delegationId, worktreeKey, applyInstructions);
-          subagentRun = new SubagentRun({
-            definition,
-            sessionId: this.sessionId,
-            turnId: this.turnId,
-            parentToolCallId: toolCallId,
-            delegationId: record.delegationId,
-            scratchDir: this.scratchDir,
-            task,
-            provider,
-            infiniteProviderRetry: this.infiniteProviderRetry,
-            thinkingLevel,
-            fallbackModels: (definition.fallbackModels ?? []).map((pin) => ({
-              key: subagentModelKey(pin),
-              provider: this.subagentProviders[subagentModelKey(pin)],
-            })),
-            inheritedThinkingLevel: this.thinkingLevel,
-            onModelChange: (next, level) => {
-              record.modelId = next.modelId;
-              record.thinkingLevel = level;
-              this.delegationChains.retarget(record.delegateSessionId, {
-                modelKey: this.delegationModelKeyFor(next),
-                modelId: next.modelId,
+        let resolveStartup: (error: string | undefined) => void = () => {};
+        const startup = new Promise<string | undefined>((resolve) => { resolveStartup = resolve; });
+        const queued = this.delegationScheduler.submit(async () => {
+          // Admission is atomic; worktree creation and model execution happen
+          // only after this session has a free slot.
+          await Promise.resolve();
+          record.status = "running";
+          if (worktreeKey) {
+            try {
+              await this.host.call("worktree.delegate.create", {
+                sessionId: this.sessionId,
+                delegationId: worktreeKey,
               });
-              this.publishDelegationSettlement(record);
-            },
-            systemPrompt: composeSubagentSystemPrompt({
+              record.worktreeReady = true;
+            } catch (error) {
+              const message = `Could not prepare an isolated worktree for the ${definition.name} subagent: ${
+                error instanceof Error ? error.message : String(error)
+              }. No work was started.`;
+              record.reportDelivered = !queued;
+              resolveStartup(message);
+              this.settleDelegation(record, {
+                agentName: definition.name, modelId: provider.modelId, thinkingLevel,
+                status: "failed", report: message, turns: 0, toolCalls: 0,
+                error: { code: "SUBAGENT_INITIALIZATION_FAILED", message },
+              });
+              return;
+            }
+          }
+          if ((!queued && signal?.aborted) || controller.signal.aborted || this.disposed || this.runCancelled || this.turnHadError || taskEpoch !== this.turnEpoch) {
+            resolveStartup(parentEndedMessage);
+            await this.finishDelegation(record, { agentName: definition.name, modelId: provider.modelId,
+              thinkingLevel, status: "aborted", report: parentEndedMessage, turns: 0, toolCalls: 0 });
+            return;
+          }
+          let subagentRun: SubagentRun;
+          try {
+            const delegatePrompt = (instructions: ProjectInstructions | undefined) => composeSubagentSystemPrompt({
               definition,
-              guidance: this.subagentGuidance(definition),
+              guidance: this.subagentGuidance(definition, instructions ?? null),
               toolNames: declaredToolNames,
-            }),
-            tools: scopedTools,
-            beforeToolCall: async (context) => {
-              await this.preparePathToolCall(
-                context,
-                applyInstructions,
-                builtinToolNames,
-                delegationId,
-              );
-              await this.registerBatchCall(context, builtinToolNames, worktreeKey);
-              return undefined;
-            },
-            onTurnEnd: (message) => this.batchPlanner.settleBatch(message),
-            onEvent: (envelope) => {
-              this.noteDelegationActivity(record, envelope);
-              this.onEvent(envelope);
-            },
-            // A host failure inside a delegate reaches its tool-error channel
-            // through the same bookkeeping the parent uses.
-            resolveToolOutcome: (context) => this.resolveOwnToolOutcome(context),
-            signal: abortSignal,
-            // A resumed run replays its chain before this turn's `task` (ADR 0276).
-            ...(initialMessages ? { initialMessages } : {}),
-          });
-        } catch {
-          // A constructor/scope failure happens after registry allocation. Make
-          // it terminal before returning or idle auto-resume will await a
-          // completion promise for a worker that never existed.
-          record.reportDelivered = true;
-          if (worktreeKey) void this.settleDelegateWorktree(worktreeKey, false, delegationId);
-          this.settleDelegation(record, {
-            agentName: definition.name,
-            modelId: provider.modelId,
-            thinkingLevel,
-            status: "failed",
-            report: "",
-            turns: 0,
-            toolCalls: 0,
-            error: {
-              code: "SUBAGENT_INITIALIZATION_FAILED",
-              message: "The subagent runtime could not be initialized.",
-            },
-          });
-          return this.subagentToolError(
-            toolCallId,
-            `Could not initialize the ${definition.name} subagent. No work was started.`,
-          );
-        }
-
-        let runPromise: Promise<SubagentRunResult>;
-        try {
-          runPromise = subagentRun.run();
-        } catch (error) {
-          runPromise = Promise.reject(error);
-        }
-        void runPromise
-          .then((result) => this.finishDelegation(record, result))
-          .catch((error: unknown) => {
-            void this.finishDelegation(record, {
+            });
+            const applyInstructions = (instructions: ProjectInstructions | undefined) => {
+              subagentRun.setSystemPrompt(delegatePrompt(instructions));
+            };
+            const builtinToolNames = new Set(tools.filter((tool) => this.builtinTools.has(tool)).map((tool) => tool.name));
+            const scopedTools = this.scopeDelegateTools(tools, definition, delegationId, worktreeKey, applyInstructions);
+            subagentRun = new SubagentRun({
+              definition,
+              sessionId: this.sessionId,
+              turnId: this.turnId,
+              parentToolCallId: toolCallId,
+              delegationId: record.delegationId,
+              scratchDir: this.scratchDir,
+              task,
+              provider,
+              infiniteProviderRetry: this.infiniteProviderRetry,
+              thinkingLevel,
+              fallbackModels: (definition.fallbackModels ?? []).map((pin) => ({
+                key: subagentModelKey(pin),
+                provider: this.subagentProviders[subagentModelKey(pin)],
+              })),
+              inheritedThinkingLevel: this.thinkingLevel,
+              onModelChange: (next, level) => {
+                record.modelId = next.modelId;
+                record.thinkingLevel = level;
+                this.delegationChains.retarget(record.delegateSessionId, {
+                  modelKey: this.delegationModelKeyFor(next),
+                  modelId: next.modelId,
+                });
+                this.publishDelegationSettlement(record);
+              },
+              systemPrompt: composeSubagentSystemPrompt({
+                definition,
+                guidance: this.subagentGuidance(definition),
+                toolNames: declaredToolNames,
+              }),
+              tools: scopedTools,
+              beforeToolCall: async (context) => {
+                await this.preparePathToolCall(
+                  context,
+                  applyInstructions,
+                  builtinToolNames,
+                  delegationId,
+                );
+                await this.registerBatchCall(context, builtinToolNames, worktreeKey);
+                return undefined;
+              },
+              onTurnEnd: (message) => this.batchPlanner.settleBatch(message),
+              onEvent: (envelope) => {
+                this.noteDelegationActivity(record, envelope);
+                this.onEvent(envelope);
+              },
+              // A host failure inside a delegate reaches its tool-error channel
+              // through the same bookkeeping the parent uses.
+              resolveToolOutcome: (context) => this.resolveOwnToolOutcome(context),
+              signal: abortSignal,
+              // A resumed run replays its chain before this turn's `task` (ADR 0276).
+              ...(initialMessages ? { initialMessages } : {}),
+            });
+          } catch {
+            // A constructor/scope failure happens after registry allocation. Make
+            // it terminal before returning or idle auto-resume will await a
+            // completion promise for a worker that never existed.
+            record.reportDelivered = !queued;
+            if (record.worktreeReady && worktreeKey) void this.settleDelegateWorktree(worktreeKey, false, delegationId);
+            resolveStartup(`Could not initialize the ${definition.name} subagent. No work was started.`);
+            this.settleDelegation(record, {
+              agentName: definition.name,
+              modelId: provider.modelId,
+              thinkingLevel,
+              status: "failed",
+              report: "",
+              turns: 0,
+              toolCalls: 0,
+              error: {
+                code: "SUBAGENT_INITIALIZATION_FAILED",
+                message: "The subagent runtime could not be initialized.",
+              },
+            });
+            return;
+          }
+          resolveStartup(undefined);
+          try {
+            this.publishDelegationSettlement(record);
+            await this.finishDelegation(record, await subagentRun.run());
+          } catch (error: unknown) {
+            await this.finishDelegation(record, {
               agentName: definition.name,
               modelId: provider.modelId,
               thinkingLevel,
@@ -5531,7 +5504,23 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                   error instanceof Error ? error.message : "unknown error",
               },
             });
+          }
+        }, () => {
+          resolveStartup(parentEndedMessage);
+          void this.finishDelegation(record, {
+            agentName: definition.name,
+            modelId: provider.modelId,
+            thinkingLevel,
+            status: "aborted",
+            report: "The queued delegation was cancelled.",
+            turns: 0,
+            toolCalls: 0,
           });
+        }, abortSignal);
+        if (!queued) {
+          const error = await startup;
+          if (error) return this.subagentToolError(toolCallId, error);
+        }
 
         const label =
           isRecord(params) && typeof params.description === "string"
@@ -5541,14 +5530,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           content: [
             {
               type: "text",
-              text: `Delegation ${delegationId} started: the ${definition.name} subagent is working in the background${label ? ` (${label})` : ""}. Continue your own independent work, then call TaskWait with this delegationId to converge, or TaskStop to stop it. Job reference: ${JSON.stringify({ kind: "delegation", id: delegationId })}.`,
+              text: `Delegation ${delegationId} ${queued ? "queued" : "started"}: the ${definition.name} subagent ${queued ? "is waiting for capacity" : "is working in the background"}${label ? ` (${label})` : ""}. Continue your own independent work, then call TaskWait with this delegationId to converge, or TaskStop to stop it. Job reference: ${JSON.stringify({ kind: "delegation", id: delegationId })}.`,
             },
           ],
           details: {
             delegationId,
             job: { kind: "delegation", id: delegationId },
             agent: definition.name,
-            status: "running",
+            status: queued ? "queued" : "running",
             startedAt,
             modelId: provider.modelId,
             thinkingLevel,
@@ -5613,7 +5602,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     record: DelegationRecord,
     result: SubagentRunResult,
   ): Promise<void> {
-    if (record.worktreeKey && record.status === "running") {
+    if (record.worktreeKey && record.worktreeReady && (record.status === "running" || record.status === "queued")) {
       const note = await this.settleDelegateWorktree(
         record.worktreeKey,
         result.status === "completed",
@@ -5649,7 +5638,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     record: DelegationRecord,
     result: SubagentRunResult,
   ): void {
-    if (record.status !== "running") return;
+    if (record.status !== "running" && record.status !== "queued") return;
     if (result.status === "aborted" && record.parentErrorInterrupted && !record.stopRequested) {
       const message = `The parent turn failed and interrupted this delegation. Continue it with Task(resume: "${record.delegationId}").`;
       result = {
@@ -5700,7 +5689,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     if (!record.taskMessage) return;
     const original = record.taskMessage.toolResult;
     const details = isRecord(original) && isRecord(original.details) ? original.details : undefined;
-    if (record.status === "running" && details?.modelId === record.modelId && details?.thinkingLevel === record.thinkingLevel) return;
+    if (details?.status === record.status && details?.modelId === record.modelId && details?.thinkingLevel === record.thinkingLevel) return;
     this.emit(
       {
         type: "message_end",
@@ -5714,7 +5703,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    * Finished records are dropped oldest-first; running ones never are. */
   private pruneFinishedDelegations(): void {
     const finished = [...this.delegations.values()]
-      .filter((record) => record.status !== "running")
+      .filter((record) => record.status !== "running" && record.status !== "queued")
       .sort((left, right) => (left.completedAt ?? 0) - (right.completedAt ?? 0));
     const excess = finished.length - MAX_RETAINED_DELEGATIONS;
     for (const record of finished.slice(0, Math.max(0, excess))) {
@@ -5724,7 +5713,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
 
   private runningDelegations(): DelegationRecord[] {
     return [...this.delegations.values()].filter(
-      (record) => record.status === "running",
+      (record) => record.status === "running" || record.status === "queued",
     );
   }
 
@@ -6033,12 +6022,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       name: SUBAGENT_WAIT_TOOL_NAME,
       label: "Task Wait",
       description:
-        "Wait for one or more subagents started by Task and return their reports. `delegationIds` defaults to every running subagent; use mode \"any\" with `minCompleted` to converge as soon as the first (or first N) finish. Settled delegations return immediately, so re-reading a report by id is cheap. New user input interrupts the wait without canceling delegates; handle it before waiting again. A wait timeout is not a failure: unfinished delegates keep working and the runtime delivers their reports when they finish.",
+        "Wait for one or more subagents started by Task and return their reports. `delegationIds` defaults to every running or queued subagent; use mode \"any\" with `minCompleted` to converge as soon as the first (or first N) finish. Settled delegations return immediately, so re-reading a report by id is cheap. New user input interrupts the wait without canceling delegates; handle it before waiting again. A wait timeout is not a failure: unfinished delegates keep working and the runtime delivers their reports when they finish.",
       parameters: Type.Object({
         delegationIds: Type.Optional(
           Type.Array(
             Type.String({ description: "Delegation ids returned by Task." }),
-            { description: "Defaults to all running subagents." },
+            { description: "Defaults to all running or queued subagents." },
           ),
         ),
         mode: Type.Optional(
@@ -6136,19 +6125,19 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             ? { scratchReportPath: record.result.scratchReportPath }
             : {}),
           report:
-            record.status === "running"
+            record.status === "running" || record.status === "queued"
               ? formatDelegationHeartbeat(record)
               : (record.result?.report ?? `(${record.status} without a report)`),
         }));
         const note = interrupted
           ? "Interrupted by new user input. Unfinished subagents keep working; handle the user's message before waiting again."
           : timedOut
-            ? `Still running after ${timeoutSeconds}s: ${results.filter((r) => r.status !== "running").length}/${targets.length} finished. This is not a failure — unfinished delegates keep working and the runtime will deliver their reports when they finish. Call TaskStop only to cancel.\n${targets
-                .filter((record) => record.status === "running")
+            ? `Still running after ${timeoutSeconds}s: ${results.filter((r) => r.status !== "running" && r.status !== "queued").length}/${targets.length} finished. This is not a failure — unfinished delegates keep working and the runtime will deliver their reports when they finish. Call TaskStop only to cancel.\n${targets
+                .filter((record) => record.status === "running" || record.status === "queued")
                 .map(formatDelegationHeartbeat)
                 .join("\n")}`
             : mode === "any"
-              ? `Converged after ${results.filter((r) => r.status !== "running").length} of ${targets.length} finished.`
+              ? `Converged after ${results.filter((r) => r.status !== "running" && r.status !== "queued").length} of ${targets.length} finished.`
               : undefined;
         const unknownNote =
           unknownIds.length > 0
@@ -6160,7 +6149,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         );
         for (const record of targets) {
           if (
-            record.status !== "running" &&
+            record.status !== "running" && record.status !== "queued" &&
             formatted.includedDelegationIds.has(record.delegationId)
           ) {
             record.reportDelivered = true;
@@ -6195,7 +6184,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     signal?: AbortSignal,
   ): Promise<boolean> {
     const settledCount = () =>
-      targets.filter((record) => record.status !== "running").length;
+      targets.filter((record) => record.status !== "running" && record.status !== "queued").length;
     if (settledCount() >= targetCompleted) return Promise.resolve(false);
     if (signal?.aborted) return Promise.resolve(true);
     return new Promise<boolean>((resolve) => {
@@ -6211,7 +6200,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (settledCount() >= targetCompleted) finish(false);
       };
       for (const record of targets) {
-        if (record.status === "running") {
+        if (record.status === "running" || record.status === "queued") {
           record.completion.then(check);
         }
       }
@@ -6296,7 +6285,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           .map((id) => this.delegations.get(id))
           .filter(
             (record): record is DelegationRecord =>
-              record !== undefined && record.status === "running",
+              record !== undefined && (record.status === "running" || record.status === "queued"),
           )
       : this.runningDelegations();
     for (const record of targets) {
@@ -6314,10 +6303,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       }),
     ]);
     if (stopTimeout !== undefined) clearTimeout(stopTimeout);
-    const pending = targets.filter((record) => record.status === "running");
+    const pending = targets.filter((record) => record.status === "running" || record.status === "queued");
     const stopped = targets.filter((record) => record.status === "stopped");
     const settled = targets.filter(
-      (record) => record.status !== "running" && record.status !== "stopped",
+      (record) => record.status !== "running" && record.status !== "queued" && record.status !== "stopped",
     );
     const text =
       targets.length === 0
@@ -6347,12 +6336,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       name: SUBAGENT_STOP_TOOL_NAME,
       label: "Task Stop",
       description:
-        "Request cancellation for one or more running subagents. `delegationIds` defaults to every running subagent. A subagent is reported as stopped only after it confirms termination; an unresponsive subagent remains running.",
+        "Request cancellation for one or more running or queued subagents. `delegationIds` defaults to every running or queued subagent. A subagent is reported as stopped only after it confirms termination; an unresponsive subagent remains running.",
       parameters: Type.Object({
         delegationIds: Type.Optional(
           Type.Array(
             Type.String({ description: "Delegation ids returned by Task." }),
-            { description: "Defaults to all running subagents." },
+            { description: "Defaults to all running or queued subagents." },
           ),
         ),
       }),

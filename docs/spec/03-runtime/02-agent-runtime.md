@@ -1087,6 +1087,9 @@ transient and never restored into durable UI messages or transcript records.
 
 The session Agent can hand separable pieces of work to delegates that run in
 their own context, in the background, and report back on demand.
+Delegation is disabled unless the user enables it in Settings → Behavior →
+Execution. A change applies to the next prompt; it does not cancel work already
+running. Existing per-definition model and permission choices remain available.
 
 **Catalog.** Definitions are Markdown documents from two sources: the five
 builtins shipped inline in `agent-runtime` (`explorer`, `code-reviewer`,
@@ -1127,8 +1130,12 @@ the on-demand catalog of §7.1. Execution of all four is restricted to Agent mod
   unknown `agent`, an empty `task`, an unresolvable model pin and a definition
   whose tools are all unavailable each return a tool error explaining the
   failure rather than throwing), starts the delegate **in the background**, and
-  returns immediately with a `delegationId`. Starting fails with a tool error
-  when the session already runs `MAX_SUBAGENT_CONCURRENCY` (10) delegates.
+  returns immediately with a `delegationId`. At most two delegates run per
+  session. Further accepted tasks are `queued` until capacity becomes free.
+  `TaskWait`, `TaskList`, `TaskStop`, parent Stop, and disposal include queued
+  tasks; a cancelled queued task never starts. Queued tasks recovered after a
+  restart are interrupted and require an explicit `Task(resume: ...)` rather
+  than automatic replay. They use their original task brief when resumed.
 
   The `Task` tool accepts an optional `model` parameter
   (`"provider/modelId"`) that overrides the delegate's model for that run.

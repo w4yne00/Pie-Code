@@ -17,7 +17,7 @@ import {
   type ResumableChain,
 } from "./delegation-history.js";
 
-const RESUMABLE_STATUSES = new Set(["completed", "failed", "timed_out"]);
+const RESUMABLE_STATUSES = new Set(["completed", "failed", "timed_out", "queued_interrupted"]);
 
 export type ChainLookupError =
   | { kind: "unknown" }

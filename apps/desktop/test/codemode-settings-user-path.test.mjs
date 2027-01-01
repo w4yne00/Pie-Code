@@ -68,7 +68,13 @@ window.codemodeSettingsProbe = async () => {
   flushSync(() => toggle().click());
   await settle();
   const offAfterSecondClick = toggle().getAttribute("aria-checked") === "false";
-  return { offByDefault, describesApprovals, onAfterClick, offAfterSecondClick, writes };
+  const delegation = () => document.querySelector('[role="switch"][aria-label="Subagent delegation"]');
+  if (!delegation()) throw new Error("the subagent delegation switch is missing");
+  const delegationOffByDefault = delegation().getAttribute("aria-checked") === "false";
+  flushSync(() => delegation().click());
+  await settle();
+  const delegationOn = delegation().getAttribute("aria-checked") === "true";
+  return { offByDefault, describesApprovals, onAfterClick, offAfterSecondClick, delegationOffByDefault, delegationOn, writes };
 };
 `;
 
@@ -156,7 +162,9 @@ app.whenReady().then(async () => {
       describesApprovals: true,
       onAfterClick: true,
       offAfterSecondClick: true,
-      writes: [{ codemodeEnabled: true }, { codemodeEnabled: false }],
+      delegationOffByDefault: true,
+      delegationOn: true,
+      writes: [{ codemodeEnabled: true }, { codemodeEnabled: false }, { subagentDelegationEnabled: true }],
     });
   } finally {
     await rm(temp, { recursive: true, force: true });

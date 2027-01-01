@@ -5261,6 +5261,28 @@ renderer's durable transcript reads. No real model or provider is contacted.
 `pnpm --filter @pi-desktop/shared test`, and
 `pnpm --filter @pi-desktop/host-runtime test`.
 
+## E2E-PIE-subagent-capacity
+
+- **Preconditions**: isolated profile, local controlled model, and a project
+  with no grants for paths outside its workspace.
+- **Steps**: Confirm delegation is off, enable it in Behavior → Execution,
+  start three subtasks, and hold the first two model responses. Release one,
+  cancel another run with a queued task, and restart with a queued task.
+  Explicitly continue the interrupted task and deny an outside-file request.
+- **Expected**: Two workers run and one waits; the queued worker starts when a
+  slot frees. Parent Stop cancels both running and queued work. A restart does
+  not replay queued work, which can be continued manually. The session model
+  and project authorization apply by default; denied outside writes create no
+  file. Explicitly configured delegate overrides remain in effect.
+- **Specs linked**: 03-runtime/02-agent-runtime.md §5f; ADR
+  opt-in-bounded-delegation. **Acceptance**: C, E, Quality. **Milestone**:
+  Pie 0.25.2. **Status**: `pnpm test:e2e:subagent-capacity` exercises real
+  runtime/provider transport with a loopback fixture; settings interaction,
+  cancellation and restart are covered by their focused tests. Host permission
+  coverage uses the `delegate_permission_scope_overrides_session_mode_without_opening_external_paths`
+  test. Installed Kylin and actual intranet capacity qualification remain release
+  gates; fixture results do not establish a deployment capacity.
+
 ## E2E-CHAT-subagent-parent-error-resume
 
 - **Preconditions**: Built agent runtime and a loopback provider fixture; real

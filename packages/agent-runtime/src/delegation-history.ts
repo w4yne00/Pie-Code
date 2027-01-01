@@ -510,6 +510,7 @@ function chainStatusFromDetail(
 ): string | undefined {
   const status =
     typeof details?.status === "string" ? details.status.trim() : "";
+  if (status === "queued") return "queued_interrupted";
   if (status) return status === "running" ? "interrupted" : status;
   if (row.toolStatus === "error") return "failed";
   if (row.toolStatus === "running") return "interrupted";

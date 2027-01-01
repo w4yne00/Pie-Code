@@ -50,9 +50,13 @@ test("launch resolves definition-only pins without granting Task.model selection
     },
     normalizeThinkingLevel: () => "off",
   });
-  const launch = () => runtime.resolveAgentRuntimeLaunch("session", {
+  const launch = (settings = { subagentDelegationEnabled: true }) => runtime.resolveAgentRuntimeLaunch("session", {
     providerId: provider.id, modelId: "parent", projectPath: root,
-  }, {});
+  }, settings);
+  const disabled = (await launch({})).sidecarParams;
+  assert.deepEqual(disabled.subagents, []);
+  assert.deepEqual(disabled.subagentProviders, {});
+  assert.deepEqual(disabled.subagentModelKeys, []);
   const initial = (await launch()).sidecarParams;
   assert.ok(initial.subagentProviders["fixture/private"]);
   assert.ok(initial.subagentProviders["fixture/backup"]);

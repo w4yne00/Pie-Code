@@ -4,6 +4,7 @@ export const trEntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
     highlights: [
+      "Alt ajanları Ayarlar’dan etkinleştirin. Konuşma başına en fazla iki alt görev çalışır; diğerleri bekler.",
       "Giriş kutusunda yapılandırılmış hizmetleri arayın ve her modelin istek bütçesini ve sıkıştırma eşiğini ayarlayın.",
       "Eklentiler dosyaları eşzamansız tarar. Yanıt vermeyen eklenti işlemi durdurulur ve eklentiyi yeniden etkinleştirebilirsiniz.",
       "Güncelleme, yüklediğiniz eklentileri korur. Bir sonraki başlatmada yerleşik sürüme geçmeyi seçebilirsiniz. Dosya yöneticisi yeni dosya okuma ve dış bağlantı açma izinlerini ayrı ayrı ister.",

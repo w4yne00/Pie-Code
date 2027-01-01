@@ -118,6 +118,23 @@ test("prefers the structured delegate outcome over the transport status", () => 
   assert.equal(subagentOutcome(task("denied", "denied").message), "denied");
 });
 
+test("keeps a queued delegation active and marks it interrupted after reload", () => {
+  const item = task("waiting", "success", "queued");
+  assert.equal(subagentOutcome(item.message), "queued");
+  assert.equal(summarizeSubagentActivity([item]).running, 1);
+  const restored = collectDelegationStatuses([item], { turnLive: false });
+  assert.equal(subagentOutcome(item.message, restored), "interrupted");
+});
+
+test("a started Task supersedes an earlier queued lifecycle snapshot", () => {
+  const item = task("waiting", "success", "running");
+  const statuses = collectDelegationStatuses([
+    item,
+    lifecycle("TaskList", { delegations: [{ delegationId: "waiting", status: "queued" }] }),
+  ]);
+  assert.equal(subagentOutcome(item.message, statuses), "running");
+});
+
 // ADR 0253 removed the turn limit and the `truncated` status with it. A row
 // persisted by an older build still carries the string, so it must not be read
 // as an outcome: the mapper ignores the unknown status and falls back to the

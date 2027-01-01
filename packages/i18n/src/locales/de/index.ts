@@ -733,6 +733,8 @@ export const de = {
     "subagentFinishedCount": "{{finished}}/{{total}} fertig",
     "subagentCreating": "Starte Subagent…",
     "subagentStatus": {
+      queued: "Wartend",
+      interrupted: "Unterbrochen",
       "running": "Läuft",
       "completed": "Abgeschlossen",
       "timed_out": "Zeitüberschreitung",
@@ -1823,6 +1825,8 @@ sklm: {
     "noResults": "Keine passenden Einstellungen",
     "enterToSend": "Zum Senden eingeben",
     "enterToSendDesc": "Aus: Zum Senden ⌘/Strg+Eingabe drücken.",
+    subagentDelegation: "Unteragenten-Delegation",
+    subagentDelegationDesc: "Erlaubt das Delegieren von Aufgaben. Pro Unterhaltung laufen höchstens zwei Aufgaben gleichzeitig; weitere warten. Standardmäßig aus. Änderungen gelten ab der nächsten Anfrage und stoppen laufende Aufgaben nicht.",
     backgroundJobContinuation: "Nach Hintergrundaufgaben fortfahren",
     backgroundJobContinuationDesc: "Lokale Gespräche nach angeforderten Tests oder Builds mit den bestehenden Berechtigungen fortsetzen. Standardmäßig aus. Ausschalten verwirft wartende Fortsetzungen, beendet aber keine Prozesse.",
     codemode: "Codemode-Skripte",

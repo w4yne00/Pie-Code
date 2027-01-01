@@ -82,6 +82,8 @@ export type AppSettings = {
   infiniteProviderRetry?: boolean;
   /** Opt-in local background result delivery; absent means disabled. */
   backgroundJobContinuationEnabled?: boolean;
+  /** Allow the session agent to delegate work; off when absent. */
+  subagentDelegationEnabled?: boolean;
   /** Allow Agent mode to call TypeSafe Jev for explicit structured classifications. */
   jevEnabled?: boolean;
   /**
