@@ -152,8 +152,16 @@ try {
   await until(() => workers.size === 2 && parents.size > 0, "two real delegates and coordinator");
   const buttons = () => page.evaluate(`Array.from(document.querySelectorAll('.subagent-topology-node-actions .subagent-stop-button')).map(b=>({text:b.textContent,disabled:b.disabled}))`);
   await until(async () => (await buttons()).length === 3, "three stop buttons");
-  await page.evaluate(`Array.from(document.querySelectorAll('.subagent-topology-node')).find(node => node.innerText.includes('Worker C')).querySelector('.subagent-stop-button').click()`);
+  const queuedStop = ".subagent-topology-node.outcome-queued .subagent-stop-button";
+  await until(() => page.evaluate(`!!document.querySelector('${queuedStop}')`), "queued task stop button");
+  await page.evaluate(`document.querySelector('${queuedStop}').click()`);
   await until(async () => (await buttons()).length === 2, "queued worker stop button disappears");
+  await until(async () => {
+    const { data } = await invoke("sessionGet", { id: setup.sessionId });
+    const tasks = data.session.messages.filter(message => message.toolName === "Task");
+    const statuses = Object.fromEntries(tasks.map(message => [message.toolCallId, message.toolResult?.details?.status]));
+    return statuses.task_C === "stopped" && statuses.task_A === "running" && statuses.task_B === "running";
+  }, "only task_C stops while A and B keep running");
   assert.equal(workers.has("C"), false, "cancelled queued worker never starts");
   await page.evaluate(`document.querySelector('.subagent-topology-node-header').click()`);
   await until(() => page.evaluate(`!!document.querySelector('.subagent-transcript-composer-controls .stop-btn')`), "detail stop control");

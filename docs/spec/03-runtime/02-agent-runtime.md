@@ -215,8 +215,8 @@ handoff, `waiting-model` while a provider request waits for its first assistant
 event, `preparing` after a tool batch and before the next request,
 `compacting` during a context checkpoint, `recovering` during a silent-turn
 re-run, `retrying` during a bounded provider backoff, and `waiting-subagents`
-while the parent waits for delegated work (including each running target's
-latest coarse child action). The renderer keeps the phase scoped to the session
+while the parent waits for queued or running delegates. The count includes both
+states, with the latest child action shown when available. The renderer keeps the phase scoped to the session
 and clears it when assistant or tool activity starts, or when the turn
 terminates. This is observability only; it does not add a second agent loop or
 a completion percentage.
@@ -1986,7 +1986,7 @@ merging to the user, and how to resolve a merge conflict).
 | same session | single turn serial |
 | different sessions | limited parallel |
 | tools | sequential by default |
-| `Task` calls in one assistant message | parallel; 10 running delegates per session (ADR 0089) |
+| `Task` calls in one assistant message | parallel; two active delegates per session, excess tasks queued ([opt-in bounded delegation](../../adr/opt-in-bounded-delegation.md)) |
 
 Tool concurrency uses pi's ordered preparation and source-order result contract.
 Read/Glob/Grep remain parallel; Write/Edit join only after the local Host

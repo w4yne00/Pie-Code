@@ -11702,6 +11702,12 @@ describe("DesktopAgentRuntime subagents", () => {
       const wait = (runtime as any).agent.state.tools.find((tool: any) => tool.name === "TaskWait");
       const controller = new AbortController();
       const result = wait.execute("wait-queued", { delegationIds: [third.details.delegationId] }, controller.signal);
+      expect(runtime.getStatus().activity).toMatchObject({
+        phase: "waiting-subagents", subagentCount: 1, agents: [{ name: "explorer" }],
+      });
+      subagentRuns.resolveRun?.({ agentName: "explorer", status: "completed", report: "done", turns: 1, toolCalls: 0 });
+      await vi.waitFor(() => expect(subagentRuns.instances).toHaveLength(3));
+      expect(runtime.getStatus().activity).toMatchObject({ phase: "waiting-subagents", subagentCount: 1 });
       controller.abort();
       expect((await result).details.status).toBe("timeout");
     } finally {

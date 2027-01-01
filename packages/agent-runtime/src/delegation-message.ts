@@ -3,7 +3,7 @@ import type { ToolTokenUsage, UiMessage } from "@pi-desktop/shared";
 /** Refresh the original Task row without repeating the tool or its token usage. */
 export function settledDelegationMessage(
   message: UiMessage,
-  summary: Record<string, unknown>,
+  summary: { delegationId: string; status: string },
 ): UiMessage {
   const result = {
     content: [

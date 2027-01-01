@@ -3,6 +3,8 @@ import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Host, resolveHostBinary } from "./e2e/host.mjs";
+import { taskMessageSnapshot } from "../packages/agent-runtime/dist/delegation-message.js";
 import { DesktopAgentRuntime } from "../packages/agent-runtime/dist/runtime.js";
 
 // The model is a loopback fixture. The runtime and provider transport are real.
@@ -32,9 +34,6 @@ let parentRequests = 0;
 let recoveryParentRequests = 0;
 let sequence = 0;
 let recoveryId;
-let queuedSnapshot;
-let queuedCallId;
-const taskArguments = new Map();
 let recoveryResult;
 const recoveryEvents = [];
 function respond(res, calls, content = "Finished") {
@@ -78,6 +77,7 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const projectPath = await mkdtemp(join(tmpdir(), "pi-capacity-"));
+const host = new Host(resolveHostBinary(), join(projectPath, "host"));
 const options = {
   sessionId: "capacity-session", mode: "agent", thinkingLevel: "off", projectPath,
   provider: { id: "fixture", name: "Fixture", modelId: "fixture-model",
@@ -88,15 +88,8 @@ const options = {
     tools: ["Read"], source: "user" }],
   host: { onNotification: () => () => {}, call: async () => ({}) },
   onEvent: ({ event, parentToolCallId }) => {
-    if (!parentToolCallId && event.type === "tool_start" && event.toolName === "Task") {
-      taskArguments.set(event.toolCallId, event.args);
-    }
     if (!parentToolCallId && event.type === "tool_end" && event.toolCallId.startsWith("task_")) {
       statuses.set(event.toolCallId, event.result.details.status);
-      if (event.result.details.status === "queued") {
-        queuedSnapshot = event.result.details;
-        queuedCallId = event.toolCallId;
-      }
       if (statuses.size === 3) admitted.resolve();
     }
   },
@@ -117,31 +110,50 @@ try {
   assert.equal(peak, 2);
   assert.deepEqual(requests.map(({ model }) => model), ["fixture-model", "fixture-model", "fixture-model"]);
   await runtime.dispose();
-  // Interrupt a separate run while C is still queued, then restore the actual
-  // Task result captured before shutdown as the next runtime's transcript.
+  // Persist the live Task rows before interruption. Disconnect the Host
+  // before disposal so graceful cancellation cannot overwrite the crash state.
+  await host.start();
+  const { session } = await host.call("session.create", { title: "Queue recovery", mode: "agent", projectPath });
+  const starts = new Map();
+  const messages = [];
   for (const id of ["A", "B", "C"]) { gates[id] = deferred(); started[id] = deferred(); }
   admitted = deferred();
   statuses.clear();
-  taskArguments.clear();
   parentRequests = 0;
-  queuedSnapshot = undefined;
-  interrupted = new DesktopAgentRuntime(options);
+  interrupted = new DesktopAgentRuntime({ ...options, sessionId: session.id, onEvent: (envelope) => {
+    options.onEvent(envelope);
+    const { event, parentToolCallId, turnId, ts } = envelope;
+    if (parentToolCallId) return;
+    if (event.type === "tool_start" && event.toolName === "Task") {
+      starts.set(event.toolCallId, { toolName: event.toolName, args: event.args, startedAt: ts });
+    }
+    if (event.type === "tool_end" && starts.has(event.toolCallId)) {
+      const message = taskMessageSnapshot({
+        ...starts.get(event.toolCallId), toolCallId: event.toolCallId,
+        endedAt: ts, result: event.result, toolUsage: event.toolUsage,
+      });
+      messages.push({ sessionId: session.id, turnId, message });
+    }
+  } });
   const interruptedCompletion = interrupted.prompt("Start three more tasks.").catch(() => {});
   await timeout(Promise.all([admitted.promise, started.A.promise, started.B.promise]), "interrupted queue");
   assert.equal(requests.length, 5, "the third worker must still be queued");
-  const savedQueue = queuedSnapshot;
+  for (const row of messages) await host.call("session.appendMessage", row);
+  await host.stop();
   await timeout(interrupted.dispose(), "interrupt runtime");
   for (const gate of Object.values(gates)) gate.resolve();
   await interruptedCompletion;
-  queuedSnapshot = savedQueue;
-  recoveryId = queuedSnapshot.delegationId;
+  await host.start();
+  const { session: restored } = await host.call("session.get", { id: session.id });
+  const tasks = restored.messages.filter((row) => row.toolName === "Task");
+  assert.equal(tasks.length, 3);
+  const queued = tasks.filter((row) => row.toolResult?.details?.status === "queued");
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].toolArgs.task, "work C");
+  recoveryId = queued[0].toolResult.details.delegationId;
+  assert.ok(recoveryId);
   parentRequests = 0;
-  const queuedRow = {
-    id: queuedCallId, role: "tool", content: "", createdAt: new Date().toISOString(),
-    toolCallId: queuedCallId, toolName: "Task", toolStatus: "success",
-    toolArgs: taskArguments.get(queuedCallId), toolResult: { details: queuedSnapshot },
-  };
-  recovered = new DesktopAgentRuntime({ ...options, history: [queuedRow], onEvent: ({ event }) => {
+  recovered = new DesktopAgentRuntime({ ...options, sessionId: session.id, history: restored.messages, onEvent: ({ event }) => {
     recoveryEvents.push(event);
     if (event.type === "tool_end" && event.toolCallId === "task_RECOVER") recoveryResult = event.result;
   } });
@@ -153,12 +165,13 @@ try {
   assert.equal(requests.length, 6, JSON.stringify({ recoveryResult, recoveryEvents }));
   assert.equal(requests[5].id, "C", "recovery preserves the queued task brief");
   assert.equal(requests[5].model, "fixture-model");
-  console.log(JSON.stringify({ ok: true, peak, queued: 1, inheritedModel: "fixture-model", recovery: "manual" }));
+  console.log(JSON.stringify({ ok: true, peak, queued: 1, inheritedModel: "fixture-model", recovery: "host-restart-manual" }));
 } finally {
   for (const gate of Object.values(gates)) gate.resolve();
   await runtime.dispose();
   await interrupted?.dispose();
   await recovered?.dispose();
+  await host.stop();
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   await rm(projectPath, { recursive: true, force: true });

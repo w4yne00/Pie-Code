@@ -253,7 +253,7 @@ export type AgentActivity =
       phase: "waiting-subagents";
       since: number;
       subagentCount: number;
-      /** Running targets, in wait order, with the latest coarse child action. */
+      /** Queued and running targets in wait order, with the latest child action when available. */
       agents?: AgentActivityAgent[];
     };
 

@@ -665,7 +665,11 @@ export type DelegationRecord = {
 };
 
 
-function delegationSummary(record: DelegationRecord): Record<string, unknown> {
+function isPendingDelegation({ status }: Pick<DelegationRecord, "status">): boolean {
+  return status === "queued" || status === "running";
+}
+
+function delegationSummary(record: DelegationRecord) {
   return {
     delegationId: record.delegationId,
     agent: record.agentName,
@@ -723,13 +727,13 @@ function waitingSubagentsActivity(
   targets: DelegationRecord[],
   since: number,
 ): Extract<AgentActivity, { phase: "waiting-subagents" }> {
-  const running = targets.filter((record) => record.status === "running");
+  const pending = targets.filter(isPendingDelegation);
   return {
     phase: "waiting-subagents",
     since,
-    subagentCount: running.length,
-    ...(running.length > 0
-      ? { agents: running.map(waitingSubagentSnapshot) }
+    subagentCount: pending.length,
+    ...(pending.length > 0
+      ? { agents: pending.map(waitingSubagentSnapshot) }
       : {}),
   };
 }
@@ -5376,6 +5380,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           // only after this session has a free slot.
           await Promise.resolve();
           record.status = "running";
+          this.refreshDelegationWait();
           if (worktreeKey) {
             try {
               await this.host.call("worktree.delegate.create", {
@@ -5619,7 +5624,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     record: DelegationRecord,
     result: SubagentRunResult,
   ): Promise<void> {
-    if (record.worktreeKey && record.worktreeReady && (record.status === "running" || record.status === "queued")) {
+    if (record.worktreeKey && record.worktreeReady && isPendingDelegation(record)) {
       const note = await this.settleDelegateWorktree(
         record.worktreeKey,
         result.status === "completed",
@@ -5655,7 +5660,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     record: DelegationRecord,
     result: SubagentRunResult,
   ): void {
-    if (record.status !== "running" && record.status !== "queued") return;
+    if (!isPendingDelegation(record)) return;
     if (result.status === "aborted" && record.parentErrorInterrupted && !record.stopRequested) {
       const message = `The parent turn failed and interrupted this delegation. Continue it with Task(resume: "${record.delegationId}").`;
       result = {
@@ -5726,7 +5731,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    * Finished records are dropped oldest-first; running ones never are. */
   private pruneFinishedDelegations(): void {
     const finished = [...this.delegations.values()]
-      .filter((record) => record.status !== "running" && record.status !== "queued")
+      .filter((record) => !isPendingDelegation(record))
       .sort((left, right) => (left.completedAt ?? 0) - (right.completedAt ?? 0));
     const excess = finished.length - MAX_RETAINED_DELEGATIONS;
     for (const record of finished.slice(0, Math.max(0, excess))) {
@@ -5735,9 +5740,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private runningDelegations(): DelegationRecord[] {
-    return [...this.delegations.values()].filter(
-      (record) => record.status === "running" || record.status === "queued",
-    );
+    return [...this.delegations.values()].filter(isPendingDelegation);
   }
 
   /** Abort every running delegation (user Stop, dispose, parent fatal error). */
@@ -5918,8 +5921,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   }
 
   private beginDelegationWait(targets: DelegationRecord[]): void {
-    const running = targets.filter((record) => record.status === "running");
-    if (running.length === 0) return;
+    if (!targets.some(isPendingDelegation)) return;
     this.delegationWaitTargets = targets;
     const since =
       this.agentActivity?.phase === "waiting-subagents"
@@ -5935,10 +5937,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     ) {
       return;
     }
-    const running = this.delegationWaitTargets.filter(
-      (record) => record.status === "running",
-    );
-    if (running.length === 0) return;
+    if (!this.delegationWaitTargets.some(isPendingDelegation)) return;
     this.setAgentActivity(
       waitingSubagentsActivity(
         this.delegationWaitTargets,
@@ -6000,7 +5999,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         return;
       }
       const settled = targets.filter(
-        (record) => record.status !== "running" && !record.reportDelivered,
+        (record) => !isPendingDelegation(record) && !record.reportDelivered,
       );
       if (settled.length === 0) return;
       const results = settled.map((record) => ({
@@ -6148,19 +6147,19 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             ? { scratchReportPath: record.result.scratchReportPath }
             : {}),
           report:
-            record.status === "running" || record.status === "queued"
+            isPendingDelegation(record)
               ? formatDelegationHeartbeat(record)
               : (record.result?.report ?? `(${record.status} without a report)`),
         }));
         const note = interrupted
           ? "Interrupted by new user input. Unfinished subagents keep working; handle the user's message before waiting again."
           : timedOut
-            ? `Still running after ${timeoutSeconds}s: ${results.filter((r) => r.status !== "running" && r.status !== "queued").length}/${targets.length} finished. This is not a failure — unfinished delegates keep working and the runtime will deliver their reports when they finish. Call TaskStop only to cancel.\n${targets
-                .filter((record) => record.status === "running" || record.status === "queued")
+            ? `Still running after ${timeoutSeconds}s: ${results.filter((r) => !isPendingDelegation(r)).length}/${targets.length} finished. This is not a failure — unfinished delegates keep working and the runtime will deliver their reports when they finish. Call TaskStop only to cancel.\n${targets
+                .filter(isPendingDelegation)
                 .map(formatDelegationHeartbeat)
                 .join("\n")}`
             : mode === "any"
-              ? `Converged after ${results.filter((r) => r.status !== "running" && r.status !== "queued").length} of ${targets.length} finished.`
+              ? `Converged after ${results.filter((r) => !isPendingDelegation(r)).length} of ${targets.length} finished.`
               : undefined;
         const unknownNote =
           unknownIds.length > 0
@@ -6172,7 +6171,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         );
         for (const record of targets) {
           if (
-            record.status !== "running" && record.status !== "queued" &&
+            !isPendingDelegation(record) &&
             formatted.includedDelegationIds.has(record.delegationId)
           ) {
             record.reportDelivered = true;
@@ -6207,7 +6206,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     signal?: AbortSignal,
   ): Promise<boolean> {
     const settledCount = () =>
-      targets.filter((record) => record.status !== "running" && record.status !== "queued").length;
+      targets.filter((record) => !isPendingDelegation(record)).length;
     if (settledCount() >= targetCompleted) return Promise.resolve(false);
     if (signal?.aborted) return Promise.resolve(true);
     return new Promise<boolean>((resolve) => {
@@ -6223,7 +6222,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         if (settledCount() >= targetCompleted) finish(false);
       };
       for (const record of targets) {
-        if (record.status === "running" || record.status === "queued") {
+        if (isPendingDelegation(record)) {
           record.completion.then(check);
         }
       }
@@ -6308,7 +6307,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           .map((id) => this.delegations.get(id))
           .filter(
             (record): record is DelegationRecord =>
-              record !== undefined && (record.status === "running" || record.status === "queued"),
+              record !== undefined && isPendingDelegation(record),
           )
       : this.runningDelegations();
     for (const record of targets) {
@@ -6326,10 +6325,10 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       }),
     ]);
     if (stopTimeout !== undefined) clearTimeout(stopTimeout);
-    const pending = targets.filter((record) => record.status === "running" || record.status === "queued");
+    const pending = targets.filter(isPendingDelegation);
     const stopped = targets.filter((record) => record.status === "stopped");
     const settled = targets.filter(
-      (record) => record.status !== "running" && record.status !== "queued" && record.status !== "stopped",
+      (record) => !isPendingDelegation(record) && record.status !== "stopped",
     );
     const text =
       targets.length === 0
@@ -6755,7 +6754,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       if (precedingTaskIds.size === 0) return;
       const running = [...this.delegations.values()].filter(
         (record) =>
-          (record.status === "running" || record.status === "queued") &&
+          isPendingDelegation(record) &&
           record.writable === true &&
           record.parentToolCallId !== undefined &&
           precedingTaskIds.has(record.parentToolCallId),
