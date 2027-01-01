@@ -345,6 +345,7 @@ fn exact_path_boundaries_preserve_prose_prefix_neighbors_and_traversal() {
         canonical_source: temporary.path().join("old"),
         project_source: temporary.path().join("old"),
         destination: temporary.path().join("new"),
+        canonical_destination: temporary.path().join("new"),
     };
     let inside = roots.source.join("nested/file");
     let neighbor = format!("{}-other/file", roots.source.display());
@@ -687,7 +688,7 @@ fn plugin_scope_follows_internal_projects_without_moving_external_grants() {
         json!(destination.join("plugins/installed/other"))
     );
     let scope: ActivationScope = serde_json::from_value(moved[0]["scope"].clone()).unwrap();
-    assert!(scope.matches(destination.join("project").to_str()));
+    assert!(scope.matches(destination.join("project").canonicalize().unwrap().to_str()));
     assert!(scope.matches(external.to_str()));
     assert!(!scope.matches(source.join("project").to_str()));
     assert!(!scope.matches(destination.join("project-other").to_str()));

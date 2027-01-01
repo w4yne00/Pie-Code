@@ -20,6 +20,8 @@ test("a steering response keeps the earlier delegation card live until parent se
     const { buildTranscriptEntries } = await vite.ssrLoadModule("/src/lib/assistant-turns.ts");
     const { collectLiveDelegationEntries } = await vite.ssrLoadModule("/src/lib/live-delegation-entries.ts");
     const { SlotSessionProvider } = await vite.ssrLoadModule("/src/plugins/renderer-slots/use-slots.tsx");
+    const { TranscriptDisclosureProvider, disclosureKey } = await vite.ssrLoadModule("/src/features/chat/transcript/disclosure.tsx");
+    const { sessionReadingState } = await vite.ssrLoadModule("/src/lib/transcript-reading-position.ts");
     const i18n = createInstance();
     await i18n.init({ lng: "en", resources: { en: { translation: catalogs.en } } });
     const message = (id, role, content, extra = {}) => ({
@@ -59,10 +61,13 @@ test("a steering response keeps the earlier delegation card live until parent se
     const completedTask = { ...task, toolResult: { details: { delegationId: "delegate", status: "completed" } } };
     const completeEntries = buildTranscriptEntries(messages.map(m => m.id === task.id ? completedTask : m)).entries;
     const completeHistory = completeEntries.slice(0, -1);
+    const completedTurn = completeHistory.find(entry => entry.kind === "assistant-turn");
+    sessionReadingState("completed-fixture").disclosures.set(disclosureKey("turn", completedTurn.id), { open: true });
     const completedHtml = renderToStaticMarkup(createElement(I18nextProvider, { i18n },
       createElement(SlotSessionProvider, { sessionId: "fixture" },
-        createElement(TranscriptHistory, { entries: completeHistory, isRunning: true,
-          liveDelegations: collectLiveDelegationEntries(completeHistory, completeEntries.at(-1), true) }))));
+        createElement(TranscriptDisclosureProvider, { sessionId: "completed-fixture" },
+          createElement(TranscriptHistory, { entries: completeHistory, isRunning: true,
+            liveDelegations: collectLiveDelegationEntries(completeHistory, completeEntries.at(-1), true) })))));
     assert.match(completedHtml, /Subagent completed/);
     assert.doesNotMatch(completedHtml, /Stop explorer/);
   } finally { await vite.close(); }
