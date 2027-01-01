@@ -8,11 +8,12 @@ import {
   type ProjectGroupRecord,
   type ProjectGroupRoot,
   type ProjectGroupUpdateResult,
+  type SharedProjectRoot,
 } from "@pi-desktop/shared";
 import { api } from "../lib/api";
 import { MAX_PROJECT_NAME_CHARS } from "../lib/sidebar-preferences";
 import { useAppStore } from "../stores/app-store";
-import { OverlayBackdrop, Button, Input, TooltipButton } from "./ui";
+import { OverlayBackdrop, Button, Checkbox, Input, TooltipButton } from "./ui";
 import {
   IconClose,
   IconFolder,
@@ -67,6 +68,7 @@ export function ProjectEditDialog({
     project.roots?.slice().sort((a, b) => a.position - b.position).map((root) => root.path) ??
       [project.path],
   );
+  const [sharedRoots, setSharedRoots] = useState<SharedProjectRoot[]>([]);
   const [primaryPath, setPrimaryPath] = useState(project.path);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -96,6 +98,7 @@ export function ProjectEditDialog({
         setGroup(resolved);
         setName(resolved.name);
         setPrimaryPath(resolved.primaryPath);
+        setSharedRoots(resolved.sharedRoots ?? []);
         setFolders(
           resolved.roots
             .slice()
@@ -151,7 +154,7 @@ export function ProjectEditDialog({
     };
   }, [onClose]);
 
-  const addFolders = async () => {
+  const addFolders = async (shared = false) => {
     if (group?.remote) return;
     if (busyRef.current || folderPickerInFlightRef.current) return;
     folderPickerInFlightRef.current = true;
@@ -159,12 +162,19 @@ export function ProjectEditDialog({
     try {
       const result = await api.pickProjectFolders();
       if (result.canceled || result.folders.length === 0) return;
-      setFolders((current) => [
-        ...current,
-        ...result.folders.filter(
-          (path) => !current.some((existing) => samePath(existing, path)),
-        ),
-      ]);
+      if (shared) {
+        setSharedRoots((current) => [
+          ...current,
+          ...result.folders
+            .filter((path) => !current.some((root) => samePath(root.path, path)))
+            .map((path) => ({ path, granted: false })),
+        ]);
+      } else {
+        setFolders((current) => [
+          ...current,
+          ...result.folders.filter((path) => !current.some((existing) => samePath(existing, path))),
+        ]);
+      }
     } catch (error) {
       onError(error);
     } finally {
@@ -194,7 +204,10 @@ export function ProjectEditDialog({
         : undefined;
       const result: ProjectGroupUpdateResult = group.remote
         ? await api.renameProjectGroup(group.id, trimmedName)
-        : await api.updateProjectGroup(group.id, trimmedName, folders, primaryPath, protectedPaths);
+        : await api.updateProjectGroup(
+            group.id, trimmedName, folders, primaryPath, protectedPaths,
+            JSON.stringify(sharedRoots) === JSON.stringify(group.sharedRoots ?? []) ? undefined : sharedRoots,
+          );
       if (result.relocatedFrom) {
         useAppStore.getState().applyProjectRelocation(
           result.relocatedFrom, result.group.primaryPath, result.group.name, result.sidebarRelocations,
@@ -392,6 +405,51 @@ export function ProjectEditDialog({
                 </span>
               </Button> : null}
             </section>
+            {group && !group.remote ? (
+              <section className="project-create-dialog-section" aria-labelledby="project-shared-folders-heading">
+                <h3 id="project-shared-folders-heading" className="project-create-dialog-section-title">
+                  {t("project.sharedFoldersTitle")}
+                </h3>
+                <p className="project-edit-dialog-description">{t("project.sharedFoldersDescription")}</p>
+                {sharedRoots.length > 0 ? (
+                  <div className="project-create-dialog-folder-list" role="list">
+                    {sharedRoots.map((root) => (
+                      <div className="project-create-folder-row" key={root.path} role="listitem">
+                        <span className="project-create-folder-copy" title={root.path}>
+                          <span className="project-create-folder-name">{folderName(root.path)}</span>
+                          <span className="project-create-folder-path">{folderParent(root.path)}</span>
+                        </span>
+                        <Checkbox
+                          label={t("project.sharedFolderGrant")}
+                          aria-label={`${t("project.sharedFolderGrant")}: ${folderName(root.path)}`}
+                          checked={root.granted}
+                          disabled={busy}
+                          onChange={(event) => {
+                            const granted = event.currentTarget.checked;
+                            setSharedRoots((current) => current.map((entry) =>
+                              entry.path === root.path ? { ...entry, granted } : entry,
+                            ));
+                          }}
+                        />
+                        <TooltipButton
+                          className="project-create-folder-remove"
+                          type="button"
+                          tooltip={t("project.createRemoveFolder")}
+                          ariaLabel={`${t("project.createRemoveFolder")}: ${folderName(root.path)}`}
+                          disabled={busy}
+                          onClick={() => setSharedRoots((current) => current.filter((entry) => entry.path !== root.path))}
+                        >
+                          <IconX size={15} />
+                        </TooltipButton>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                <Button type="button" disabled={busy || folderPickerBusy} onClick={() => void addFolders(true)}>
+                  {t("project.addSharedFolder")}
+                </Button>
+              </section>
+            ) : null}
           </div>
 
           <div className="project-create-dialog-actions">

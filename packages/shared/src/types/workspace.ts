@@ -44,12 +44,19 @@ export type ProjectGroupRoot = {
   position: number;
 };
 
+export type SharedProjectRoot = {
+  path: string;
+  granted: boolean;
+};
+
 export type ProjectGroupRecord = {
   remote?: RemoteWorkspace;
   id: string;
   name: string;
   primaryPath: string;
   roots: ProjectGroupRoot[];
+  /** Local file tool grants, independent of project and session ownership. */
+  sharedRoots?: SharedProjectRoot[];
   createdAt: number;
   updatedAt: number;
   pinned: boolean;

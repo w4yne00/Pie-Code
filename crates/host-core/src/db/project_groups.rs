@@ -8,6 +8,7 @@ use super::repositories::{
     canonical_project_path, normalize_project_memory_entries, project_display_name,
     render_project_memory_entries, MAX_PROJECT_MEMORY_BYTES,
 };
+use super::shared_project_roots::SharedProjectRoot;
 
 const GROUP_NAMESPACE: &str = "projectGroups";
 const GROUP_MEMORY_NAMESPACE: &str = "projectGroupMemory";
@@ -55,6 +56,8 @@ pub struct ProjectGroupRecord {
     pub name: String,
     pub primary_path: String,
     pub roots: Vec<ProjectGroupRoot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_roots: Vec<SharedProjectRoot>,
     pub created_at: i64,
     pub updated_at: i64,
     pub pinned: bool,
@@ -89,6 +92,11 @@ pub(crate) struct ProjectGroupUpdate {
     pub sidebar_relocations: Option<Vec<SidebarProjectRelocation>>,
 }
 
+pub(crate) struct ProjectFolderPolicy<'a> {
+    pub protected_paths: &'a [&'a str],
+    pub shared_roots: Option<&'a [SharedProjectRoot]>,
+}
+
 fn group_from_value(raw: &str) -> Result<ProjectGroupRecord> {
     let group: ProjectGroupRecord = serde_json::from_str(raw)?;
     if group.id.trim().is_empty() || group.name.trim().is_empty() {
@@ -104,6 +112,7 @@ fn group_from_value(raw: &str) -> Result<ProjectGroupRecord> {
         remote.validate()?;
         if group.primary_path != format!("{REMOTE_PROJECT_PREFIX}{}", group.id)
             || group.roots.len() != 1
+            || !group.shared_roots.is_empty()
         {
             return Err(anyhow!("invalid remote project identity"));
         }
@@ -123,6 +132,7 @@ fn legacy_group(project: &ProjectRecord) -> ProjectGroupRecord {
             name: project.name.clone(),
             position: 0,
         }],
+        shared_roots: Vec::new(),
         created_at: project.created_at,
         updated_at: project.last_opened_at,
         pinned: project.pinned,
@@ -179,6 +189,7 @@ impl Database {
                 name: name.to_string(),
                 position: 0,
             }],
+            shared_roots: Vec::new(),
             created_at: now,
             updated_at: now,
             pinned: false,
@@ -346,6 +357,7 @@ impl Database {
                 position: position as i64,
             })
             .collect::<Vec<_>>();
+        let tx = self.conn.unchecked_transaction()?;
         for path in &canonical_paths {
             self.ensure_project(path, false)?;
         }
@@ -354,6 +366,7 @@ impl Database {
             name: name.to_string(),
             primary_path: canonical_paths[0].clone(),
             roots,
+            shared_roots: Vec::new(),
             created_at: now,
             updated_at: now,
             pinned: false,
@@ -363,6 +376,7 @@ impl Database {
             remote: None,
         };
         self.kv_set(GROUP_NAMESPACE, &group.id, &serde_json::to_value(&group)?)?;
+        tx.commit()?;
         Ok(group)
     }
 
@@ -372,6 +386,7 @@ impl Database {
     /// stored primary is kept when it is `None`, and dropping it from `paths`
     /// without naming a replacement is refused. The primary root always stays
     /// first, so naming another root reorders the group around it.
+    #[cfg(test)]
     pub(crate) fn update_project_group(
         &self,
         id: &str,
@@ -379,6 +394,28 @@ impl Database {
         paths: &[String],
         primary: Option<&str>,
         protected_paths: &[&str],
+        check_relocation: impl FnOnce(&str, &str) -> Result<()>,
+    ) -> Result<ProjectGroupUpdate> {
+        self.update_project_group_with_sharing(
+            id,
+            name,
+            paths,
+            primary,
+            ProjectFolderPolicy {
+                protected_paths,
+                shared_roots: None,
+            },
+            check_relocation,
+        )
+    }
+
+    pub(crate) fn update_project_group_with_sharing(
+        &self,
+        id: &str,
+        name: &str,
+        paths: &[String],
+        primary: Option<&str>,
+        policy: ProjectFolderPolicy<'_>,
         check_relocation: impl FnOnce(&str, &str) -> Result<()>,
     ) -> Result<ProjectGroupUpdate> {
         let name = name.trim();
@@ -391,7 +428,10 @@ impl Database {
         };
         if current.remote.is_some() {
             let keeps_current_primary = primary.is_none_or(|path| path == current.primary_path);
-            if paths != [current.primary_path.clone()] || !keeps_current_primary {
+            if paths != [current.primary_path.clone()]
+                || !keeps_current_primary
+                || policy.shared_roots.is_some_and(|roots| !roots.is_empty())
+            {
                 return Err(anyhow!("remote project folder binding cannot be changed"));
             }
             let group = self.rename_project_group(&current.id, name)?;
@@ -440,6 +480,14 @@ impl Database {
         let mut ordered = vec![primary.clone()];
         ordered.extend(selected.into_iter().filter(|path| path != &primary));
 
+        self.check_exclusive_project_path(&primary)?;
+        let shared_roots = match policy.shared_roots {
+            Some(requested) => {
+                self.validate_shared_project_roots(requested, &current.shared_roots, &ordered)?
+            }
+            None => current.shared_roots.clone(),
+        };
+
         let removed = current
             .roots
             .iter()
@@ -477,7 +525,8 @@ impl Database {
         };
 
         if relocated_from.is_some()
-            && protected_paths
+            && policy
+                .protected_paths
                 .iter()
                 .any(|path| canonical_project_path(path).as_deref() == Some(primary.as_str()))
         {
@@ -536,7 +585,7 @@ impl Database {
             None
         };
 
-        if current.legacy && ordered.len() == 1 {
+        if current.legacy && ordered.len() == 1 && shared_roots.is_empty() {
             self.conn
                 .prepare_cached("UPDATE projects SET name = ?1 WHERE path = ?2")?
                 .execute(params![name, primary])?;
@@ -583,6 +632,7 @@ impl Database {
             name: name.to_string(),
             primary_path: primary,
             roots,
+            shared_roots,
             created_at: current.created_at,
             updated_at: now,
             pinned: current.pinned,
@@ -698,6 +748,11 @@ impl Database {
             name: current.name,
             primary_path: primary,
             roots,
+            shared_roots: if current.primary_path == removed {
+                Vec::new()
+            } else {
+                current.shared_roots
+            },
             created_at: current.created_at,
             updated_at: now,
             pinned: current.pinned,
@@ -851,9 +906,21 @@ impl Database {
         if group.legacy {
             return Ok(None);
         }
+        let mut roots = group.roots;
+        for shared in group.shared_roots.into_iter().filter(|root| root.granted) {
+            if Path::new(&shared.path).is_dir()
+                && canonical_project_path(&shared.path).as_deref() == Some(&shared.path)
+            {
+                roots.push(ProjectGroupRoot {
+                    name: project_display_name(&shared.path),
+                    path: shared.path,
+                    position: roots.len() as i64,
+                });
+            }
+        }
         Ok(Some(ProjectGroupContextRecord {
             group_id: group.id.clone(),
-            roots: group.roots,
+            roots,
             instructions: self.get_project_group_instructions(&group.id)?,
             memory: self.get_project_group_memory(&group.id)?,
             remote: group.remote,

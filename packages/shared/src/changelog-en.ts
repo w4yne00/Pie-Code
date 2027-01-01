@@ -12,6 +12,7 @@ export const enEntries: ChangelogEntry[] = [
       "Review storage use before clearing file history. Originals and exported copies are kept.",
       "Queued messages survive session switches and restarts, and Send now keeps its row until the reply is safely stored; immediate sending and answer versions are preserved.",
       "Background results stay with their session after a runtime interruption, appear once, and a clean exit is labeled as an exit rather than a failure.",
+      "Share a folder across projects and control each project’s agent access separately.",
     ],
   },
   {

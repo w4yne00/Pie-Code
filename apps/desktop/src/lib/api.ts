@@ -93,6 +93,7 @@ import type {
   PluginReviewTicker,
   ProjectRecord,
   ProjectGroupRecord,
+  SharedProjectRoot,
   ProjectGroupUpdateResult,
   ProjectMemory,
   ProjectMemoryEntry,
@@ -1129,6 +1130,7 @@ export const api = {
     folders: string[],
     primary?: string,
     protectedPaths?: string[],
+    sharedRoots?: SharedProjectRoot[],
   ) =>
     invoke<ProjectGroupUpdateResult>(IPC.invoke.projectGroupUpdate, {
       groupId,
@@ -1136,6 +1138,7 @@ export const api = {
       folders,
       ...(primary ? { primary } : {}),
       ...(protectedPaths?.length ? { protectedPaths } : {}),
+      ...(sharedRoots !== undefined ? { sharedRoots } : {}),
     }),
   getProjectGroupMemory: (groupId: string) =>
     invoke<{ memory: ProjectMemory }>(IPC.invoke.projectGroupMemoryGet, { groupId }),

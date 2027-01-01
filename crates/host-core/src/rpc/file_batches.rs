@@ -35,8 +35,16 @@ pub(super) fn verify_root(
     .map_err(worktree_rpc::to_rpc)?;
     let own = delegated.is_some();
     let current = match delegated {
-        Some(path) => Some(path.to_string_lossy().into_owned()),
-        None => resolve_tool_workspace_for_call(state, &call.session_id, &call.args)?,
+        Some(root) => {
+            let root = root.to_string_lossy().into_owned();
+            if let Some(path) = shared_roots::tool_path(&call.tool_name, &call.args) {
+                shared_roots::resolve(state, &root, path, false)?;
+            }
+            Some(root)
+        }
+        None => {
+            resolve_tool_workspace_for_call(state, &call.session_id, &call.tool_name, &call.args)?
+        }
     };
     if current.as_deref() != expected {
         return Err(rpc_err(

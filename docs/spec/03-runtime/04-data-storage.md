@@ -128,6 +128,16 @@ legacy group; removing a root from group membership never deletes sessions or fi
 Existing path projects are projected as legacy single-root groups at read time;
 their path-scoped memory and filesystem instructions remain readable.
 
+Pie schema v38 permits optional `sharedRoots: [{ path, granted }]` on a local
+project group. These registrations do not create project rows, and existing
+exclusive roots are not migrated into shared registrations. The v37 to v38
+step backs up the database and advances its version so older builds reject a
+profile whose shared grants they cannot enforce. Earlier upgrade steps still
+run in sequence. Profile relocation remaps registrations inside the copied data
+root, preserves external paths and decisions, and refuses overlapping or
+unverifiable remaps before committing the database rewrite. Shared grants are
+local to the profile and are not recreated by configuration sync.
+
 Replacing a missing sole local root with one new folder keeps the original
 project row and its session and task ownership. The host updates the canonical
 path, moves path-scoped project memory and bound scheduled-task workspace paths

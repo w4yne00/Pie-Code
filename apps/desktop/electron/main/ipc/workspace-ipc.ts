@@ -311,6 +311,7 @@ export function registerWorkspaceIpc({
       folders?: unknown;
       primary?: unknown;
       protectedPaths?: unknown;
+      sharedRoots?: unknown;
     } = {}) => {
       if (!host) throw new Error("host unavailable");
       const groupId = typeof input.groupId === "string" ? input.groupId.trim() : "";
@@ -330,6 +331,7 @@ export function registerWorkspaceIpc({
           name,
           folders,
           ...(primary ? { primary } : {}),
+          ...(input.sharedRoots !== undefined ? { sharedRoots: input.sharedRoots } : {}),
         });
         void refreshProjectGroups(host);
         return result;
@@ -363,6 +365,7 @@ export function registerWorkspaceIpc({
         folders: safeFolders,
         ...(safePrimary ? { primary: safePrimary } : {}),
         ...(protectedPaths.length ? { protectedPaths } : {}),
+        ...(input.sharedRoots !== undefined ? { sharedRoots: input.sharedRoots } : {}),
       });
       projectUpdates.add(update);
       const updated = await update.finally(() => { projectUpdates.delete(update); });
