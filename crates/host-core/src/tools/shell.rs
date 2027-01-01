@@ -650,6 +650,12 @@ fn windows_path_exists_as_non_directory(path: &Path) -> bool {
     }
 }
 
+#[cfg(all(test, unix))]
+pub(crate) fn isolate_test_shell(env: &mut Vec<(String, String)>, home: &Path) {
+    env.push(("HOME".into(), home.to_string_lossy().into_owned()));
+    env.push(("BASH_ENV".into(), String::new()));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

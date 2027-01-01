@@ -10,6 +10,10 @@ async fn retains_output_when_the_process_exits_before_supervision_starts() {
         "printf final-stdout; printf final-stderr >&2"
     };
     let config = resolve_runner_config(shell, command, dir.path(), None).unwrap();
+    #[cfg(unix)]
+    let mut config = config;
+    #[cfg(unix)]
+    crate::tools::shell::isolate_test_shell(&mut config.extra_env, dir.path());
     let runner = tools::spawn_tool_runner(&config, None).await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
         while !runner.wait_task.is_finished() {

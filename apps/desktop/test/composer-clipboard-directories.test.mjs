@@ -60,15 +60,15 @@ test("macOS Finder file-list metadata is decoded in full", { skip: process.platf
 test("an asynchronous Windows clipboard probe keeps the event loop responsive", async () => {
   // Keep the probe pending while verifying that unrelated event-loop work continues.
   const paths = ["C:\\slow folder"];
-  const slowProbe = () => new Promise(resolve => setTimeout(() => resolve(paths), 50));
-  let ticks = 0;
-  const spin = setInterval(() => ticks++, 5);
-  try {
-    assert.deepEqual(await nativeClipboardPaths(silentWindowsClipboard(), "win32", slowProbe), paths);
-  } finally {
-    clearInterval(spin);
-  }
-  assert.ok(ticks >= 3, "the event loop must keep running while the clipboard probe is pending");
+  let finishProbe;
+  const probe = new Promise(resolve => { finishProbe = resolve; });
+  let settled = false;
+  const result = nativeClipboardPaths(silentWindowsClipboard(), "win32", () => probe)
+    .then(value => { settled = true; return value; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(settled, false, "the probe is still pending after other event-loop work");
+  finishProbe(paths);
+  assert.deepEqual(await result, paths);
 });
 
 test("macOS Finder metadata is piped to plutil asynchronously", async () => {
