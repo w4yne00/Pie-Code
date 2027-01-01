@@ -127,13 +127,17 @@ async fn shared_roots_grants_are_independent_and_primary_claims_are_refused() {
     assert_access(&f.state, &b_session, shared, false).await;
     f.grant(&b, &f.b, true).await;
     assert_access(&f.state, &b_session, shared, true).await;
+    let padded = format!(" {} ", shared.display());
+    let allowed_search = file_tool(&f.state, &b_session, "Glob", Path::new(&padded))
+        .await
+        .unwrap();
+    assert_eq!(allowed_search["ok"], true);
     f.grant(&a, &f.a, false).await;
     rpc(&f.state, "workspace.set", json!({ "path": f.b }))
         .await
         .unwrap();
     assert_access(&f.state, &a_session, shared, false).await;
     assert_access(&f.state, &b_session, shared, true).await;
-    let padded = format!(" {} ", shared.display());
     let denied_search = file_tool(&f.state, &a_session, "Glob", Path::new(&padded))
         .await
         .unwrap_err();
@@ -287,4 +291,187 @@ async fn shared_roots_revocation_blocks_a_write_waiting_for_approval() {
     let error = call.await.unwrap().unwrap_err();
     assert_eq!(error.data.unwrap()["errorCode"], "WORKSPACE_PATH_DENIED");
     assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn shared_roots_edit_move_requires_its_own_destination_grant() {
+    let f = Fixture::new();
+    let (group, session) = f.create("A", &f.a).await;
+    let source = Path::new(&f.a).join("original.txt");
+    let destination = Path::new(&f.shared).join("moved.txt");
+    let read = file_tool(&f.state, &session, "Read", &source)
+        .await
+        .unwrap();
+    let params = json!({
+        "sessionId": session, "toolCallId": "move", "toolName": "Edit",
+        "mode": "agent", "permissionScope": "auto",
+        "args": { "path": source, "tag": read["content"]["tag"],
+                  "ops": format!("MV {}", destination.display()) },
+    });
+    f.grant(&group, &f.a, false).await;
+    let error = rpc(&f.state, "tools.execute", params.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(error.data.unwrap()["errorCode"], "WORKSPACE_PATH_DENIED");
+    assert_eq!(fs::read(&source).unwrap(), b"original");
+    assert!(!destination.exists());
+
+    f.grant(&group, &f.a, true).await;
+    let mut pending = params.clone();
+    pending["permissionScope"] = json!("ask");
+    let (tx, mut notifications) = mpsc::unbounded_channel();
+    let state = f.state.clone();
+    let call =
+        tokio::spawn(async move { handle_request(state, "tools.execute", pending, tx).await });
+    let message = tokio::time::timeout(std::time::Duration::from_secs(10), notifications.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let notification: Value = serde_json::from_str(&message).unwrap();
+    assert_eq!(notification["method"], "permissions.request");
+    f.grant(&group, &f.a, false).await;
+    rpc(
+        &f.state,
+        "permissions.resolve",
+        json!({
+            "requestId": notification["params"]["requestId"], "decision": "allow-once"
+        }),
+    )
+    .await
+    .unwrap();
+    let error = call.await.unwrap().unwrap_err();
+    assert_eq!(error.data.unwrap()["errorCode"], "WORKSPACE_PATH_DENIED");
+    assert_eq!(fs::read(&source).unwrap(), b"original");
+    assert!(!destination.exists());
+
+    f.grant(&group, &f.a, true).await;
+    let moved = rpc(&f.state, "tools.execute", params).await.unwrap();
+    assert_eq!(moved["ok"], true, "{moved}");
+    assert!(!source.exists());
+    assert_eq!(fs::read(&destination).unwrap(), b"original");
+}
+
+#[tokio::test]
+async fn shared_roots_rejects_managed_session_directories() {
+    let f = Fixture::new();
+    let (_, a_session) = f.create("A", &f.a).await;
+    let (b, _) = f.create("B", &f.b).await;
+    for dir in [
+        scratch::session_dir(&f.profile, &a_session).unwrap(),
+        visualizations::session_dir(&f.profile, &a_session).unwrap(),
+        crate::session_worktrees::lifecycle::worktrees_dir(&f.profile),
+    ] {
+        let candidate = dir.join("files");
+        fs::create_dir_all(&candidate).unwrap();
+        let result = rpc(
+            &f.state,
+            "project.group.update",
+            json!({
+                "groupId": b, "name": "B", "folders": [f.b],
+                "sharedRoots": [{"path": candidate, "granted": false}],
+            }),
+        )
+        .await;
+        assert!(
+            result.is_err(),
+            "managed path was registered: {}",
+            candidate.display()
+        );
+    }
+}
+
+#[tokio::test]
+async fn shared_roots_preserve_the_legacy_project_id_when_saved() {
+    let f = Fixture::new();
+    let session = rpc(&f.state, "session.create", json!({"projectPath": f.a}))
+        .await
+        .unwrap();
+    let before = rpc(&f.state, "project.groups.list", json!({}))
+        .await
+        .unwrap();
+    let id = before["groups"][0]["id"].as_str().unwrap();
+    f.grant(id, &f.a, false).await;
+    let renamed = rpc(
+        &f.state,
+        "project.group.rename",
+        json!({
+            "groupId": id, "name": "Same project",
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(renamed["group"]["id"], id);
+    assert_eq!(renamed["group"]["sharedRoots"][0]["granted"], false);
+    let session_id = session["session"]["id"].as_str().unwrap();
+    let state = f.state.lock().await;
+    let binding = sessions::session_summary(&state.db, session_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(binding.project_path.as_deref(), Some(f.a.as_str()));
+    drop(state);
+
+    let relocated = Path::new(&f.a).with_file_name("relocated");
+    fs::rename(&f.a, &relocated).unwrap();
+    let result = rpc(
+        &f.state,
+        "project.group.update",
+        json!({
+            "groupId": id, "name": "Same project", "folders": [relocated], "primary": relocated,
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["group"]["id"], id);
+    fs::create_dir(&f.a).unwrap();
+    rpc(&f.state, "session.create", json!({"projectPath": f.a}))
+        .await
+        .unwrap();
+    let groups = rpc(&f.state, "project.groups.list", json!({}))
+        .await
+        .unwrap();
+    let groups = groups["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 2);
+    let new_project = groups
+        .iter()
+        .find(|group| group["primaryPath"] == f.a)
+        .unwrap();
+    assert_ne!(new_project["id"], id);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shared_roots_do_not_rebind_a_persisted_project_owner() {
+    let f = Fixture::new();
+    let (a, _) = f.create("A", &f.a).await;
+    let (b, _) = f.create("B", &f.b).await;
+    f.grant(&a, &f.a, false).await;
+    f.grant(&b, &f.b, true).await;
+    let original = Path::new(&f.a);
+    let snapshot = original.with_file_name("former-a");
+    let state = f.state.lock().await;
+    assert_eq!(
+        state
+            .db
+            .project_group_for_session_path(&f.a)
+            .unwrap()
+            .unwrap()
+            .id,
+        a
+    );
+    fs::rename(original, &snapshot).unwrap();
+    std::os::unix::fs::symlink(&f.b, original).unwrap();
+    assert!(state
+        .db
+        .project_group_for_session_path(&f.a)
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        state
+            .db
+            .project_group_for_session_path(&f.b)
+            .unwrap()
+            .unwrap()
+            .id,
+        b
+    );
 }

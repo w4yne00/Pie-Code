@@ -10,7 +10,10 @@ Pie implements project-specific shared folder grants following the
 regression suite (`cargo test -p host-core --locked shared_roots`) covers two
 projects, a third project without a grant, primary-root conflicts, read and
 write before and after revocation, a partial profile copy and retry, and
-project removal. `pnpm test:e2e:project-edit` covers adding a shared folder,
+project removal, Edit moves, and rejection of managed session folders.
+`node --test apps/desktop/test/project-edit.test.mjs` checks that the registered
+Main IPC handler forwards grant, revoke, omission, and clearing to the Host.
+`pnpm test:e2e:project-edit` covers adding a shared folder,
 grants starting off, saving access, and reopening and revoking access.
 
 - **Preconditions**: Use an isolated profile and the target offline ARM64
@@ -25,12 +28,17 @@ grants starting off, saving access, and reopening and revoking access.
    shared original outside both projects and the profile. Record the SHA-256
    hashes of the originals and the copy. Use separate files in the shared root
    for write probes.
+   Verify that a folder under application-managed session storage cannot be
+   registered. Saving the first shared folder on a legacy project preserves its
+   group and session IDs.
 2. With neither project granted access, verify that reads and writes from
    both sessions are denied and denied writes leave the files unchanged. Grant
    access to A only. Verify A can read and write while B is still denied. Grant
    access to B and confirm both sessions can read and write. Revoke A and
    verify A is denied while B still has access, including after restart and
    when switching tabs.
+   Verify an Edit move into the shared folder is denied for A and leaves both
+   operands unchanged. B can move its own fixture file into the shared folder.
 3. Relocate application storage and restart. Verify Settings shows the new
    storage location, A is still denied, and B can still read and write. Verify
    both sessions retain their project ownership and the fixture hashes match.

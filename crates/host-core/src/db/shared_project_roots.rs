@@ -16,6 +16,26 @@ pub(crate) fn paths_overlap(left: &Path, right: &Path) -> bool {
         || crate::workspace::lexically_inside(left, &right.to_string_lossy())
 }
 
+pub(crate) fn check_shareable_project_folder(data_dir: &Path, path: &Path) -> Result<()> {
+    let managed = [
+        crate::scratch::base_dir(data_dir),
+        crate::visualizations::base_dir(data_dir),
+        crate::session_worktrees::lifecycle::worktrees_dir(data_dir),
+        crate::transcripts::base_dir(data_dir),
+        data_dir.join(crate::review::REVIEW_DIR),
+        crate::session_artifacts::base_dir(data_dir),
+    ];
+    for folder in managed {
+        let canonical = canonical_project_path(&folder.to_string_lossy());
+        ensure!(
+            !paths_overlap(path, &folder)
+                && canonical.is_none_or(|canonical| !paths_overlap(path, Path::new(&canonical))),
+            "shared folder overlaps application-managed session storage"
+        );
+    }
+    Ok(())
+}
+
 impl Database {
     pub(crate) fn shared_project_root_paths(&self) -> Result<HashSet<String>> {
         let mut query = self.conn.prepare_cached(
@@ -61,6 +81,9 @@ impl Database {
             let path = Path::new(&canonical);
             ensure!(path.is_absolute(), "shared folder path must be absolute");
             let existing = previous.iter().find(|old| old.path == root.path);
+            if existing.is_none() || root.granted {
+                check_shareable_project_folder(self.data_dir(), path)?;
+            }
             // An unavailable folder can still be revoked. A changed symlink
             // target needs a new registration and must never inherit a grant.
             let stored = if let Some(old) = existing {

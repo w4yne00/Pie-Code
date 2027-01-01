@@ -73,8 +73,11 @@ async fn cancelling_transport_waiter_does_not_release_a_running_blocking_read_le
             hashline: None,
             visualization_root: None,
         },
-        Some(permit),
-        Some(resources),
+        Some(FileToolAdmission {
+            _permit: permit,
+            resources,
+            edit_move: None,
+        }),
     ));
     poll_fn(|cx| {
         assert!(execution.as_mut().poll(cx).is_pending());
@@ -178,8 +181,11 @@ async fn two_coordinated_blocking_writes_overlap_and_retain_cancelled_lease() {
                 hashline: None,
                 visualization_root: None,
             },
-            Some(Arc::new(permit)),
-            Some(resources),
+            Some(FileToolAdmission {
+                _permit: Arc::new(permit),
+                resources,
+                edit_move: None,
+            }),
         )));
     }
     for execution in &mut executions {

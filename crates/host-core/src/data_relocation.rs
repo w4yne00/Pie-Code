@@ -516,7 +516,7 @@ fn relocate_shared_folders(
 ) -> Result<bool> {
     use crate::db::{
         canonical_project_path, normalize_project_path,
-        shared_project_roots::{paths_overlap, SharedProjectRoot},
+        shared_project_roots::{check_shareable_project_folder, paths_overlap, SharedProjectRoot},
     };
     let mut changed = false;
     if let Some(shared) = value
@@ -542,6 +542,7 @@ fn relocate_shared_folders(
                 changed |= entry.path != expected;
                 entry.path = expected;
             }
+            check_shareable_project_folder(&roots.canonical_destination, Path::new(&entry.path))?;
             if projects
                 .iter()
                 .any(|(_, project)| paths_overlap(Path::new(project), Path::new(&entry.path)))

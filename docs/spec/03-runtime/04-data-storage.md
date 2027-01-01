@@ -137,6 +137,10 @@ run in sequence. Profile relocation remaps registrations inside the copied data
 root, preserves external paths and decisions, and refuses overlapping or
 unverifiable remaps before committing the database rewrite. Shared grants are
 local to the profile and are not recreated by configuration sync.
+Registration and relocation reject overlap with application-managed session
+storage, so session cleanup cannot remove files promised to another project.
+Materializing a legacy project to save a shared registration preserves its
+existing group ID and session ownership.
 
 Replacing a missing sole local root with one new folder keeps the original
 project row and its session and task ownership. The host updates the canonical

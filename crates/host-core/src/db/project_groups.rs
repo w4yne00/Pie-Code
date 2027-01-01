@@ -252,6 +252,8 @@ impl Database {
     pub fn list_project_groups(&self) -> Result<Vec<ProjectGroupRecord>> {
         let projects = self.list_projects()?;
         let stored = self.stored_project_groups()?;
+        let stored_ids: std::collections::HashSet<_> =
+            stored.iter().map(|group| group.id.clone()).collect();
         let mut used_paths = std::collections::HashSet::new();
         let mut groups = Vec::with_capacity(stored.len() + projects.len());
 
@@ -273,7 +275,13 @@ impl Database {
         }
         for project in projects {
             if !used_paths.contains(&project.path) {
-                groups.push(legacy_group(&project));
+                let mut group = legacy_group(&project);
+                // A legacy ID can outlive its original path after a shared
+                // folder is saved and the persisted group moves.
+                if stored_ids.contains(&group.id) {
+                    group.id = format!("legacy-project:{}", project.id);
+                }
+                groups.push(group);
             }
         }
         groups.sort_by(|left, right| {
@@ -294,6 +302,40 @@ impl Database {
             .list_project_groups()?
             .into_iter()
             .find(|group| group.roots.iter().any(|root| root.path == canonical)))
+    }
+
+    /// Resolve a durable session's owner without following a redirected project path.
+    pub(crate) fn project_group_for_session_path(
+        &self,
+        path: &str,
+    ) -> Result<Option<ProjectGroupRecord>> {
+        use super::project_path_migration::same_project_spelling;
+
+        if !Path::new(path).is_dir() {
+            return Ok(None);
+        }
+        let canonical = crate::workspace::simple_canonicalize(Path::new(path))
+            .ok()
+            .and_then(|path| normalize_project_path(&path.to_string_lossy()));
+        let Some(canonical) = canonical.filter(|canonical| same_project_spelling(path, canonical))
+        else {
+            return Ok(None);
+        };
+        let groups = self.stored_project_groups()?;
+        if let Some(index) = groups
+            .iter()
+            .position(|group| group.roots.iter().any(|root| root.path == path))
+        {
+            return Ok(groups.into_iter().nth(index));
+        }
+        for group in groups {
+            for root in &group.roots {
+                if self.group_path(&root.path)?.as_deref() == Some(&canonical) {
+                    return Ok(Some(group));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// The stored (non-legacy) project group that owns `path` as one of its
@@ -592,7 +634,12 @@ impl Database {
             let mut legacy = current;
             legacy.name = name.to_string();
             if relocated_from.is_some() {
-                legacy.id = format!("legacy:{primary}");
+                legacy.id = self
+                    .list_project_groups()?
+                    .into_iter()
+                    .find(|group| group.legacy && group.primary_path == primary)
+                    .ok_or_else(|| anyhow!("relocated legacy project group missing"))?
+                    .id;
                 legacy.primary_path = primary.clone();
                 legacy.roots[0].path = primary;
                 legacy.roots[0].name = name.to_string();
@@ -624,7 +671,7 @@ impl Database {
         detached_paths.retain(|path| !ordered.iter().any(|candidate| candidate == path));
 
         let group = ProjectGroupRecord {
-            id: if current.legacy {
+            id: if current.legacy && shared_roots.is_empty() {
                 Uuid::new_v4().to_string()
             } else {
                 current.id
@@ -907,9 +954,23 @@ impl Database {
             return Ok(None);
         }
         let mut roots = group.roots;
-        for shared in group.shared_roots.into_iter().filter(|root| root.granted) {
+        let shared_roots = if !group.shared_roots.is_empty()
+            && self
+                .project_group_for_session_path(path)?
+                .is_some_and(|owner| owner.id == group.id)
+        {
+            group.shared_roots
+        } else {
+            Vec::new()
+        };
+        for shared in shared_roots.into_iter().filter(|root| root.granted) {
             if Path::new(&shared.path).is_dir()
                 && canonical_project_path(&shared.path).as_deref() == Some(&shared.path)
+                && super::shared_project_roots::check_shareable_project_folder(
+                    self.data_dir(),
+                    Path::new(&shared.path),
+                )
+                .is_ok()
             {
                 roots.push(ProjectGroupRoot {
                     name: project_display_name(&shared.path),

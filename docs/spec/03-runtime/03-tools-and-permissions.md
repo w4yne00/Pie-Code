@@ -448,8 +448,11 @@ as binary content.
   an absolute path inside a registered shared folder. A denied or absent grant
   for a registered path fails before the ordinary external-path permission
   check, including in Auto. Assigning the folder to another project does not
-  transfer authorization. Queued file tools recheck the root after approval
-  and after admission. Dedicated worktrees keep their existing isolation.
+  transfer authorization. The Host uses the session's persisted project owner
+  and refuses a redirected project binding. An Edit move checks both its source
+  and destination independently before applying either change. Queued file
+  tools recheck their paths after approval and after admission. Dedicated
+  worktrees keep their existing isolation.
   This applies to Host file tools; shell and plugin permissions remain separate.
 - A project switch does not redirect or cancel a background session's tools;
   sessions A and B remain sandboxed to projects A and B respectively.

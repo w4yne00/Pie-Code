@@ -302,6 +302,8 @@ type ToolBudgetHealth = {
   with `{ path, granted }` rows. An omitted field preserves existing grants.
   Shared paths must be distinct from all exclusive roots. Different shared
   paths cannot overlap; identical paths may be registered in different groups.
+  Shared paths cannot overlap application-managed session storage. Saving a
+  legacy project's first shared registration preserves its existing group ID.
   Explicit `granted: false` revokes this group's access without forgetting the
   registration. A group update does not grant access in another group.
   An edit replacing the only local root with one other root relocates its

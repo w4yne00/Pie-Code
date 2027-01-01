@@ -119,11 +119,13 @@ and shared instructions. The first selected root is primary.
 
 ```ts
 type ProjectGroupRoot = { path: string; name: string; position: number };
+type SharedProjectRoot = { path: string; granted: boolean };
 type ProjectGroupRecord = {
   id: string;
   name: string;
   primaryPath: string;
   roots: ProjectGroupRoot[];
+  sharedRoots?: SharedProjectRoot[];
   createdAt: number;
   updatedAt: number;
   pinned: boolean;
@@ -139,6 +141,10 @@ shared by all sessions whose primary path belongs to the group. The first
 selected root is primary at creation; `project-group/update` may promote any
 other selected root by naming it as `primary`, and the host then stores that
 root first. The update returns `{ group, relocatedFrom?, sidebarRelocations? }`.
+Local project updates may pass `sharedRoots` to replace the shared folder
+registrations. Omission preserves the existing registrations, an empty array
+clears them, and `granted: false` revokes access while keeping the folder listed.
+Shared folders are independent of the exclusive `folders` and `primary` fields.
 A committed single-root relocation includes the old path and the ordered
 pending sidebar moves. The editor passes `protectedPaths` for folders with
 separate sidebar settings. Those settings and other independent destination

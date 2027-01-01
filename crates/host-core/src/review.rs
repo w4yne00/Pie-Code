@@ -24,7 +24,7 @@ pub(crate) mod query;
 #[cfg(test)]
 mod trim_tests;
 
-const REVIEW_DIR: &str = "review-changes";
+pub(crate) const REVIEW_DIR: &str = "review-changes";
 const MAX_SNAPSHOT_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_DIFF_BYTES: u64 = 512 * 1024;
 const MAX_DIFF_LINES: usize = 4000;

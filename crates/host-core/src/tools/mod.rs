@@ -942,6 +942,19 @@ pub struct ToolExecutionOptions<'a> {
     pub visualization_root: Option<&'a Path>,
 }
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct EditMove {
+    pub source: PathBuf,
+    pub destination: PathBuf,
+    pub shared_destination: bool,
+}
+
+pub(crate) struct FileToolAdmission {
+    pub _permit: Arc<crate::tool_budget::ToolPermit>,
+    pub resources: Arc<crate::file_resources::FileResources>,
+    pub edit_move: Option<EditMove>,
+}
+
 pub fn validate_timeout_ms(timeout_ms: Option<u64>) -> Result<(), (String, String)> {
     if let Some(timeout_ms) = timeout_ms {
         if timeout_ms == 0 || timeout_ms > MAX_TIMEOUT_MS {
@@ -1201,10 +1214,7 @@ async fn run_file_tool(
     args: &Value,
     allow_external_paths: bool,
     hashline: Option<&HashlineContext<'_>>,
-    lease: Option<(
-        Arc<crate::tool_budget::ToolPermit>,
-        Arc<crate::file_resources::FileResources>,
-    )>,
+    admission: Option<FileToolAdmission>,
 ) -> Result<Value, hashline::ToolError> {
     let workspace = workspace.map(Path::to_path_buf);
     let tool_name = tool_name.to_string();
@@ -1215,14 +1225,14 @@ async fn run_file_tool(
     tokio::task::spawn_blocking(move || {
         // Dropping the transport future does not stop this closure. It must
         // retain the lease until the actual filesystem body has returned.
-        let _file_lease = lease;
         #[cfg(test)]
         file_lease_tests::pause(
             workspace.as_deref(),
             args.get("path").and_then(Value::as_str),
         );
-        if let Some((_, resources)) = &_file_lease {
-            resources
+        if let Some(admitted) = &admission {
+            admitted
+                .resources
                 .validate(
                     workspace.as_deref(),
                     &roots,
@@ -1251,7 +1261,16 @@ async fn run_file_tool(
             "Write" => tool_write(workspace, roots, args, allow_external_paths, hashline)
                 .map_err(Into::into),
             // "Edit": the caller routes only these five file tools here.
-            _ => tool_edit(workspace, roots, args, allow_external_paths, hashline),
+            _ => tool_edit(
+                workspace,
+                roots,
+                args,
+                allow_external_paths,
+                hashline,
+                admission
+                    .as_ref()
+                    .and_then(|admitted| admitted.edit_move.as_ref()),
+            ),
         }
     })
     .await
@@ -1267,17 +1286,16 @@ pub async fn execute_tool_with_path_access(
     args: &Value,
     options: ToolExecutionOptions<'_>,
 ) -> ToolsExecuteResult {
-    execute_tool_with_file_lease(workspace, scratch, tool_name, args, options, None, None).await
+    execute_tool_with_file_lease(workspace, scratch, tool_name, args, options, None).await
 }
 
-pub async fn execute_tool_with_file_lease(
+pub(crate) async fn execute_tool_with_file_lease(
     workspace: Option<&Path>,
     scratch: Option<&Path>,
     tool_name: &str,
     args: &Value,
     options: ToolExecutionOptions<'_>,
-    file_lease: Option<Arc<crate::tool_budget::ToolPermit>>,
-    resources: Option<Arc<crate::file_resources::FileResources>>,
+    admission: Option<FileToolAdmission>,
 ) -> ToolsExecuteResult {
     let ToolExecutionOptions {
         timeout_ms: requested_timeout_ms,
@@ -1334,7 +1352,7 @@ pub async fn execute_tool_with_file_lease(
                 args,
                 allow_external_paths,
                 hashline.as_ref(),
-                file_lease.zip(resources),
+                admission,
             )
             .await
         }
@@ -1903,6 +1921,7 @@ fn tool_edit(
     args: &Value,
     allow_external_paths: bool,
     hashline: Option<&HashlineContext<'_>>,
+    admitted_move: Option<&EditMove>,
 ) -> Result<Value, hashline::ToolError> {
     let root = require_workspace(workspace).map_err(|(c, m)| hashline::ToolError::new(c, m))?;
     let path = args
@@ -1912,6 +1931,12 @@ fn tool_edit(
     let (resolved, root_kind) =
         resolve_tool_path_with_external(root, roots, path, allow_external_paths)
             .map_err(|e| hashline::ToolError::new(e.clone(), e))?;
+    if admitted_move.is_some_and(|expected| expected.source != resolved) {
+        return Err(hashline::ToolError::new(
+            "WORKSPACE_PATH_DENIED",
+            "Edit source changed after authorization",
+        ));
+    }
     if ignore_rules::is_sensitive_request(path, &resolved, false) {
         let (code, message) = ignore_rules::denied_error(path);
         return Err(hashline::ToolError::new(code, message));
@@ -2006,9 +2031,17 @@ fn tool_edit(
 
     let bytes = hashline::encode_success(&file);
     if let Some(dest) = &success.moved_to {
+        let allow_destination = allow_external_paths
+            || admitted_move.is_some_and(|expected| expected.shared_destination);
         let (dest_resolved, dest_root) =
-            resolve_tool_path_with_external(root, roots, dest, allow_external_paths)
+            resolve_tool_path_with_external(root, roots, dest, allow_destination)
                 .map_err(|e| hashline::ToolError::new(e.clone(), e))?;
+        if admitted_move.is_some_and(|expected| expected.destination != dest_resolved) {
+            return Err(hashline::ToolError::new(
+                "WORKSPACE_PATH_DENIED",
+                "Edit destination changed after authorization",
+            ));
+        }
         if ignore_rules::is_sensitive_request(dest, &dest_resolved, false) {
             let (code, message) = ignore_rules::denied_error(dest);
             return Err(hashline::ToolError::new(code, message));

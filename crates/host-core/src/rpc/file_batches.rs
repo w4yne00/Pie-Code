@@ -18,7 +18,7 @@ struct BatchAction {
 pub(super) fn verify_root(
     state: &AppState,
     call: &ToolsExecuteParams,
-    expected: Option<&str>,
+    expected: &shared_roots::ToolWorkspace,
 ) -> Result<bool, JsonRpcError> {
     if remote_tools::session_remote_workspace_optional(state, &call.session_id)?.is_some() {
         return Err(rpc_err(
@@ -27,33 +27,21 @@ pub(super) fn verify_root(
             "TOOL_CONTEXT_CHANGED",
         ));
     }
-    let delegated = crate::session_worktrees::delegate::tool_root(
-        &state.db,
+    let current = shared_roots::resolve_workspace(
+        state,
         &call.session_id,
         call.delegation_id.as_deref(),
-    )
-    .map_err(worktree_rpc::to_rpc)?;
-    let own = delegated.is_some();
-    let current = match delegated {
-        Some(root) => {
-            let root = root.to_string_lossy().into_owned();
-            if let Some(path) = shared_roots::tool_path(&call.tool_name, &call.args) {
-                shared_roots::resolve(state, &root, path, false)?;
-            }
-            Some(root)
-        }
-        None => {
-            resolve_tool_workspace_for_call(state, &call.session_id, &call.tool_name, &call.args)?
-        }
-    };
-    if current.as_deref() != expected {
+        &call.tool_name,
+        &call.args,
+    )?;
+    if &current != expected {
         return Err(rpc_err(
             1002,
             "tool workspace changed during admission",
             "TOOL_CONTEXT_CHANGED",
         ));
     }
-    Ok(own)
+    Ok(current.delegate_worktree)
 }
 
 pub(super) async fn handle(
