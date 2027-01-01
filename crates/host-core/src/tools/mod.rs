@@ -3859,12 +3859,22 @@ mod tests {
         let command = "[Console]::Error.Write('diagnostic'); exit 7";
         #[cfg(not(windows))]
         let command = "printf 'diagnostic' >&2; exit 7";
-        let result = execute_tool(
+        let shell_id = shell::catalog(None)
+            .effective
+            .map(|option| option.id)
+            .unwrap_or_else(|| shell::default_shell_id().to_string());
+        let options = BashExecutionOptions::local(shell_id, Some(15_000));
+        #[cfg(unix)]
+        let mut options = options;
+        #[cfg(unix)]
+        crate::tools::shell::isolate_test_shell(&mut options.extra_env, dir.path());
+        let result = execute_tool_with_options(
             Some(dir.path()),
             None,
             "Bash",
             &serde_json::json!({ "command": command }),
-            15_000,
+            Some(15_000),
+            Some(options),
         )
         .await;
 
