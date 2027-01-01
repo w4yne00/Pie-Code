@@ -52,6 +52,9 @@ workspace and scratch roots while Bash keeps the session's behavior.
 
 ### 5. Concurrency
 
+> Superseded by [Opt-in bounded delegation](opt-in-bounded-delegation.md):
+> the per-session limit is two and excess tasks queue.
+
 The running cap becomes 10 delegates per session, and `Task` fails with a tool
 error that tells the model to wait or stop first.
 

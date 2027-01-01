@@ -5277,8 +5277,10 @@ renderer's durable transcript reads. No real model or provider is contacted.
 - **Specs linked**: 03-runtime/02-agent-runtime.md §5f; ADR
   opt-in-bounded-delegation. **Acceptance**: C, E, Quality. **Milestone**:
   Pie 0.25.2. **Status**: `pnpm test:e2e:subagent-capacity` exercises real
-  runtime/provider transport with a loopback fixture; settings interaction,
-  cancellation and restart are covered by their focused tests. Host permission
+  runtime/provider transport with a loopback fixture, including recreation from
+  the captured queued Task snapshot and explicit continuation. Settings
+  interaction and cancellation are covered by focused tests and the isolated
+  Desktop stop fixture. Host permission
   coverage uses the `delegate_permission_scope_overrides_session_mode_without_opening_external_paths`
   test. Installed Kylin and actual intranet capacity qualification remain release
   gates; fixture results do not establish a deployment capacity.

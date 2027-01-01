@@ -5032,7 +5032,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const matches = (candidate: RuntimeProviderConfig | undefined) =>
       candidate?.modelId.trim().toLowerCase() === modelId;
     if (chain.latestModelKey) {
-      const keyed = binding(chain.latestModelKey) ??
+      const sessionKey = subagentModelKey({ providerId: this.provider.id, modelId: this.provider.modelId });
+      const keyed = (chain.latestModelKey.toLowerCase() === sessionKey.toLowerCase() ? this.provider : undefined) ??
+        binding(chain.latestModelKey) ??
         await this.resolveSubagentModel(chain.latestModelKey, parentEnded);
       // A known binding must not silently become a different account with the
       // same model id after its grant disappears.
@@ -5264,6 +5266,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           return this.subagentToolError(toolCallId, resumeLookup.message);
         }
         const resumedChain = resumeLookup?.ok ? resumeLookup.chain : undefined;
+        const executionTask = resumedChain?.latestStatus === "queued_interrupted" &&
+          resumedChain.interruptedTask && resumedChain.interruptedTask !== resumedChain.originalTask
+          ? `${resumedChain.interruptedTask}\n\n${task}` : task;
         // A resume keeps the chain's own binding (ADR 0279 §4): changing the
         // parent's session model must not strand a chain, and a delegate must
         // never swap models by accident. When the recorded binding is gone the
@@ -5417,7 +5422,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               parentToolCallId: toolCallId,
               delegationId: record.delegationId,
               scratchDir: this.scratchDir,
-              task,
+              task: executionTask,
               provider,
               infiniteProviderRetry: this.infiniteProviderRetry,
               thinkingLevel,
@@ -5516,7 +5521,16 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             turns: 0,
             toolCalls: 0,
           });
-        }, abortSignal);
+        }, abortSignal, (error: unknown) => {
+          const kind = error instanceof Error && /^[A-Za-z]+Error$/.test(error.name) ? error.name : "Error";
+          process.stderr.write(`[agent-runtime] delegation scheduler failed (session=${this.sessionId} delegation=${delegationId} type=${kind})\n`);
+          resolveStartup(`Could not initialize the ${definition.name} subagent. No work was started.`);
+          this.settleDelegation(record, {
+            agentName: definition.name, modelId: provider.modelId, thinkingLevel,
+            status: "failed", report: "", turns: 0, toolCalls: 0,
+            error: { code: "UNEXPECTED_DELEGATION_REJECTION", message: "The subagent could not complete." },
+          });
+        });
         if (!queued) {
           const error = await startup;
           if (error) return this.subagentToolError(toolCallId, error);
@@ -5541,6 +5555,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             startedAt,
             modelId: provider.modelId,
             thinkingLevel,
+            ...(queued && executionTask !== task ? { recoveryTask: executionTask } : {}),
+            ...(queued ? { modelKey: providerKey ||
+              subagentModelKey({ providerId: provider.id, modelId: provider.modelId }) } : {}),
             ...(resumedChain ? { resumedFrom: resume } : {}),
           },
         };
@@ -5657,7 +5674,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     // Resolve before event publication or bookkeeping: none of those side
     // effects may strand TaskWait or the parent's idle auto-resume.
     record.resolveCompletion();
-    this.publishModelBindings();
+    try {
+      this.publishModelBindings();
+    } catch {
+      process.stderr.write(
+        `[agent-runtime] model binding publication failed (session=${this.sessionId} delegation=${record.delegationId})\n`,
+      );
+    }
     try {
       if (result.usage) {
         this.turnSubagentUsage = addUsage(this.turnSubagentUsage, result.usage);
@@ -6732,7 +6755,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       if (precedingTaskIds.size === 0) return;
       const running = [...this.delegations.values()].filter(
         (record) =>
-          record.status === "running" &&
+          (record.status === "running" || record.status === "queued") &&
           record.writable === true &&
           record.parentToolCallId !== undefined &&
           precedingTaskIds.has(record.parentToolCallId),

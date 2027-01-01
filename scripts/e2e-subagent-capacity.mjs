@@ -23,13 +23,20 @@ const timeout = async (promise, description) => {
 };
 const gates = Object.fromEntries(["A", "B", "C"].map((id) => [id, deferred()]));
 const started = Object.fromEntries(["A", "B", "C"].map((id) => [id, deferred()]));
-const admitted = deferred();
+let admitted = deferred();
 const statuses = new Map();
 const requests = [];
 let active = 0;
 let peak = 0;
 let parentRequests = 0;
+let recoveryParentRequests = 0;
 let sequence = 0;
+let recoveryId;
+let queuedSnapshot;
+let queuedCallId;
+const taskArguments = new Map();
+let recoveryResult;
+const recoveryEvents = [];
 function respond(res, calls, content = "Finished") {
   res.writeHead(200, { "content-type": "text/event-stream" });
   const chunk = (delta, finishReason) => res.write(`data: ${JSON.stringify({
@@ -38,7 +45,9 @@ function respond(res, calls, content = "Finished") {
   })}\n\n`);
   chunk(calls ? { role: "assistant", tool_calls: calls.map((id, index) => ({
     index, id: `task_${id}`, type: "function", function: {
-      name: "Task", arguments: JSON.stringify({ agent: "explorer", task: `work ${id}` }),
+      name: "Task", arguments: JSON.stringify(id === "RECOVER"
+        ? { agent: "explorer", task: "Continue the interrupted task.", resume: recoveryId }
+        : { agent: "explorer", task: `work ${id}` }),
     },
   })) } : { role: "assistant", content }, null);
   chunk({}, calls ? "tool_calls" : "stop");
@@ -51,7 +60,9 @@ const server = createServer(async (req, res) => {
   const worker = body.messages.some((message) =>
     message.role === "system" && JSON.stringify(message.content).includes("CAPACITY_WORKER_FIXTURE"));
   if (!worker) {
-    respond(res, parentRequests++ === 0 ? ["A", "B", "C"] : undefined);
+    const recovering = JSON.stringify(body.messages).includes("Continue the interrupted task.");
+    respond(res, recoveryId && recovering ? (recoveryParentRequests++ === 0 ? ["RECOVER"] : undefined)
+      : (parentRequests++ === 0 ? ["A", "B", "C"] : undefined));
     return;
   }
   const user = body.messages.find((message) => message.role === "user");
@@ -67,7 +78,7 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const projectPath = await mkdtemp(join(tmpdir(), "pi-capacity-"));
-const runtime = new DesktopAgentRuntime({
+const options = {
   sessionId: "capacity-session", mode: "agent", thinkingLevel: "off", projectPath,
   provider: { id: "fixture", name: "Fixture", modelId: "fixture-model",
     baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: "", authKind: "none",
@@ -77,12 +88,22 @@ const runtime = new DesktopAgentRuntime({
     tools: ["Read"], source: "user" }],
   host: { onNotification: () => () => {}, call: async () => ({}) },
   onEvent: ({ event, parentToolCallId }) => {
+    if (!parentToolCallId && event.type === "tool_start" && event.toolName === "Task") {
+      taskArguments.set(event.toolCallId, event.args);
+    }
     if (!parentToolCallId && event.type === "tool_end" && event.toolCallId.startsWith("task_")) {
       statuses.set(event.toolCallId, event.result.details.status);
+      if (event.result.details.status === "queued") {
+        queuedSnapshot = event.result.details;
+        queuedCallId = event.toolCallId;
+      }
       if (statuses.size === 3) admitted.resolve();
     }
   },
-});
+};
+const runtime = new DesktopAgentRuntime(options);
+let recovered;
+let interrupted;
 try {
   const completion = runtime.prompt("Start three independent tasks.");
   await timeout(Promise.all([admitted.promise, started.A.promise, started.B.promise]), "two workers and queued task");
@@ -95,10 +116,49 @@ try {
   await timeout(completion, "parent completion");
   assert.equal(peak, 2);
   assert.deepEqual(requests.map(({ model }) => model), ["fixture-model", "fixture-model", "fixture-model"]);
-  console.log(JSON.stringify({ ok: true, peak, queued: 1, inheritedModel: "fixture-model" }));
+  await runtime.dispose();
+  // Interrupt a separate run while C is still queued, then restore the actual
+  // Task result captured before shutdown as the next runtime's transcript.
+  for (const id of ["A", "B", "C"]) { gates[id] = deferred(); started[id] = deferred(); }
+  admitted = deferred();
+  statuses.clear();
+  taskArguments.clear();
+  parentRequests = 0;
+  queuedSnapshot = undefined;
+  interrupted = new DesktopAgentRuntime(options);
+  const interruptedCompletion = interrupted.prompt("Start three more tasks.").catch(() => {});
+  await timeout(Promise.all([admitted.promise, started.A.promise, started.B.promise]), "interrupted queue");
+  assert.equal(requests.length, 5, "the third worker must still be queued");
+  const savedQueue = queuedSnapshot;
+  await timeout(interrupted.dispose(), "interrupt runtime");
+  for (const gate of Object.values(gates)) gate.resolve();
+  await interruptedCompletion;
+  queuedSnapshot = savedQueue;
+  recoveryId = queuedSnapshot.delegationId;
+  parentRequests = 0;
+  const queuedRow = {
+    id: queuedCallId, role: "tool", content: "", createdAt: new Date().toISOString(),
+    toolCallId: queuedCallId, toolName: "Task", toolStatus: "success",
+    toolArgs: taskArguments.get(queuedCallId), toolResult: { details: queuedSnapshot },
+  };
+  recovered = new DesktopAgentRuntime({ ...options, history: [queuedRow], onEvent: ({ event }) => {
+    recoveryEvents.push(event);
+    if (event.type === "tool_end" && event.toolCallId === "task_RECOVER") recoveryResult = event.result;
+  } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(requests.length, 5, "recovery must not start work before an explicit request");
+  await timeout(recovered.prompt("Continue the interrupted task."), "explicit recovery");
+  assert.ok(recoveryResult?.details?.delegationId && ["running", "queued"].includes(recoveryResult.details.status),
+    `explicit continuation must start: ${JSON.stringify(recoveryResult)}`);
+  assert.equal(requests.length, 6, JSON.stringify({ recoveryResult, recoveryEvents }));
+  assert.equal(requests[5].id, "C", "recovery preserves the queued task brief");
+  assert.equal(requests[5].model, "fixture-model");
+  console.log(JSON.stringify({ ok: true, peak, queued: 1, inheritedModel: "fixture-model", recovery: "manual" }));
 } finally {
   for (const gate of Object.values(gates)) gate.resolve();
   await runtime.dispose();
+  await interrupted?.dispose();
+  await recovered?.dispose();
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   await rm(projectPath, { recursive: true, force: true });

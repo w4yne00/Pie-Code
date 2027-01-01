@@ -5,7 +5,7 @@ export class DelegationScheduler {
 
   constructor(private readonly limit: number) {}
 
-  submit(start: () => Promise<void>, cancel: () => void, signal: AbortSignal): boolean {
+  submit(start: () => Promise<void>, cancel: () => void, signal: AbortSignal, fail: (error: unknown) => void): boolean {
     let queued = false;
     const onAbort = () => {
       const index = this.queue.indexOf(run);
@@ -16,9 +16,7 @@ export class DelegationScheduler {
     const run = () => {
       signal.removeEventListener("abort", onAbort);
       this.active += 1;
-      void start().catch(() => {
-        process.stderr.write("[agent-runtime] delegation scheduler failed to settle a task\n");
-      }).finally(() => {
+      void start().catch(fail).finally(() => {
         this.active -= 1;
         this.queue.shift()?.();
       });
