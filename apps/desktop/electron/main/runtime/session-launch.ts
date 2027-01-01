@@ -496,7 +496,7 @@ export function createSessionLaunchRuntime({
       disabledBuiltins: await disabledBuiltinSubagents(),
     });
     const subagentBindings = await resolveSubagentProviders({
-      definitions: subagentCatalog.definitions,
+      definitions: settings.subagentDelegationEnabled === true ? subagentCatalog.definitions : [],
       providers: providers.providers,
       getSecret: async (id: string) =>
         (await runtimeState.host!.call<{ value?: string }>("providers.getSecret", { id })).value,
@@ -531,7 +531,7 @@ export function createSessionLaunchRuntime({
     // extra RPC round-trip. Statically pinned entries from definitions take
     // precedence — they were resolved above with stricter diagnostics.
     const subagentModelKeys: string[] = [];
-    for (const row of providers.providers) {
+    for (const row of settings.subagentDelegationEnabled === true ? providers.providers : []) {
       if (!row.enabled) continue;
       for (const binding of row.models ?? []) {
         if (!binding.availableForSubagents) continue;
@@ -749,7 +749,7 @@ export function createSessionLaunchRuntime({
             source: "plugin" as const,
             root: extension.root,
           })),
-        subagents: subagentCatalog.definitions,
+        subagents: settings.subagentDelegationEnabled === true ? subagentCatalog.definitions : [],
         subagentProviders: subagentBindings.providers,
         subagentModelKeys,
       },

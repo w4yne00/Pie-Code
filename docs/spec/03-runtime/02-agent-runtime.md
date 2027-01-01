@@ -215,8 +215,8 @@ handoff, `waiting-model` while a provider request waits for its first assistant
 event, `preparing` after a tool batch and before the next request,
 `compacting` during a context checkpoint, `recovering` during a silent-turn
 re-run, `retrying` during a bounded provider backoff, and `waiting-subagents`
-while the parent waits for delegated work (including each running target's
-latest coarse child action). The renderer keeps the phase scoped to the session
+while the parent waits for queued or running delegates. The count includes both
+states, with the latest child action shown when available. The renderer keeps the phase scoped to the session
 and clears it when assistant or tool activity starts, or when the turn
 terminates. This is observability only; it does not add a second agent loop or
 a completion percentage.
@@ -1087,6 +1087,9 @@ transient and never restored into durable UI messages or transcript records.
 
 The session Agent can hand separable pieces of work to delegates that run in
 their own context, in the background, and report back on demand.
+Delegation is disabled unless the user enables it in Settings → Behavior →
+Execution. A change applies to the next prompt; it does not cancel work already
+running. Existing per-definition model and permission choices remain available.
 
 **Catalog.** Definitions are Markdown documents from two sources: the five
 builtins shipped inline in `agent-runtime` (`explorer`, `code-reviewer`,
@@ -1127,8 +1130,12 @@ the on-demand catalog of §7.1. Execution of all four is restricted to Agent mod
   unknown `agent`, an empty `task`, an unresolvable model pin and a definition
   whose tools are all unavailable each return a tool error explaining the
   failure rather than throwing), starts the delegate **in the background**, and
-  returns immediately with a `delegationId`. Starting fails with a tool error
-  when the session already runs `MAX_SUBAGENT_CONCURRENCY` (10) delegates.
+  returns immediately with a `delegationId`. At most two delegates run per
+  session. Further accepted tasks are `queued` until capacity becomes free.
+  `TaskWait`, `TaskList`, `TaskStop`, parent Stop, and disposal include queued
+  tasks; a cancelled queued task never starts. Queued tasks recovered after a
+  restart are interrupted and require an explicit `Task(resume: ...)` rather
+  than automatic replay. They use their original task brief when resumed.
 
   The `Task` tool accepts an optional `model` parameter
   (`"provider/modelId"`) that overrides the delegate's model for that run.
@@ -1979,7 +1986,7 @@ merging to the user, and how to resolve a merge conflict).
 | same session | single turn serial |
 | different sessions | limited parallel |
 | tools | sequential by default |
-| `Task` calls in one assistant message | parallel; 10 running delegates per session (ADR 0089) |
+| `Task` calls in one assistant message | parallel; two active delegates per session, excess tasks queued ([opt-in bounded delegation](../../adr/opt-in-bounded-delegation.md)) |
 
 Tool concurrency uses pi's ordered preparation and source-order result contract.
 Read/Glob/Grep remain parallel; Write/Edit join only after the local Host

@@ -1059,6 +1059,16 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
         return Ok(());
     };
     if object
+        .get("subagentDelegationEnabled")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        return Err(rpc_err(
+            1002,
+            "subagentDelegationEnabled must be a boolean",
+            "INVALID_PARAMS",
+        ));
+    }
+    if object
         .get("backgroundJobContinuationEnabled")
         .is_some_and(|value| !value.is_boolean())
     {
@@ -11230,6 +11240,42 @@ mod tests {
         let allowed = pending.await.unwrap().unwrap();
         assert_eq!(allowed["ok"], true);
         assert_eq!(allowed["content"]["root"], "external");
+
+        let denied_path = outside.join("denied.txt");
+        let (notify_tx, mut notify_rx) = mpsc::unbounded_channel();
+        let pending_state = state.clone();
+        let pending_session_id = session_id.clone();
+        let target = denied_path.to_string_lossy().into_owned();
+        let pending = tokio::spawn(async move {
+            handle_request(
+                pending_state,
+                "tools.execute",
+                json!({
+                    "sessionId": pending_session_id,
+                    "toolCallId": "delegate-write-denied",
+                    "toolName": "Write",
+                    "args": { "path": target, "content": "delegated" },
+                    "mode": "agent",
+                    "permissionScope": "accept-edits"
+                }),
+                notify_tx,
+            )
+            .await
+        });
+        let notification: Value = serde_json::from_str(&notify_rx.recv().await.unwrap()).unwrap();
+        let request_id = notification["params"]["requestId"].as_str().unwrap();
+        handle_request(
+            state.clone(),
+            "permissions.resolve",
+            json!({ "requestId": request_id, "decision": "deny" }),
+            mpsc::unbounded_channel().0,
+        )
+        .await
+        .unwrap();
+        let denied = pending.await.unwrap().unwrap();
+        assert_eq!(denied["ok"], false);
+        assert_eq!(denied["errorCode"], "TOOL_DENIED");
+        assert!(!denied_path.exists());
     }
 
     #[tokio::test]
@@ -12037,6 +12083,14 @@ mod image_generation_settings_tests {
 #[cfg(test)]
 mod update_settings_tests {
     use super::*;
+
+    #[test]
+    fn validates_subagent_delegation_setting() {
+        assert!(validate_settings_value(&json!({})).is_ok());
+        assert!(validate_settings_value(&json!({"subagentDelegationEnabled": true})).is_ok());
+        assert!(validate_settings_value(&json!({"subagentDelegationEnabled": false})).is_ok());
+        assert!(validate_settings_value(&json!({"subagentDelegationEnabled": "true"})).is_err());
+    }
 
     #[test]
     fn validates_update_preference_and_reminder_version() {

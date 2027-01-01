@@ -4,6 +4,7 @@ export const frEntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
     highlights: [
+      "Activez la délégation dans les paramètres. Deux sous-tâches au maximum s’exécutent par conversation ; les autres attendent.",
       "Recherchez les services configurés et réglez le budget et le seuil de compression de chaque modèle depuis la zone de saisie.",
       "Les extensions analysent les fichiers de façon asynchrone. Si un processus hôte ne répond plus, il est arrêté et vous pouvez réactiver l’extension.",
       "La mise à jour conserve les extensions installées. Vous pouvez choisir la version intégrée pour le prochain démarrage. Le gestionnaire de fichiers demande séparément les nouvelles autorisations de lecture et d’ouverture de liens externes.",

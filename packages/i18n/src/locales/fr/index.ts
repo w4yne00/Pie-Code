@@ -733,6 +733,8 @@ export const fr = {
     "subagentFinishedCount": "{{finished}}/{{total}} terminé",
     "subagentCreating": "Démarrage du sous-agent…",
     "subagentStatus": {
+      queued: "En attente",
+      interrupted: "Interrompu",
       "running": "En cours d'exécution",
       "completed": "Terminé",
       "timed_out": "Délai dépassé",
@@ -1823,6 +1825,8 @@ sklm: {
     "noResults": "Aucun paramètre correspondant",
     "enterToSend": "Entrez pour envoyer",
     "enterToSendDesc": "Désactivé : appuyez sur ⌘/Ctrl+Entrée pour envoyer.",
+    subagentDelegation: "Délégation aux sous-agents",
+    subagentDelegationDesc: "Autorise la délégation. Deux tâches au maximum sont exécutées par conversation ; les autres attendent. Désactivé par défaut. Les modifications prennent effet au prochain message et n’arrêtent pas les tâches en cours.",
     backgroundJobContinuation: "Reprendre après les tâches en arrière-plan",
     backgroundJobContinuationDesc: "Autoriser la reprise d’une conversation locale après les tests ou compilations demandés, avec les permissions actuelles. Désactivé par défaut. La désactivation annule les reprises en attente, sans arrêter les processus.",
     codemode: "Scripts Codemode",

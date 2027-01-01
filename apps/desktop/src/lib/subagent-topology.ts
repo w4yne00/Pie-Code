@@ -15,6 +15,8 @@ export type DelegationActivityItem = Extract<
 
 export type SubagentOutcome =
   | "running"
+  | "queued"
+  | "interrupted"
   | "completed"
   | "timed_out"
   | "aborted"
@@ -42,6 +44,8 @@ export function isDelegationActivityItem(
 
 const DELEGATION_STATUSES = new Set<SubagentOutcome>([
   "running",
+  "queued",
+  "interrupted",
   "completed",
   "timed_out",
   "aborted",
@@ -59,7 +63,7 @@ function asDelegationStatus(value: unknown): SubagentOutcome | null {
 /** TaskStop listed this row, so a `running` snapshot still means stopped. */
 function stoppedEntryStatus(value: unknown): SubagentOutcome {
   const status = asDelegationStatus(value);
-  return !status || status === "running" ? "stopped" : status;
+  return !status || status === "running" || status === "queued" ? "stopped" : status;
 }
 
 function ingestLifecycleStatuses(
@@ -212,8 +216,11 @@ export function collectDelegationStatuses(
     const payload = asRecord(toolResultPayload(item.message));
     const status = asDelegationStatus(payload?.status);
     const id = payload?.delegationId;
-    if (typeof id === "string" && id && status && status !== "running") {
-      statuses.set(id, status);
+    if (typeof id === "string" && id && status) {
+      const previous = statuses.get(id);
+      if (status === "running" && previous === "queued") statuses.set(id, status);
+      else if (status === "queued" && !previous) statuses.set(id, status);
+      else if (status !== "running" && status !== "queued") statuses.set(id, status);
     }
   }
   if (options?.turnLive === false) {
@@ -223,7 +230,8 @@ export function collectDelegationStatuses(
       const id = payload?.delegationId;
       if (typeof id !== "string" || !id) continue;
       const current = statuses.get(id);
-      if (!current || current === "running") statuses.set(id, "aborted");
+      if (current === "queued") statuses.set(id, "interrupted");
+      else if (!current || current === "running") statuses.set(id, "aborted");
     }
   }
   return statuses;
@@ -454,8 +462,8 @@ export function summarizeSubagentActivity(
   const outcomes = items.map((item) => subagentOutcome(item.message, statuses));
   return {
     total: outcomes.length,
-    finished: outcomes.filter((outcome) => outcome !== "running").length,
-    running: outcomes.filter((outcome) => outcome === "running").length,
+    finished: outcomes.filter((outcome) => outcome !== "running" && outcome !== "queued").length,
+    running: outcomes.filter((outcome) => outcome === "running" || outcome === "queued").length,
     issues: outcomes.filter(
       (outcome) => outcome === "failed" || outcome === "denied",
     ).length,
@@ -463,7 +471,7 @@ export function summarizeSubagentActivity(
       (outcome) =>
         outcome === "timed_out" ||
         outcome === "aborted" ||
-        outcome === "stopped",
+        outcome === "stopped" || outcome === "interrupted",
     ).length,
   };
 }

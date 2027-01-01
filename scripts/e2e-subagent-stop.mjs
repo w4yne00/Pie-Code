@@ -27,7 +27,7 @@ const server = createServer(async (req, res) => {
     requests.push(body);
     const users = body.messages.filter(message => message.role === "user");
     const input = JSON.stringify(users.at(-1)?.content);
-    const label = input.includes("Fixture worker A") ? "A" : input.includes("Fixture worker B") ? "B" : null;
+    const label = ["A", "B", "C"].find(value => input.includes(`Fixture worker ${value}`)) ?? null;
     res.writeHead(200, { "content-type": "text/event-stream" });
     const delta = (value, finish = null) => res.write(`data: ${JSON.stringify({ id: `fixture-${++sequence}`, object: "chat.completion.chunk", created: 1, model: body.model, choices: [{ index: 0, delta: value, finish_reason: finish }] })}\n\n`);
     if (input.includes("Continue immediately after Stop")) {
@@ -50,7 +50,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     const calls = body.tools?.some(tool => tool.function?.name === "Task")
-      ? ["A", "B"].map(label => ({ id: `task_${label}`, name: "Task", arguments: { agent: "explorer", task: `Fixture worker ${label}`, description: `Worker ${label}` } }))
+      ? ["A", "B", "C"].map(label => ({ id: `task_${label}`, name: "Task", arguments: { agent: "explorer", task: `Fixture worker ${label}`, description: `Worker ${label}` } }))
       : [{ id: "discover", name: "ToolSearch", arguments: { query: "Task" } }];
     delta({ role: "assistant", tool_calls: calls.map((call, index) => ({ index, id: call.id, type: "function", function: { name: call.name, arguments: JSON.stringify(call.arguments) } })) });
     delta({}, "tool_calls");
@@ -143,14 +143,26 @@ try {
   const setup = await main.evaluate(`globalThis.__PI_DESKTOP_PLAN_UI_PROBE({operation:'liveSetup',workspace:${JSON.stringify(workspace)}})`);
   assert.equal(setup.ok, true, JSON.stringify(setup));
   const invoke = (key, ...input) => page.evaluate(`piDesktop.invoke(piDesktop.channels.invoke[${JSON.stringify(key)}],...${JSON.stringify(input)})`);
+  assert.equal((await invoke("settingsSet", { subagentDelegationEnabled: true })).ok, true);
   assert.equal((await invoke("providersUpdate", { id: setup.providerId, models: [{ id: setup.modelId, contextWindow: 128000, maxTokens: 8192, thinkingLevels: ["off", "medium"], defaultThinkingLevel: "medium" }] })).ok, true);
   assert.equal((await invoke("sessionConfigure", setup.sessionId, { mode: "agent", providerId: setup.providerId, modelId: setup.modelId, thinkingLevel: "medium" })).ok, true);
   await invoke("sessionRename", setup.sessionId, "Subagent stop controls · local fixture");
   await page.evaluate(`window.__PI_DESKTOP__.refreshProviders().then(() => window.__PI_DESKTOP__.selectSession(${JSON.stringify(setup.sessionId)}))`);
-  assert.equal((await invoke("agentPrompt", { sessionId: setup.sessionId, content: "Start two fixture workers for the stop controls demo." })).ok, true);
+  assert.equal((await invoke("agentPrompt", { sessionId: setup.sessionId, content: "Start three fixture workers for the stop controls demo." })).ok, true);
   await until(() => workers.size === 2 && parents.size > 0, "two real delegates and coordinator");
   const buttons = () => page.evaluate(`Array.from(document.querySelectorAll('.subagent-topology-node-actions .subagent-stop-button')).map(b=>({text:b.textContent,disabled:b.disabled}))`);
-  await until(async () => (await buttons()).length === 2, "two stop buttons");
+  await until(async () => (await buttons()).length === 3, "three stop buttons");
+  const queuedStop = ".subagent-topology-node.outcome-queued .subagent-stop-button";
+  await until(() => page.evaluate(`!!document.querySelector('${queuedStop}')`), "queued task stop button");
+  await page.evaluate(`document.querySelector('${queuedStop}').click()`);
+  await until(async () => (await buttons()).length === 2, "queued worker stop button disappears");
+  await until(async () => {
+    const { data } = await invoke("sessionGet", { id: setup.sessionId });
+    const tasks = data.session.messages.filter(message => message.toolName === "Task");
+    const statuses = Object.fromEntries(tasks.map(message => [message.toolCallId, message.toolResult?.details?.status]));
+    return statuses.task_C === "stopped" && statuses.task_A === "running" && statuses.task_B === "running";
+  }, "only task_C stops while A and B keep running");
+  assert.equal(workers.has("C"), false, "cancelled queued worker never starts");
   await page.evaluate(`document.querySelector('.subagent-topology-node-header').click()`);
   await until(() => page.evaluate(`!!document.querySelector('.subagent-transcript-composer-controls .stop-btn')`), "detail stop control");
   await until(() => page.evaluate(`document.body.innerText.includes('Partial output from worker A')`), "worker A partial output rendered");
@@ -166,7 +178,7 @@ try {
       bottomGap: e.parentElement.getBoundingClientRect().bottom - e.getBoundingClientRect().bottom
     }))
   })`);
-  assert.ok(layout.models.length === 2 && layout.models.every(m => m.text === "deepseek-flash medium" && !m.clipped && !m.ellipsis), `model and thinking labels remain readable with the detail panel open: ${JSON.stringify(layout.models)}`);
+  assert.ok(layout.models.length === 3 && layout.models.every(m => m.text === "deepseek-flash medium" && !m.clipped && !m.ellipsis), `model and thinking labels remain readable with the detail panel open: ${JSON.stringify(layout.models)}`);
   assert.ok(layout.stops.length === 2 && layout.stops.every(b => b.text && b.opacity === "1" && Math.abs(b.rightGap - 10) < 1 && Math.abs(b.bottomGap - 10) < 1), "stop actions have visible text without hovering");
   const before = requests.length;
   await page.evaluate(`document.querySelector('.subagent-transcript-composer-controls .stop-btn').click()`);
@@ -181,11 +193,13 @@ try {
   await until(async () => (await buttons()).length === 0, "all terminal controls disappear");
   const invalid = await invoke("agentStopSubagents", { sessionId: setup.sessionId, delegationIds: [] });
   assert.equal(invalid.ok, false, "empty selection must not mean stop-all");
+  let persistedTasks;
   await until(async () => {
     const session = await invoke("sessionGet", { id: setup.sessionId });
     const taskRows = session.data.session.messages.filter(message => message.toolName === "Task");
-    return taskRows.length === 2 && taskRows.every(message => message.toolResult?.details?.status === "stopped");
-  }, "terminal statuses persisted");
+    persistedTasks = taskRows.map(message => ({ id: message.toolCallId, status: message.toolResult?.details?.status }));
+    return taskRows.length === 3 && taskRows.every(message => message.toolResult?.details?.status === "stopped");
+  }, "terminal statuses persisted").catch(error => { throw new Error(`${error.message}\nTasks: ${JSON.stringify(persistedTasks)}`); });
   console.log("PASS Desktop card/detail stop, session stop-all, parent isolation, partial output, persistence and invalid selection");
   await invoke("agentAbort", { sessionId: setup.sessionId });
   const followUp = await invoke("agentPrompt", {

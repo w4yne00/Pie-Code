@@ -177,6 +177,7 @@ const commandShell: CommandShellOption = {
 
 function createRuntime(
   overrides: Partial<{
+    sessionId: string;
     provider: RuntimeProviderConfig;
     mode: Mode | "chat";
     thinkingLevel: SessionThinkingLevel;
@@ -208,7 +209,7 @@ function createRuntime(
 ) {
   return new DesktopAgentRuntime({
     host: (overrides.host ?? { call: vi.fn(), onNotification: vi.fn(() => () => {}) }) as never,
-    sessionId: "session-1",
+    sessionId: overrides.sessionId ?? "session-1",
     mode: overrides.mode === "chat" ? "plan" : overrides.mode ?? "agent",
     jevApiKey: overrides.jevApiKey,
     codemodeEnabled: overrides.codemodeEnabled,
@@ -1630,6 +1631,31 @@ describe("Task/read mixed-batch safety", () => {
       }
       subagentRuns.resolveRun!(settled());
       subagentRuns.resolveRun!(settled());
+      await pending;
+    } finally {
+      await teardown(batch.runtime);
+    }
+  });
+
+  it("holds a same-batch read until a queued writable delegate settles", async () => {
+    const batch = setupMixedBatch([taskCall("task-a"), taskCall("task-b"), taskCall("task-c"), readCall("read")]);
+    try {
+      const pending = batch.runtime.prompt("Delegate three edits, then read.");
+      await vi.waitFor(() => expect(subagentRuns.instances).toHaveLength(2));
+      await vi.waitFor(() => expect(taskToolResult(batch.events, "task-c").details.status).toBe("queued"));
+      await vi.waitFor(() => expect(batch.events.some((event) => event.type === "tool_start" && event.toolCallId === "read")).toBe(true));
+      let barrierDone = false;
+      const barrier = batch.internal.waitForBatchWritableDelegations("read").then(() => { barrierDone = true; });
+      subagentRuns.resolveRun!(settled());
+      subagentRuns.resolveRun!(settled());
+      await vi.waitFor(() => expect(subagentRuns.instances).toHaveLength(3));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(barrierDone).toBe(false);
+      expect(batch.entered).not.toContain("read");
+      subagentRuns.resolveRun!(settled());
+      await barrier;
+      await vi.waitFor(() => expect(batch.entered).toContain("read"));
+      batch.release("read")!({ ok: true, content: "updated" });
       await pending;
     } finally {
       await teardown(batch.runtime);
@@ -11601,6 +11627,138 @@ describe("DesktopAgentRuntime subagents", () => {
     await runtime.dispose();
   });
 
+  it("queues a third delegation until a running delegate finishes", async () => {
+    const runtime = createRuntime({ subagents: [explorer] });
+    subagentRuns.instances.length = 0;
+    subagentRuns.deferred = true;
+    try {
+      const task = taskTool(runtime);
+      const first = await task.execute("queue-first", { agent: "explorer", task: "First" });
+      const second = await task.execute("queue-second", { agent: "explorer", task: "Second" });
+      const third = await task.execute("queue-third", { agent: "explorer", task: "Third" });
+      expect(first.details.status).toBe("running");
+      expect(second.details.status).toBe("running");
+      expect(third.details.status).toBe("queued");
+      expect(third.details.modelKey).toBe(`${provider.id}/${provider.modelId}`);
+      expect(subagentRuns.instances).toHaveLength(2);
+
+      subagentRuns.resolveRun?.({ agentName: "explorer", status: "completed", report: "done", turns: 1, toolCalls: 0 });
+      await vi.waitFor(() => expect(subagentRuns.instances).toHaveLength(3));
+    } finally {
+      subagentRuns.deferred = false;
+      await runtime.dispose();
+    }
+  });
+
+  it("keeps a completed delegation resumable when model-binding publication fails", async () => {
+    const runtime = createRuntime({ subagents: [explorer] });
+    subagentRuns.deferred = true;
+    subagentRuns.instances.length = 0;
+    try {
+      const started = await taskTool(runtime).execute("binding-failure", { agent: "explorer", task: "Inspect." });
+      (runtime as any).onModelBindings = () => { throw new Error("fixture"); };
+      subagentRuns.resolveRun?.({ agentName: "explorer", status: "completed", report: "done", turns: 1, toolCalls: 0 });
+      const list = (runtime as any).agent.state.tools.find((tool: any) => tool.name === "TaskList");
+      await vi.waitFor(async () => {
+        const result = await list.execute("list", {});
+        expect(result.details.resumable).toContainEqual(expect.objectContaining({ delegationId: started.details.delegationId }));
+      });
+    } finally {
+      (runtime as any).onModelBindings = undefined;
+      subagentRuns.deferred = false;
+      await runtime.dispose();
+    }
+  });
+
+  it("cancels a queued delegation without starting it", async () => {
+    const runtime = createRuntime({ subagents: [explorer] });
+    subagentRuns.instances.length = 0;
+    subagentRuns.deferred = true;
+    try {
+      const task = taskTool(runtime);
+      await task.execute("cancel-first", { agent: "explorer", task: "First" });
+      await task.execute("cancel-second", { agent: "explorer", task: "Second" });
+      const third = await task.execute("cancel-third", { agent: "explorer", task: "Third" });
+      const stopped = await runtime.stopSubagents([third.details.delegationId]);
+      expect(stopped.details.stopped).toMatchObject([{ delegationId: third.details.delegationId, status: "stopped" }]);
+      subagentRuns.resolveRun?.({ agentName: "explorer", status: "completed", report: "done", turns: 1, toolCalls: 0 });
+      await vi.waitFor(() => expect(subagentRuns.instances[0].settled).toBe(true));
+      expect(subagentRuns.instances).toHaveLength(2);
+    } finally {
+      subagentRuns.deferred = false;
+      await runtime.dispose();
+    }
+  });
+
+  it("keeps TaskWait pending while its delegation is queued", async () => {
+    const runtime = createRuntime({ subagents: [explorer] });
+    subagentRuns.instances.length = 0;
+    subagentRuns.deferred = true;
+    try {
+      const task = taskTool(runtime);
+      await task.execute("wait-first", { agent: "explorer", task: "First" });
+      await task.execute("wait-second", { agent: "explorer", task: "Second" });
+      const third = await task.execute("wait-third", { agent: "explorer", task: "Third" });
+      const wait = (runtime as any).agent.state.tools.find((tool: any) => tool.name === "TaskWait");
+      const controller = new AbortController();
+      const result = wait.execute("wait-queued", { delegationIds: [third.details.delegationId] }, controller.signal);
+      expect(runtime.getStatus().activity).toMatchObject({
+        phase: "waiting-subagents", subagentCount: 1, agents: [{ name: "explorer" }],
+      });
+      subagentRuns.resolveRun?.({ agentName: "explorer", status: "completed", report: "done", turns: 1, toolCalls: 0 });
+      await vi.waitFor(() => expect(subagentRuns.instances).toHaveLength(3));
+      expect(runtime.getStatus().activity).toMatchObject({ phase: "waiting-subagents", subagentCount: 1 });
+      controller.abort();
+      expect((await result).details.status).toBe("timeout");
+    } finally {
+      subagentRuns.deferred = false;
+      await runtime.dispose();
+    }
+  });
+
+  it("cancels queued and running delegates when the parent stops", async () => {
+    const runtime = createRuntime({ subagents: [explorer] });
+    subagentRuns.instances.length = 0;
+    subagentRuns.deferred = true;
+    try {
+      const task = taskTool(runtime);
+      const results = [];
+      for (const name of ["A", "B", "C"]) {
+        results.push(await task.execute(`stop-${name}`, { agent: "explorer", task: name }));
+      }
+      expect(results.map((result) => result.details.status)).toEqual(["running", "running", "queued"]);
+      await runtime.abort();
+      const list = (runtime as any).agent.state.tools.find((tool: any) => tool.name === "TaskList");
+      const listed = await list.execute("list-after-abort", {});
+      expect(listed.details.delegations.map((entry: { status: string }) => entry.status)).toEqual(["aborted", "aborted", "aborted"]);
+      expect(subagentRuns.instances).toHaveLength(2);
+    } finally {
+      subagentRuns.deferred = false;
+      await runtime.dispose();
+    }
+  });
+
+  it("keeps each session's capacity independent", async () => {
+    const first = createRuntime({ subagents: [explorer] });
+    const second = createRuntime({ sessionId: "session-2", subagents: [explorer] });
+    subagentRuns.instances.length = 0;
+    subagentRuns.deferred = true;
+    try {
+      const results = await Promise.all([
+        taskTool(first).execute("session-one-a", { agent: "explorer", task: "A" }),
+        taskTool(first).execute("session-one-b", { agent: "explorer", task: "B" }),
+        taskTool(first).execute("session-one-c", { agent: "explorer", task: "C" }),
+        taskTool(second).execute("session-two-a", { agent: "explorer", task: "D" }),
+      ]);
+      expect(results.map((result) => result.details.status)).toEqual(["running", "running", "queued", "running"]);
+      expect(subagentRuns.instances).toHaveLength(3);
+    } finally {
+      subagentRuns.deferred = false;
+      await first.dispose();
+      await second.dispose();
+    }
+  });
+
   it("caps running delegates per session at MAX_SUBAGENT_CONCURRENCY", async () => {
     const runtime = createRuntime({ subagents: [explorer] });
     subagentRuns.calls.length = 0;
@@ -11622,13 +11780,8 @@ describe("DesktopAgentRuntime subagents", () => {
       agent: "explorer",
       task: "Find it.",
     });
-    expect(over.content[0].text).toContain(
-      `${MAX} subagents are already running`,
-    );
-    await expect(
-      (runtime as any).agent.afterToolCall({ toolCall: { id: "task-over" } }),
-    ).resolves.toEqual({ isError: true });
-    expect((runtime as any).runningDelegations()).toHaveLength(MAX);
+    expect(over.details.status).toBe("queued");
+    expect(subagentRuns.instances).toHaveLength(MAX);
 
     // Freeing one slot (via stop) makes room again.
     const stop = (runtime as any).agent.state.tools.find(
@@ -11636,13 +11789,13 @@ describe("DesktopAgentRuntime subagents", () => {
     );
     await stop.execute("stop-1", { delegationIds: [ids[0]] });
     await vi.waitFor(() => {
-      expect((runtime as any).runningDelegations()).toHaveLength(MAX - 1);
+      expect(subagentRuns.instances).toHaveLength(MAX + 1);
     });
     const again = await tool.execute("task-again", {
       agent: "explorer",
       task: "Find it.",
     });
-    expect((again.details as any).delegationId).toBeDefined();
+    expect(again.details.status).toBe("queued");
     subagentRuns.deferred = false;
 
     await runtime.dispose();
@@ -12385,6 +12538,119 @@ describe("DesktopAgentRuntime subagents", () => {
         toolStatus: "success",
       };
     }
+
+    it("offers an interrupted queued task for manual continuation after restart", async () => {
+      const runtime = createRuntime({
+        subagents: [explorer],
+        history: [restartedTaskRow("queued-before-restart", "queued-id", { status: "queued" })],
+      });
+      subagentRuns.calls.length = 0;
+      try {
+        expect(subagentRuns.calls).toHaveLength(0);
+        const list = (runtime as any).agent.state.tools.find((tool: any) => tool.name === "TaskList");
+        const listed = await list.execute("list-recovered", {});
+        expect(listed.details.resumable).toContainEqual(expect.objectContaining({ delegationId: "queued-id" }));
+        const resumed = await startTask(runtime, "manual-continue", {
+          agent: "explorer", task: "Continue the queued task.", resume: "queued-id",
+        });
+        expect(resumed.details.status).toBe("running");
+        expect(subagentRuns.calls).toHaveLength(1);
+      } finally {
+        await runtime.dispose();
+      }
+    });
+
+    it("keeps every interrupted queued task available after restart", async () => {
+      const history = [1, 2, 3, 4].map((id) => restartedTaskRow(`queued-${id}`, `id-${id}`, { status: "queued" }));
+      const runtime = createRuntime({ subagents: [explorer], history });
+      try {
+        const list = (runtime as any).agent.state.tools.find((tool: any) => tool.name === "TaskList");
+        const result = await list.execute("list-recovered", {});
+        expect(result.details.resumable.map((item: any) => item.delegationId).sort()).toEqual(["id-1", "id-2", "id-3", "id-4"]);
+      } finally {
+        await runtime.dispose();
+      }
+    });
+
+    it("restores the instruction of a queued continuation after restart", async () => {
+      const root = restartedTaskRow("root", "root-id", { status: "completed" });
+      const queued = restartedTaskRow("queued-resume", "queued-id", { status: "queued" });
+      queued.toolArgs = { agent: "explorer", task: "Modify file X.", resume: "root-id" };
+      const runtime = createRuntime({ subagents: [explorer], history: [root, queued] });
+      subagentRuns.calls.length = 0;
+      try {
+        await startTask(runtime, "manual-continue", { agent: "explorer", task: "Continue.", resume: "queued-id" });
+        expect(JSON.stringify(subagentRuns.calls[0])).toContain("Modify file X.");
+      } finally {
+        await runtime.dispose();
+      }
+    });
+
+    it("retains the original queued instruction after a second interruption", async () => {
+      const root = restartedTaskRow("root", "root-id", { status: "completed" });
+      const queued = restartedTaskRow("queued-resume", "queued-id", {
+        status: "queued", recoveryTask: "Modify file X.\n\nContinue.",
+      });
+      queued.toolArgs = { agent: "explorer", task: "Continue.", resume: "root-id" };
+      const runtime = createRuntime({ subagents: [explorer], history: [root, queued] });
+      subagentRuns.calls.length = 0;
+      try {
+        await startTask(runtime, "manual-continue", { agent: "explorer", task: "Try again.", resume: "queued-id" });
+        expect(subagentRuns.calls[0].task).toContain("Modify file X.");
+      } finally {
+        await runtime.dispose();
+      }
+    });
+
+    it("restores a queued task's explicitly selected provider even when model names collide", async () => {
+      const shared = "shared-model";
+      const parent = { ...provider, id: "parent", modelId: shared, modelConfig: undefined };
+      const remote = { ...parent, id: "remote" };
+      const queued = restartedTaskRow("queued-model", "queued-id", { status: "queued", modelId: shared });
+      queued.toolArgs = { agent: "explorer", task: "Inspect.", model: `remote/${shared}` };
+      const runtime = createRuntime({ provider: parent, subagents: [explorer], history: [queued],
+        subagentProviders: { [`remote/${shared}`]: remote }, subagentModelKeys: [`remote/${shared}`] });
+      subagentRuns.calls.length = 0;
+      try {
+        await startTask(runtime, "manual-continue", { agent: "explorer", task: "Continue.", resume: "queued-id" });
+        expect(subagentRuns.calls[0].provider.id).toBe("remote");
+      } finally {
+        await runtime.dispose();
+      }
+    });
+
+    it("restores an explicit session-model override without separate delegation opt-in", async () => {
+      const pinned = { ...provider, id: "pinned", modelId: "other-model", modelConfig: undefined };
+      const queued = restartedTaskRow("queued-model", "queued-id", { status: "queued", modelId: provider.modelId });
+      queued.toolArgs = { agent: "explorer", task: "Inspect.", model: `${provider.id}/${provider.modelId}` };
+      const runtime = createRuntime({ subagents: [{ ...explorer, model: { providerId: pinned.id, modelId: pinned.modelId } }],
+        history: [queued], subagentProviders: { [`${pinned.id}/${pinned.modelId}`]: pinned }, subagentModelKeys: [] });
+      subagentRuns.calls.length = 0;
+      try {
+        await startTask(runtime, "manual-continue", { agent: "explorer", task: "Continue.", resume: "queued-id" });
+        expect(subagentRuns.calls[0].provider.id).toBe(provider.id);
+      } finally {
+        await runtime.dispose();
+      }
+    });
+
+    it("restores an inherited queued provider after the session switches to a same-named model", async () => {
+      const shared = "shared-model";
+      const oldProvider = { ...provider, id: "old", modelId: shared, modelConfig: undefined };
+      const current = { ...oldProvider, id: "current", name: "old" };
+      const queued = restartedTaskRow("queued-model", "queued-id", {
+        status: "queued", modelId: shared, modelKey: `old/${shared}`,
+      });
+      const runtime = createRuntime({ provider: current, subagents: [explorer], history: [queued],
+        subagentProviders: { [`old/${shared}`]: oldProvider }, subagentModelKeys: [`old/${shared}`] });
+      subagentRuns.calls.length = 0;
+      try {
+        await startTask(runtime, "manual-continue", { agent: "explorer", task: "Continue.", resume: "queued-id" });
+        expect(subagentRuns.calls[0].provider.id).toBe("old");
+      } finally {
+        await runtime.dispose();
+      }
+    });
 
     /** The envelope shape a delegate's own `SubagentRun` sends. */
     function delegateEnvelope(
@@ -15485,6 +15751,115 @@ describe("isolated-session subagent worktrees (ADR 0329)", () => {
     ]);
     expect(text).toContain("Isolated worktree: merged 2 commit(s) into the session workspace.");
     await runtime.dispose();
+  });
+
+  it("does not create a worktree for a queued delegate cancelled before it starts", async () => {
+    const host = worktreeHost({ result: "kept" });
+    const runtime = createRuntime({ subagents: [writer], host: host as never,
+      projectPath: "/work/app", workspaceRoot: "/data/wt/app/s1" });
+    subagentRuns.deferred = true;
+    try {
+      const task = tool(runtime, "Task");
+      await task.execute("writer-a", { agent: "fixer", task: "A" });
+      await task.execute("writer-b", { agent: "fixer", task: "B" });
+      const third = await task.execute("writer-c", { agent: "fixer", task: "C" });
+      expect(third.details.status).toBe("queued");
+      expect(calls(host, "worktree.delegate.create")).toHaveLength(2);
+      await runtime.stopSubagents([third.details.delegationId]);
+      expect(calls(host, "worktree.delegate.settle")).toHaveLength(0);
+    } finally {
+      subagentRuns.deferred = false;
+      await runtime.dispose();
+    }
+  });
+
+  it("does not start a delegate after its parent stops during worktree creation", async () => {
+    const host = worktreeHost({ result: "kept" });
+    let releaseCreate: () => void = () => {};
+    let signalCreate: () => void = () => {};
+    const entered = new Promise<void>((resolve) => { signalCreate = resolve; });
+    const release = new Promise<void>((resolve) => { releaseCreate = resolve; });
+    const originalCall = host.call.getMockImplementation();
+    host.call.mockImplementation(async (method, params) => {
+      if (method === "worktree.delegate.create") {
+        signalCreate();
+        await release;
+      }
+      return originalCall?.(method, params);
+    });
+    const runtime = createRuntime({ subagents: [writer], host: host as never,
+      projectPath: "/work/app", workspaceRoot: "/data/wt/app/s1" });
+    try {
+      const launching = tool(runtime, "Task").execute("slow-writer", { agent: "fixer", task: "A" });
+      await entered;
+      const aborting = runtime.abort();
+      releaseCreate();
+      await Promise.all([launching, aborting]);
+      expect(subagentRuns.calls).toHaveLength(0);
+      expect(calls(host, "worktree.delegate.settle")).toHaveLength(1);
+      expect(calls(host, "worktree.delegate.settle")[0].merge).toBe(false);
+    } finally {
+      releaseCreate();
+      await runtime.dispose();
+    }
+  });
+
+  it("does not start a delegate if its Task call is cancelled during worktree creation", async () => {
+    const host = worktreeHost({ result: "kept" });
+    let releaseCreate: () => void = () => {};
+    let signalCreate: () => void = () => {};
+    const entered = new Promise<void>((resolve) => { signalCreate = resolve; });
+    const release = new Promise<void>((resolve) => { releaseCreate = resolve; });
+    const originalCall = host.call.getMockImplementation();
+    host.call.mockImplementation(async (method, params) => {
+      if (method === "worktree.delegate.create") {
+        signalCreate();
+        await release;
+      }
+      return originalCall?.(method, params);
+    });
+    const runtime = createRuntime({ subagents: [writer], host: host as never,
+      projectPath: "/work/app", workspaceRoot: "/data/wt/app/s1" });
+    try {
+      const controller = new AbortController();
+      const launching = tool(runtime, "Task").execute("cancelled-writer", { agent: "fixer", task: "A" }, controller.signal);
+      await entered;
+      controller.abort();
+      releaseCreate();
+      const result = await launching;
+      expect(result.details.error).toContain("parent turn ended");
+      expect(subagentRuns.calls).toHaveLength(0);
+      expect(calls(host, "worktree.delegate.settle")).toHaveLength(1);
+    } finally {
+      releaseCreate();
+      await runtime.dispose();
+    }
+  });
+
+  it("reports worktree creation failure for a task that was queued", async () => {
+    const host = worktreeHost({ result: "kept" });
+    let creations = 0;
+    const originalCall = host.call.getMockImplementation();
+    host.call.mockImplementation(async (method, params) => {
+      if (method === "worktree.delegate.create" && ++creations === 3) throw new Error("fixture conflict");
+      return originalCall?.(method, params);
+    });
+    const runtime = createRuntime({ subagents: [writer], host: host as never,
+      projectPath: "/work/app", workspaceRoot: "/data/wt/app/s1" });
+    subagentRuns.deferred = true;
+    try {
+      const task = tool(runtime, "Task");
+      await task.execute("queued-failure-a", { agent: "fixer", task: "A" });
+      await task.execute("queued-failure-b", { agent: "fixer", task: "B" });
+      const third = await task.execute("queued-failure-c", { agent: "fixer", task: "C" });
+      subagentRuns.resolveRun?.({ agentName: "fixer", status: "completed", report: "done", turns: 1, toolCalls: 0 });
+      const waited = await tool(runtime, "TaskWait").execute("wait-for-failure", { delegationIds: [third.details.delegationId] });
+      expect(waited.details.delegations).toMatchObject([{ status: "failed", error: { code: "SUBAGENT_INITIALIZATION_FAILED" } }]);
+      expect(waited.content[0].text).toContain("fixture conflict");
+    } finally {
+      subagentRuns.deferred = false;
+      await runtime.dispose();
+    }
   });
 
   it("leaves Bash-only delegates and non-isolated sessions on the shared workspace", async () => {

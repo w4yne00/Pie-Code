@@ -11,6 +11,8 @@
   lifecycle). Both are preserved; this adds one opt-in parameter and one piece
   of bookkeeping.
 - Tracking: #513
+- Amended by [Opt-in bounded delegation](opt-in-bounded-delegation.md): queued
+  work interrupted by restart can be explicitly resumed without child rows.
 
 ## Context
 

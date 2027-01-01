@@ -382,7 +382,7 @@ export const AssistantTurn = memo(function AssistantTurn({
   // Keep its process visible without marking the reply itself as streaming.
   const processActive = useMemo(() => isActive || (delegationsLive === true &&
     delegationItems.some((item) => isDelegationActivityItem(item) &&
-      subagentOutcome(item.message, turnDelegationStatuses) === "running")),
+      ["running", "queued"].includes(subagentOutcome(item.message, turnDelegationStatuses)))),
     [isActive, delegationsLive, delegationItems, turnDelegationStatuses],
   );
   statusesRef.current = turnDelegationStatuses;

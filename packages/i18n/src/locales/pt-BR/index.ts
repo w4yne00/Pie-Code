@@ -732,6 +732,8 @@ export const ptBR = {
     subagentFinishedCount: "{{finished}}/{{total}} finalizados",
     subagentCreating: "Iniciando subagente…",
     subagentStatus: {
+      queued: "Na fila",
+      interrupted: "Interrompido",
       running: "Em execução",
       completed: "Concluído",
       timed_out: "Tempo limite esgotado",
@@ -1794,6 +1796,8 @@ export const ptBR = {
     noResults: "Nenhum resultado encontrado",
     enterToSend: "Enter para enviar",
     enterToSendDesc: "Desativado: pressione ⌘/Ctrl+Enter para enviar.",
+    subagentDelegation: "Delegação de subagentes",
+    subagentDelegationDesc: "Permite delegar tarefas. Até duas são executadas por conversa; as demais aguardam. Desativado por padrão. As alterações valem na próxima mensagem e não param tarefas em andamento.",
     backgroundJobContinuation: "Continuar após tarefas em segundo plano",
     backgroundJobContinuationDesc: "Permitir retomar a conversa local após os testes ou compilações solicitados, com as permissões atuais. Desativado por padrão. Desativar cancela as continuações pendentes, sem encerrar os processos.",
     codemode: "Scripts do Codemode",

@@ -4,6 +4,7 @@ export const deEntries: ChangelogEntry[] = [
   {
     version: "0.25.2",
     highlights: [
+      "Unteragenten in den Einstellungen aktivieren. Pro Unterhaltung laufen höchstens zwei Teilaufgaben gleichzeitig; weitere warten.",
       "Konfigurierte Dienste suchen und Anfragebudget sowie Komprimierungsschwelle je Modell im Eingabefeld festlegen.",
       "Plugins durchsuchen Dateien asynchron. Reagiert ein Plugin-Host nicht mehr, wird er beendet und Sie können das Plugin erneut aktivieren.",
       "Beim Upgrade bleiben selbst installierte Plugins erhalten. Sie können nach einem Neustart zur mitgelieferten Version wechseln. Der Dateimanager fragt für neue Dateizugriffe und externe Links getrennt um Erlaubnis.",

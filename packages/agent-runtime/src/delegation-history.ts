@@ -63,6 +63,8 @@ export type DelegationChain = {
   readLineCount: number;
   /** First `task` brief; seeds the resumed run's opening user turn. */
   originalTask?: string;
+  /** Brief of a queued run that had not started when the process stopped. */
+  interruptedTask?: string;
   /** Settled `delegationId` of the chain's latest run, for the prompt listing. */
   latestDelegationId?: string;
   /** Latest run's one-line objective, from the `description` or `task` text. */
@@ -491,6 +493,7 @@ export type RebuiltTaskCall = {
   objective: string;
   task?: string;
   modelId?: string;
+  modelKey?: string;
   createdAt: number;
   /** Settled status this call's `Task` row recorded, when it recorded one. */
   status?: string;
@@ -510,6 +513,7 @@ function chainStatusFromDetail(
 ): string | undefined {
   const status =
     typeof details?.status === "string" ? details.status.trim() : "";
+  if (status === "queued") return "queued_interrupted";
   if (status) return status === "running" ? "interrupted" : status;
   if (row.toolStatus === "error") return "failed";
   if (row.toolStatus === "running") return "interrupted";
@@ -555,7 +559,10 @@ export function rebuildChainsFromTranscript(
     );
     if (!agentName) continue;
     const resume = typeof args?.resume === "string" ? args.resume.trim() : "";
-    const task = typeof args?.task === "string" ? args.task.trim() : "";
+    const task = typeof details?.recoveryTask === "string" ? details.recoveryTask.trim() :
+      typeof args?.task === "string" ? args.task.trim() : "";
+    const modelKey = typeof details?.modelKey === "string" ? details.modelKey.trim() :
+      typeof args?.model === "string" ? args.model.trim() : "";
     const modelId =
       typeof details?.modelId === "string" ? details.modelId : undefined;
     const call: RebuiltTaskCall = {
@@ -566,6 +573,7 @@ export function rebuildChainsFromTranscript(
       objective: taskObjectiveFromArgs(args),
       ...(task ? { task } : {}),
       ...(modelId ? { modelId } : {}),
+      ...(modelKey ? { modelKey } : {}),
       status: chainStatusFromDetail(details, row),
       createdAt: timestampMs(row.createdAt) || Date.now(),
     };
@@ -625,9 +633,14 @@ export function rebuildChainsFromTranscript(
       readFiles: reads.files,
       readLineCount: reads.lineCount,
       originalTask: root.task,
+      ...(latest?.status === "queued_interrupted" && latest.task ? { interruptedTask: latest.task } : {}),
       latestDelegationId: latest?.delegationId,
       latestObjective: latest?.objective ?? root.objective,
       latestModelId: latest?.modelId,
+      ...(latest?.status === "queued_interrupted" ? {
+        latestModelKey: [...ordered].reverse().find((call) => call.modelKey &&
+          (!latest.modelId || call.modelKey.toLowerCase().endsWith(`/${latest.modelId.toLowerCase()}`)))?.modelKey,
+      } : {}),
       latestStatus: latest?.status,
       lastActivityAt: latest?.createdAt ?? root.createdAt,
     });

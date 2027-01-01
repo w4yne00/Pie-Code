@@ -26,6 +26,7 @@ git history.
 
 | ID | Title | Status |
 |---|---|---|
+| opt-in-bounded-delegation | [Opt-in bounded delegation](opt-in-bounded-delegation.md) | Accepted |
 | per-model-context-budgets | [Per-model context budgets](per-model-context-budgets.md) | Accepted |
 | desktop-request-boundary-model-switching | [Desktop model selection at request boundaries](desktop-request-boundary-model-switching.md) | Accepted |
 | codemode-sandbox-boundary | [Codemode sandbox execution boundary](codemode-sandbox-boundary.md) | Accepted |

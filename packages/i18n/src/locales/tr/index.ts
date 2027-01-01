@@ -742,6 +742,8 @@ export const tr = {
     subagentFinishedCount: "{{finished}}/{{total}} bitti",
     subagentCreating: "Alt ajan başlatılıyor…",
     subagentStatus: {
+      queued: "Sırada",
+      interrupted: "Kesintiye uğradı",
       running: "Çalışıyor",
       completed: "Tamamlandı",
       timed_out: "Zaman aşımı",
@@ -1825,6 +1827,8 @@ sklm: {
     noResults: "Eşleşen ayar yok",
     enterToSend: "Enter ile gönder",
     enterToSendDesc: "Kapalı: göndermek için ⌘/Ctrl+Enter.",
+    subagentDelegation: "Alt ajanlara yetki devri",
+    subagentDelegationDesc: "Görev devrine izin verir. Konuşma başına en fazla iki görev çalışır; diğerleri bekler. Varsayılan olarak kapalıdır. Değişiklikler sonraki istekte geçerli olur ve çalışan görevleri durdurmaz.",
     backgroundJobContinuation: "Arka plan görevlerinden sonra devam et",
     backgroundJobContinuationDesc: "İstenen yerel test veya derlemeler bitince mevcut izinlerle konuşmaya devam et. Varsayılan olarak kapalıdır. Kapatmak bekleyen devamları iptal eder, işlemleri durdurmaz.",
     codemode: "Codemode betikleri",

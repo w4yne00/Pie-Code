@@ -17,7 +17,7 @@ import {
   type ResumableChain,
 } from "./delegation-history.js";
 
-const RESUMABLE_STATUSES = new Set(["completed", "failed", "timed_out"]);
+const RESUMABLE_STATUSES = new Set(["completed", "failed", "timed_out", "queued_interrupted"]);
 
 export type ChainLookupError =
   | { kind: "unknown" }
@@ -255,12 +255,11 @@ export class DelegationChainRegistry {
       byAgent.set(chain.agentName, group);
     }
     for (const group of byAgent.values()) {
-      // A working chain is never evicted: dropping it would strand the delegate
-      // still writing into it, and the bound counts reusable chains anyway. Any
-      // overflow those chains caused is resolved the moment they settle,
-      // because `settle` runs this again (ADR 0279 §7).
+      // Keep working chains and interrupted queued tasks until they settle or
+      // the user resumes them. Apply the reusable-history bound to other chains
+      // (ADR 0279 §7).
       const settled = group
-        .filter((chain) => chain.latestStatus !== "running")
+        .filter((chain) => chain.latestStatus !== "running" && chain.latestStatus !== "queued_interrupted")
         .sort((left, right) => right.lastActivityAt - left.lastActivityAt);
       for (const stale of settled.slice(MAX_RESUMABLE_CHAINS_PER_AGENT)) {
         this.drop(stale.delegateSessionId);
