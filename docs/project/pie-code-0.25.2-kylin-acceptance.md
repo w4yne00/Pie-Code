@@ -38,18 +38,22 @@ mode, file history and macOS fixture harnesses came from the build base.
 | Offline workbench from extracted DEB | Passed. Verified desktop boot, local release notes in two languages, disabled online updates and scheduling, manual model setup, approved MCP with a visible tool result, and a project Skill. Process-tree strace reported only loopback traffic and four Chromium IPv6 route probes. The checker rejected a separate connection attempt to `192.0.2.1`. |
 | Host profile migration and cold recovery | Passed with the Host binaries from both DEBs. Verified v34 relocation retry, settings, project grants and Office scope, first-open interruption, v38 restart, unchanged historical messages and old-session capture exclusion. The restored database matched the v34 backup before opening the old Host. The negative control rejected a v34 Host supplied as the upgrade candidate. |
 | System overlay and paired rollback | Passed in a loopback-only namespace with the same package hashes. Seeded and backed up a temporary v34 profile under the installed 0.25.0 Host. Overlaid 0.25.2 with `dpkg -i`, interrupted its first Host open, reopened v38 and checked the old transcript and new delivery. Reverified the cold backup, installed 0.25.0, restored the backup and matched the original v34 database hash before reopening it. The old Host recovered the original profile and excluded the candidate-only session. The first rollback attempt stopped at the profile guard because a separate benchmark Host was still running. The serial retry passed with the guard in place. |
-| Existing custom mode | Passed in both extracted desktops. Created the mode on 0.25.0, edited and ran it in 0.25.2, then reopened the session and completed a second turn after restart. |
-| Word, Excel and PDF history | Passed through the candidate Host. Verified the bytes of twelve delivered versions across two sessions, preview, export, restart, ownership, isolated cleanup and preservation of originals and exported copies. |
-| Original Office Skills | Passed in the extracted candidate desktop. Word used the unmodified upstream Skill at `9d2f1ae187231d8199c64b5b762e1bdf2244733d`, with the unpack, pack and validation scripts. Verified global and project Office scopes, scope after restart, a separate terminal, denied Bash and unchanged sources. The local Excel Skill passed create, save-as and formula readback. The local PDF Skill passed text extraction, ordered merge and Chinese text readback from Word, PowerPoint and Excel exports, with sources preserved. |
-| Local PDF preview | The extracted desktop's bundled File Manager opened a project-local PDF with a Chinese filename and rendered the page contents in its viewer. |
-| Scratch Calculator | The extracted candidate desktop kept the opt-in command hidden until enabled. The calculator saved `6 * 7`, the result `42` and a note across restart and re-enable. Disabling closed the panel and removed the command. Project switching and the installed copy path remain unverified. |
+| Existing custom mode | Passed with the extracted 0.25.0 desktop and the installed candidate. Created the mode on 0.25.0, edited and ran it in 0.25.2, then reopened the session and completed a second turn after restart. |
+| Word, Excel and PDF history | Passed through the installed candidate Host. Verified the bytes of twelve delivered versions across two sessions, preview, export, restart, ownership, isolated cleanup and preservation of originals and exported copies. |
+| Original Office Skills | Passed from the installed candidate. Word used the unmodified upstream Skill at `9d2f1ae187231d8199c64b5b762e1bdf2244733d`, with the unpack, pack and validation scripts. Verified global and project Office scopes, scope after restart, a separate terminal, denied Bash and unchanged sources. The local Excel Skill passed create, save-as and formula readback. The local PDF Skill passed text extraction, ordered merge and Chinese text readback from Word, PowerPoint and Excel exports, with sources preserved. |
+| Local PDF preview | The installed desktop's bundled File Manager opened a project-local PDF with a Chinese filename and rendered the page contents in its viewer. |
+| Scratch Calculator | The installed desktop kept the opt-in command hidden until enabled. The calculator saved `6 * 7`, the result `42` and a note across restart and re-enable. Disabling closed the panel and removed the command. Project switching remains unverified. |
 | Delegation and plugin grants | A macOS loopback fixture reached two workers and one queued task with the inherited model, then recovered after Host restart. The macOS storage relocation test also passed the plugin grant, revocation and restart checks. |
-| Long-session comparison | Three controlled pairs completed the switching and streaming fixture. The wheel probe yielded no valid scroll latency measurements. See the timings and limitations below. |
+| Long-session comparison | Three controlled pairs completed the switching, streaming and native wheel fixture. See the timings and coverage below. |
+
+The QA guest was reinstalled with the same candidate after the rollback
+test. The installed desktop executable, application archive and Host again
+matched the inspected candidate and `dpkg -V pie-code` reported no differences.
 
 Reproduce the profile checks with `scripts/e2e-kylin-upgrade-0252.mjs` and
 the extracted Host binaries. Use `scripts/e2e-session-artifacts.mjs` with
 the candidate Host for file history and `scripts/e2e-kylin-mode-upgrade.mjs`
-with both extracted desktop and Host binaries for custom modes.
+with the prior and candidate desktop and Host binaries for custom modes.
 Use `scripts/e2e-pie-code-offline.mjs` and the
 [egress trace procedure](../spec/06-delivery/kylin-arm64-offline-install.md)
 for the workbench and positive control.
@@ -62,29 +66,36 @@ desktop failures, so the Host Core result comes from a separate run.
 
 ## Long-session measurements
 
-The [raw samples](https://github.com/w4yne00/Pie-Code/blob/00366505bb1c78365173af844a2d82bf8f61dfc9/docs/project/pie-code-0.25.2-kylin-arm64-acceptance/long-session.jsonl)
-use the same 1280 × 900 Xvfb display, 12 large sessions, 100 messages per
-session and 96 stream chunks for both DEBs. The run alternated build order
+The six raw records are in
+`docs/project/pie-code-0.25.2-kylin-arm64-acceptance/long-session.jsonl`.
+Both DEBs used the same 1280 × 900 Xvfb display, 12 large sessions, 100
+messages per session and 96 stream chunks. The run alternated build order
 over three pairs after package operations and other guest tests had
 finished. Each run completed 21 switches and persisted the stream marker.
 
-The probe used the session switching and stream script at `8473f4f49`.
-A local supplement sampled process CPU ticks over two seconds after the
-stream and attempted a CDP wheel measurement. The supplement SHA-256 was
-`55254c4deec34e5250cfb0fe38ec804021fcf8ebca7ed174e7e591bc3d5dc7b5`.
+The run used `scripts/e2e-kylin-long-session-perf.mjs` with SHA-256
+`9e2b5ce960bb8a3ae0b6cf680638f7db0adea66d46ff28f6b2dfed2f9bfd3f66`.
+It dismissed the automatic startup overlays before reading history, sampled
+process-tree RSS every 250 ms and summed process CPU ticks over two seconds
+after the stream. The wheel metric measures from dispatch to observing
+transcript movement after two animation frames. All six runs moved off
+the live tail after the first native wheel event.
 
 | Metric | 0.25.0 | 0.25.2 |
 | --- | ---: | ---: |
-| Median run p95, click to first mounted tail | 152.3 ms | 153.6 ms |
-| Median run p95, click to pane reveal | 841.8 ms | 810.7 ms |
-| Median maximum sampled process-tree RSS | 1,530.4 MiB | 1,533.0 MiB |
+| Median run p95, click to first mounted tail | 119.9 ms | 127.2 ms |
+| Median run p95, click to pane reveal | 656.1 ms | 597.4 ms |
+| Median peak sampled process-tree RSS | 1,854.6 MiB | 1,816.3 MiB |
 | Median run p95, stream frame gap | 16.8 ms | 16.8 ms |
-| Median idle CPU sample, as a share of one core | 3.44% | 4.42% |
-| Tail missing at reveal | 3 of 63 | 4 of 63 |
+| Median idle CPU sample, as a share of one core | 2.44% | 2.94% |
+| Median wheel to observed movement | 71.2 ms | 67.8 ms |
+| Tail missing at reveal | 2 of 63 | 4 of 63 |
 
-The idle interval is short and RSS is sampled at four checkpoints.
-All six runs timed out on the wheel probe. Scrolling latency and peak
-process-tree memory still need the measurement in the
+The idle interval and the number of repetitions limit the CPU comparison.
+In [earlier diagnostic samples](https://github.com/w4yne00/Pie-Code/blob/00366505bb1c78365173af844a2d82bf8f61dfc9/docs/project/pie-code-0.25.2-kylin-arm64-acceptance/long-session.jsonl),
+the startup guide intercepted the wheel input. The completed pairs above
+measure switching, streaming and scrolling. The full folded process
+and search behavior still follows the
 [conversation test plan](../spec/06-delivery/e2e/conversation.md).
 
 ## Release decision
@@ -92,16 +103,13 @@ process-tree memory still need the measurement in the
 Publication is pending the following checks and independent maintainer
 review.
 
-- Repeat the Office Skill, scope and local PDF preview checks at the
-  installed package path.
 - Cover installed plugin copy selection, calculator project switching and
   File Manager draft, search and positioning behavior. See the
   [freeze record](kylin-0.25.2-freeze.md) for included and deferred plugins.
 - Verify late delivery ownership, archive, deletion confirmation, low disk
   and recovery in the [session delivery scenario](../spec/06-delivery/e2e/tools-and-workspace.md#e2e-pie-session-deliveries).
-- Complete the long-session scrolling and peak memory measurements and
-  installed checks for large tool output, folded search, Chinese input
-  and narrow layouts.
+- Complete the installed checks for large tool output, folded search,
+  Chinese input and narrow layouts.
 - Verify installed composer delivery, answer selection, compaction, context
   budgets and usage accounting. Exercise delegation cancellation and shared
   folder removal and revocation on the installed candidate.

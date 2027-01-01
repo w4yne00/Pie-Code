@@ -192,11 +192,14 @@ For the offline performance comparison, run
 `node scripts/e2e-kylin-long-session-perf.mjs <app-executable> <label>` inside
 a loopback-only network namespace on Kylin ARM64 with a display. Build
 `packages/shared` and use Node 22 or later. The script creates a fresh profile,
-seeds the same history for both builds, and records process-tree RSS, renderer
-heap after garbage collection, click-to-mounted-tail time, time to the start
-of the loading veil fade, frame gaps, and session events around the end of the
-fixed stream. Alternate build order over three pairs and keep the raw JSON lines
-with the tested build identifiers.
+seeds the same history for both builds, and dismisses the first-run overlays.
+It records sampled peak process-tree RSS, renderer heap after garbage
+collection, click-to-mounted-tail time, time to the start of the loading veil
+fade, frame gaps and session events around the end of the fixed stream.
+The script also reports a two-second idle CPU sample and the elapsed time
+from native wheel dispatch to an observed scroll position after animation
+frames. Check the wheel result for movement. Alternate build order over
+three pairs and keep the raw JSON lines with the tested build identifiers.
 
 The PR #107 samples in
 `docs/project/pie-code-0.25.0-kylin-arm64-baseline/pr-107-long-session-final.jsonl`
