@@ -41,9 +41,12 @@ mode, file history and macOS fixture harnesses came from the build base.
 | Existing custom mode | Passed with the extracted 0.25.0 desktop and the installed candidate. Created the mode on 0.25.0, edited and ran it in 0.25.2, then reopened the session and completed a second turn after restart. |
 | Word, Excel and PDF history | Passed through the installed candidate Host. Verified the bytes of twelve delivered versions across two sessions, preview, export, restart, ownership, isolated cleanup and preservation of originals and exported copies. |
 | Original Office Skills | Passed from the installed candidate. Word used the unmodified upstream Skill at `9d2f1ae187231d8199c64b5b762e1bdf2244733d`, with the unpack, pack and validation scripts. Verified global and project Office scopes, scope after restart, a separate terminal, denied Bash and unchanged sources. The local Excel Skill passed create, save-as and formula readback. The local PDF Skill passed text extraction, ordered merge and Chinese text readback from Word, PowerPoint and Excel exports, with sources preserved. |
-| Local PDF preview | The installed desktop's bundled File Manager opened a project-local PDF with a Chinese filename and rendered the page contents in its viewer. |
-| Scratch Calculator | The installed desktop kept the opt-in command hidden until enabled. The calculator saved `6 * 7`, the result `42` and a note across restart and re-enable. Disabling closed the panel and removed the command. Project switching remains unverified. |
-| Delegation and plugin grants | A macOS loopback fixture reached two workers and one queued task with the inherited model, then recovered after Host restart. The macOS storage relocation test also passed the plugin grant, revocation and restart checks. |
+| Bundled File Manager | The installed desktop rendered a project-local PDF with a Chinese filename. A saved line selection reached the real Composer and the loopback provider, with unsaved text excluded. The reference survived restart, and moving the source or exceeding the line-size limit blocked sending. Two restarted sessions retained separate historical previews and byte-exact exports. |
+| Scratch Calculator and plugin copies | The installed desktop kept the opt-in command hidden until enabled. `6 * 7`, the result `42` and its note survived switching between two projects, restart and re-enable. Disabling closed the panel and removed the command. A reviewed installed copy with the same ID could be selected or reverted, with the chosen copy taking effect on restart and preserving the disabled state. |
+| Delegation | The installed desktop ran two workers with one queued, cancelled the queued task, stopped an individual worker and stopped the remaining worker as a group. The coordinator stayed active, partial output remained visible, all three terminal states persisted, and a same-session follow-up started immediately after Stop. The macOS fixture separately verified inherited model and recovery after Host restart. |
+| Shared folders and plugin grants | The installed Host verified exclusive primary roots, independent grants and revocation, allowed and denied Edit moves, and retained access across restart. It rejected a relocation with a missing shared directory, preserved source access, accepted the completed copy on retry, and removed one project's grant and session while retaining the other one's access and all original file digests. The macOS storage relocation fixture separately proved plugin grant and revocation behavior. |
+| Compaction and usage | The installed sidecar passed five usage and context-window scenarios, including cached usage and model windows that should or should not trigger compaction. Four restoration boundaries passed with two sidecar restarts each. The installed Host recovered the compacted tail and its token count after restart. The sidecar fixture used a controlled provider and recorded Host calls. |
+| Late delivery and low space | The macOS continuation fixture assigned a late file and resumed output to the original turn after switching projects and verified a single claim across restart. Host lifecycle tests checked missed file names, protection of existing deliveries and resumption after a simulated low-space condition. |
 | Long-session comparison | Three controlled pairs completed the switching, streaming and native wheel fixture. See the timings and coverage below. |
 
 The QA guest was reinstalled with the same candidate after the rollback
@@ -57,12 +60,24 @@ with the prior and candidate desktop and Host binaries for custom modes.
 Use `scripts/e2e-pie-code-offline.mjs` and the
 [egress trace procedure](../spec/06-delivery/kylin-arm64-offline-install.md)
 for the workbench and positive control.
+For packaged desktop checks, pass the installed executable as the first
+argument to `scripts/e2e-file-manager-lines.mjs` and
+`scripts/e2e-subagent-stop.mjs`, and set `PI_DESKTOP_HOST_BIN` to the installed
+Host. The File Manager run used Playwright 1.62.1 from a staged directory
+specified by `PI_FILE_MANAGER_QA_DIR`. For compaction and usage, pass the
+installed `resources/agent-runtime/sidecar.js` with `--bundle` to
+`scripts/e2e-context-usage-compaction.mjs` and
+`scripts/e2e-compaction-restore-tool-pairs.mjs`.
 
 Type checking, lint, the targeted Office and lifecycle tests and 1,510
 Host Core tests passed locally. The native macOS workspace run reported
 5,871 desktop tests passed, 32 skipped and two failures. Both failing
 fixtures passed when rerun individually. The workspace run stopped at the
 desktop failures, so the Host Core result comes from a separate run.
+An additional relocation suite on Kylin passed ten tests including the
+plugin storage ID collision scenario. It skipped the case-insensitive
+filesystem scenario, and the isolated Git session scenario stopped because
+the guest's Git 2.25 is below the product's 2.29 requirement for worktrees.
 
 ## Long-session measurements
 
@@ -103,13 +118,14 @@ and search behavior still follows the
 Publication is pending the following checks and independent maintainer
 review.
 
-- Cover installed plugin copy selection, calculator project switching and
-  File Manager draft, search and positioning behavior. See the
+- Cover concurrent File Manager drafts, search and positioning, and confirm
+  plugin permission prompts when switching copies. See the
   [freeze record](kylin-0.25.2-freeze.md) for included and deferred plugins.
-- Verify late delivery ownership, archive, deletion confirmation, low disk
-  and recovery in the [session delivery scenario](../spec/06-delivery/e2e/tools-and-workspace.md#e2e-pie-session-deliveries).
+- Verify installed late delivery ownership and archive and deletion
+  confirmation in the [session delivery scenario](../spec/06-delivery/e2e/tools-and-workspace.md#e2e-pie-session-deliveries).
 - Complete the installed checks for large tool output, folded search,
   Chinese input and narrow layouts.
-- Verify installed composer delivery, answer selection, compaction, context
-  budgets and usage accounting. Exercise delegation cancellation and shared
-  folder removal and revocation on the installed candidate.
+- Verify queued and immediate Composer delivery, answer selection, and
+  context budgets and usage accounting through the installed desktop.
+- Verify shared folder settings and revocation through Edit project and
+  the installed desktop storage picker.
