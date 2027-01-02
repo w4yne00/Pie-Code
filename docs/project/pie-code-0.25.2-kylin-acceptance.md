@@ -40,13 +40,17 @@ mode, file history and macOS fixture harnesses came from the build base.
 | System overlay and paired rollback | Passed in a loopback-only namespace with the same package hashes. Seeded and backed up a temporary v34 profile under the installed 0.25.0 Host. Overlaid 0.25.2 with `dpkg -i`, interrupted its first Host open, reopened v38 and checked the old transcript and new delivery. Reverified the cold backup, installed 0.25.0, restored the backup and matched the original v34 database hash before reopening it. The old Host recovered the original profile and excluded the candidate-only session. The first rollback attempt stopped at the profile guard because a separate benchmark Host was still running. The serial retry passed with the guard in place. |
 | Existing custom mode | Passed with the extracted 0.25.0 desktop and the installed candidate. Created the mode on 0.25.0, edited and ran it in 0.25.2, then reopened the session and completed a second turn after restart. |
 | Word, Excel and PDF history | Passed through the installed candidate Host. Verified the bytes of twelve delivered versions across two sessions, preview, export, restart, ownership, isolated cleanup and preservation of originals and exported copies. |
+| Archive and deletion | In the installed desktop, an archived session stayed hidden after restart and retained earlier versions after restoration. The delete dialog showed six saved versions and their size. Cancelling kept the session, and confirming removed it while preserving the other session, the project PDF and the exported copy. The fixture controlled the native dialog responses. |
 | Original Office Skills | Passed from the installed candidate. Word used the unmodified upstream Skill at `9d2f1ae187231d8199c64b5b762e1bdf2244733d`, with the unpack, pack and validation scripts. Verified global and project Office scopes, scope after restart, a separate terminal, denied Bash and unchanged sources. The local Excel Skill passed create, save-as and formula readback. The local PDF Skill passed text extraction, ordered merge and Chinese text readback from Word, PowerPoint and Excel exports, with sources preserved. |
-| Bundled File Manager | The installed desktop rendered a project-local PDF with a Chinese filename. A saved line selection reached the real Composer and the loopback provider, with unsaved text excluded. The reference survived restart, and moving the source or exceeding the line-size limit blocked sending. Two restarted sessions retained separate historical previews and byte-exact exports. |
-| Scratch Calculator and plugin copies | The installed desktop kept the opt-in command hidden until enabled. `6 * 7`, the result `42` and its note survived switching between two projects, restart and re-enable. Disabling closed the panel and removed the command. A reviewed installed copy with the same ID could be selected or reverted, with the chosen copy taking effect on restart and preserving the disabled state. |
+| Bundled File Manager | The installed desktop rendered a project-local PDF with a Chinese filename. A saved line selection reached the real Composer and the loopback provider, with unsaved text excluded. The reference survived restart, and moving the source or exceeding the line-size limit blocked sending. Two restarted sessions retained separate historical previews and byte-exact exports. Two open editor tabs kept independent drafts. Find selected the target text, Go to line navigated to line two, and saving one tab left the other draft and original on disk unchanged. |
+| Scratch Calculator and plugin copies | The installed desktop kept the opt-in command hidden until enabled. `6 * 7`, the result `42` and its note survived switching between two projects, restart and re-enable. Disabling closed the panel and removed the command. A reviewed installed copy with the same ID could be selected or reverted, with the chosen copy taking effect on restart and preserving the disabled state. Switching from the 0.25.0 File Manager copy to the candidate separately requested consent for listing and reading historical file versions. |
 | Delegation | The installed desktop ran two workers with one queued, cancelled the queued task, stopped an individual worker and stopped the remaining worker as a group. The coordinator stayed active, partial output remained visible, all three terminal states persisted, and a same-session follow-up started immediately after Stop. The macOS fixture separately verified inherited model and recovery after Host restart. |
-| Shared folders and plugin grants | The installed Host verified exclusive primary roots, independent grants and revocation, allowed and denied Edit moves, and retained access across restart. It rejected a relocation with a missing shared directory, preserved source access, accepted the completed copy on retry, and removed one project's grant and session while retaining the other one's access and all original file digests. The macOS storage relocation fixture separately proved plugin grant and revocation behavior. |
+| Shared folders and plugin grants | The installed Edit project dialog started with a new shared folder ungranted, saved access, then revoked it after restart. The installed Host verified exclusive primary roots, independent grants and revocation, allowed and denied Edit moves, and retained access across restart. It rejected a relocation with a missing shared directory, preserved source access, accepted the completed copy on retry, and removed one project's grant and session while retaining the other one's access and all original file digests. The installed storage picker migrated a managed profile on restart and retained the session owner, relocated grant and file bytes. The fixture supplied the native picker response. The macOS storage relocation fixture separately proved plugin grant and revocation behavior. |
 | Compaction and usage | The installed sidecar passed five usage and context-window scenarios, including cached usage and model windows that should or should not trigger compaction. Four restoration boundaries passed with two sidecar restarts each. The installed Host recovered the compacted tail and its token count after restart. The sidecar fixture used a controlled provider and recorded Host calls. |
-| Late delivery and low space | The macOS continuation fixture assigned a late file and resumed output to the original turn after switching projects and verified a single claim across restart. Host lifecycle tests checked missed file names, protection of existing deliveries and resumption after a simulated low-space condition. |
+| Composer delivery, answer selection and model budgets | The installed desktop sent a correction immediately while two delegates stayed active and kept the ordinary prompt queued until their reports returned. Both user messages persisted once. The ordinary answer stored the provider's 25-token total. Regenerating produced a second answer and the version controls switched between the two. The model menu rejected a compaction threshold above the request budget and saved separate request and compaction values for the selected model. |
+| Late delivery and low space | The installed desktop continued once after the original turn ended. The late file belonged to that turn after switching projects, and its bytes matched after the Host reopened. Cancelling a second continuation let its process exit without a model request. The macOS fixture also verified the follow-up edit's ownership and a single claim across restart. Host lifecycle tests checked missed file names, protection of existing deliveries and resumption after simulated low space. |
+| Large tool output | The installed Host paginated a 110,002-line log. Read clipped an overlong Unicode line while retaining the next line, and Grep returned the two expected line anchors. A failing Bash command reported truncation and kept the final Chinese stderr message. |
+| Folded search and narrow window | A narrow installed desktop window expanded a folded assistant message to show a Chinese match, and found an older match after loading more history. Chromium IME composition committed Chinese to the Composer without sending a request during composition. The same window size previewed a locally pasted image and showed three reachable authorization actions. Denial was returned to the local model fixture. |
 | Long-session comparison | Three controlled pairs completed the switching, streaming and native wheel fixture. See the timings and coverage below. |
 
 The QA guest was reinstalled with the same candidate after the rollback
@@ -64,7 +68,8 @@ For packaged desktop checks, pass the installed executable as the first
 argument to `scripts/e2e-file-manager-lines.mjs` and
 `scripts/e2e-subagent-stop.mjs`, and set `PI_DESKTOP_HOST_BIN` to the installed
 Host. The File Manager run used Playwright 1.62.1 from a staged directory
-specified by `PI_FILE_MANAGER_QA_DIR`. For compaction and usage, pass the
+specified by `PI_FILE_MANAGER_QA_DIR` with the Chromium sandbox enabled.
+For compaction and usage, pass the
 installed `resources/agent-runtime/sidecar.js` with `--bundle` to
 `scripts/e2e-context-usage-compaction.mjs` and
 `scripts/e2e-compaction-restore-tool-pairs.mjs`.
@@ -109,23 +114,14 @@ the live tail after the first native wheel event.
 The idle interval and the number of repetitions limit the CPU comparison.
 In [earlier diagnostic samples](https://github.com/w4yne00/Pie-Code/blob/00366505bb1c78365173af844a2d82bf8f61dfc9/docs/project/pie-code-0.25.2-kylin-arm64-acceptance/long-session.jsonl),
 the startup guide intercepted the wheel input. The completed pairs above
-measure switching, streaming and scrolling. The full folded process
-and search behavior still follows the
+measure switching, streaming and scrolling. The installed folded process
+and search checks are recorded above. See the
 [conversation test plan](../spec/06-delivery/e2e/conversation.md).
 
 ## Release decision
 
-Publication is pending the following checks and independent maintainer
-review.
-
-- Cover concurrent File Manager drafts, search and positioning, and confirm
-  plugin permission prompts when switching copies. See the
-  [freeze record](kylin-0.25.2-freeze.md) for included and deferred plugins.
-- Verify installed late delivery ownership and archive and deletion
-  confirmation in the [session delivery scenario](../spec/06-delivery/e2e/tools-and-workspace.md#e2e-pie-session-deliveries).
-- Complete the installed checks for large tool output, folded search,
-  Chinese input and narrow layouts.
-- Verify queued and immediate Composer delivery, answer selection, and
-  context budgets and usage accounting through the installed desktop.
-- Verify shared folder settings and revocation through Edit project and
-  the installed desktop storage picker.
+The recorded Kylin checks used the single candidate DEB listed above. See
+the [freeze record](kylin-0.25.2-freeze.md) for included and deferred features.
+Publication awaits the separate review and maintainer confirmation required
+by #145. The two desktop fixtures that passed only on an individual rerun
+and the guest Git limitation remain visible for that review.

@@ -97,6 +97,7 @@ try {
   const launch = async () => {
     application = await _electron.launch({
       executablePath: packagedExecutable || resolveElectronBinary(root).electronBinary,
+      ...(packagedExecutable && { chromiumSandbox: true }),
       args: [`--user-data-dir=${join(scratch, "profile")}`, ...(packagedExecutable ? [] : ["."])],
       cwd: appDir, env,
     });
