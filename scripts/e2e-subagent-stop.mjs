@@ -5,12 +5,14 @@ import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { repositoryRoot, resolveElectronBinary } from "./e2e/boot.mjs";
 import { resolveHostBinary } from "./e2e/host.mjs";
 
 const root = repositoryRoot();
 const show = process.argv.includes("--show");
+const packagedArgument = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
+const packagedExecutable = packagedArgument && resolve(packagedArgument);
 const scratch = await mkdtemp(join(tmpdir(), "pi-subagent-stop-"));
 const workspace = join(scratch, "workspace");
 await mkdir(workspace);
@@ -124,7 +126,15 @@ async function connect(port, type) {
 const ports = [await freePort(), await freePort()];
 const env = { ...process.env, HOME: join(scratch, "home"), PI_DESKTOP_DATA_DIR: join(scratch, "data"), PI_DESKTOP_HOST_BIN: resolveHostBinary(), PI_DESKTOP_PLAN_UI_PROBE: "1", PI_DESKTOP_TEST_API_KEY: "local-fixture", PI_DESKTOP_TEST_BASE_URL: `http://127.0.0.1:${server.address().port}/v1`, PI_DESKTOP_TEST_MODEL: "deepseek-flash", ELECTRON_RENDERER_URL: "", PI_DESKTOP_START_MAXIMIZED: "0" };
 delete env.ELECTRON_RUN_AS_NODE;
-const child = spawn(resolveElectronBinary(root).electronBinary, [`--remote-debugging-port=${ports[0]}`, `--inspect=${ports[1]}`, `--user-data-dir=${join(scratch, "profile")}`, "."], { cwd: join(root, "apps/desktop"), env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
+const child = spawn(packagedExecutable || resolveElectronBinary(root).electronBinary, [
+  `--remote-debugging-port=${ports[0]}`,
+  `--inspect=${ports[1]}`,
+  `--user-data-dir=${join(scratch, "profile")}`,
+  ...(packagedExecutable ? [] : ["."]),
+], {
+  cwd: packagedExecutable ? dirname(packagedExecutable) : join(root, "apps/desktop"),
+  env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32",
+});
 let output = "";
 child.stdout.on("data", chunk => { output += chunk; });
 child.stderr.on("data", chunk => { output += chunk; });
@@ -140,6 +150,7 @@ try {
   await until(() => page.evaluate("!!window.piDesktop"), "preload startup");
   await until(() => page.evaluate("!!window.__PI_DESKTOP__"), "renderer startup");
   await until(() => main.evaluate("typeof globalThis.__PI_DESKTOP_PLAN_UI_PROBE === 'function'"), "main probe startup");
+  if (packagedExecutable) await page.evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
   const setup = await main.evaluate(`globalThis.__PI_DESKTOP_PLAN_UI_PROBE({operation:'liveSetup',workspace:${JSON.stringify(workspace)}})`);
   assert.equal(setup.ok, true, JSON.stringify(setup));
   const invoke = (key, ...input) => page.evaluate(`piDesktop.invoke(piDesktop.channels.invoke[${JSON.stringify(key)}],...${JSON.stringify(input)})`);

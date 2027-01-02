@@ -555,18 +555,25 @@ desktopChecks: try {
     "completed MCP turn");
   const toolRow = `.tool-row.status-success[data-message-id="${mcpCallId}"]`;
   await until(() => evaluate(`(() => {
-    const row = document.querySelector(${JSON.stringify(toolRow)});
-    if (!row) return false;
-    for (const selector of [".turn-process", ".process-activity-group", ".tool-row"]) {
-      const toggle = row.closest(selector)?.querySelector(
-        ':scope > button[aria-expanded=false], :scope > .tool-row-head > button[aria-expanded=false]',
-      );
-      if (toggle && !toggle.disabled) {
-        toggle.click();
-        return false;
-      }
+    const turn = [...document.querySelectorAll('.session-pane[data-visible=true] .assistant-turn')]
+      .find((entry) => entry.innerText.includes(${JSON.stringify(mcpFinished)}));
+    if (!turn) return false;
+    // Folded process sections can unmount their tool rows. Open the owning
+    // turn and its activity group before looking for the successful call.
+    const closed = 'button[aria-controls][aria-expanded=false]:not(:disabled)';
+    const disclosures = [...turn.querySelectorAll(closed)].filter((button) => button.getClientRects().length);
+    const enclosingDisclosure = (selector) => disclosures.find((button) =>
+      button.closest('.turn-process, .process-activity-group, .tool-row')?.matches(selector));
+    const row = turn.querySelector(${JSON.stringify(toolRow)});
+    const toggle = enclosingDisclosure('.turn-process')
+      ?? (row
+        ? row.querySelector(closed)
+        : enclosingDisclosure('.process-activity-group'));
+    if (toggle) {
+      toggle.click();
+      return false;
     }
-    const body = row.querySelector(".tool-row-body");
+    const body = row?.querySelector(".tool-row-body");
     return body?.getClientRects().length && body.innerText.includes(${JSON.stringify(mcpMarker)});
   })()`), "expand successful MCP tool row");
   assert.deepEqual(businessCalls, legacyMcp ? ["interrupted", "explicit"] : [undefined]);

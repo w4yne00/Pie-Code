@@ -9,11 +9,13 @@ Darwin arm64, Node 26.15.0, Python 3.9.6. The scripts ran from the
 uncommitted task worktree. All profiles and projects were synthetic.
 No provider requests or real user profiles were needed.
 
-## Reproduce from the repository root
+## Reproduce the historical v35 rehearsal
 
-Use the repository toolchain and shared dependencies. Save a separate
-v34 Host executable before building the integrated v35 candidate. Set
-`OLD_HOST` and `NEW_HOST` to their absolute paths on the test platform.
+Use the repository toolchain and shared dependencies at `6081e294b`.
+Save a separate v34 Host executable before building the integrated v35
+Host. Set `OLD_HOST` and `NEW_HOST` to their absolute paths on the test
+platform. The [0.25.2 acceptance record](pie-code-0.25.2-kylin-acceptance.md)
+covers the newer v38 candidate.
 
 ```bash
 pnpm --filter @pi-desktop/shared build

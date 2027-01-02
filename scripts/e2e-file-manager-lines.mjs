@@ -14,11 +14,14 @@ import { seedDeliveries, checkDeliveries } from "./e2e/file-manager-deliveries.m
 import { createSession } from "./e2e/session.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const builtinPlugins = join(root, "apps/desktop/resources/plugins");
+const packagedExecutable = process.argv[2] && resolve(process.argv[2]);
+const appDir = packagedExecutable ? dirname(packagedExecutable) : join(root, "apps/desktop");
+const builtinPlugins = join(appDir, "resources/plugins");
 const qa = createRequire(join(process.env.PI_FILE_MANAGER_QA_DIR || root, "package.json"));
 const { _electron } = qa("playwright");
-assertDesktopBuild(root);
+if (!packagedExecutable) assertDesktopBuild(root);
 const scratch = await realpath(await mkdtemp(join(tmpdir(), "pie-file-lines-")));
+const profileEnv = packagedExecutable ? { HOME: scratch } : {};
 const dataDir = join(scratch, "data");
 const project = join(scratch, "project");
 const source = join(project, "sample.txt");
@@ -63,7 +66,7 @@ try {
   await writeFile(source, "saved first line\nsaved second line\nEXCLUDED THIRD LINE\n");
   await new Promise((done, reject) => { provider.once("error", reject); provider.listen(0, "127.0.0.1", done); });
   const hostBin = resolveHostBinary();
-  const host = new Host(hostBin, dataDir, { quiet: true, env: { PI_DESKTOP_BUILTIN_PLUGINS_DIR: builtinPlugins, PI_DESKTOP_AGENTS_DIR: join(scratch, "agents") } });
+  const host = new Host(hostBin, dataDir, { quiet: true, env: { ...profileEnv, PI_DESKTOP_BUILTIN_PLUGINS_DIR: builtinPlugins, PI_DESKTOP_AGENTS_DIR: join(scratch, "agents") } });
   let sessionId, deliveries;
   await host.start();
   try {
@@ -86,14 +89,18 @@ try {
   } finally { await host.stop(); }
   stage("installed");
 
-  const env = { ...process.env, PI_DESKTOP_DATA_DIR: dataDir, PI_DESKTOP_HOST_BIN: hostBin,
+  const env = { ...process.env, ...profileEnv, PI_DESKTOP_DATA_DIR: dataDir, PI_DESKTOP_HOST_BIN: hostBin,
     PI_DESKTOP_BUILTIN_PLUGINS_DIR: builtinPlugins, PI_DESKTOP_AGENTS_DIR: join(scratch, "agents"),
     PI_CODING_AGENT_DIR: join(scratch, "agent"), ELECTRON_RENDERER_URL: "", PI_DESKTOP_START_MAXIMIZED: "0" };
   delete env.ELECTRON_RUN_AS_NODE;
   let firstLaunch = true;
   const launch = async () => {
-    application = await _electron.launch({ executablePath: resolveElectronBinary(root).electronBinary,
-      args: [`--user-data-dir=${join(scratch, "profile")}`, "."], cwd: join(root, "apps/desktop"), env });
+    application = await _electron.launch({
+      executablePath: packagedExecutable || resolveElectronBinary(root).electronBinary,
+      ...(packagedExecutable && { chromiumSandbox: true }),
+      args: [`--user-data-dir=${join(scratch, "profile")}`, ...(packagedExecutable ? [] : ["."])],
+      cwd: appDir, env,
+    });
     const deadline = Date.now() + 30_000;
     shell = undefined;
     while (!shell) {
@@ -109,7 +116,9 @@ try {
     shell.on("pageerror", (error) => errors.push(String(error)));
     await shell.waitForFunction(() => typeof window.__PI_DESKTOP__?.selectSession === "function");
     await shell.locator(".app-shell:not(.app-shell-boot):not(.is-booting)").waitFor();
-    if (firstLaunch) {
+    if (packagedExecutable) {
+      await shell.evaluate(() => window.__PI_DESKTOP__.skipStartupOverlays());
+    } else if (firstLaunch) {
       await shell.locator('[data-surface="startup-guide"] header button').click();
       firstLaunch = false;
     }

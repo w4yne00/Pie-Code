@@ -2,6 +2,7 @@
 /** Compare packaged builds using the same synthetic history and loopback stream. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -9,7 +10,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { bindingForCustomModel, IPC } from "../packages/shared/dist/index.js";
 import { Host } from "./e2e/host.mjs";
-import { launchPieCodeDesktop } from "./e2e/pie-code-desktop.mjs";
+import { finishCleanup, launchPieCodeDesktop } from "./e2e/pie-code-desktop.mjs";
 import { waitFor } from "./e2e/wait.mjs";
 
 const [executable, label] = process.argv.slice(2);
@@ -61,6 +62,57 @@ function processRss(pid) {
   return rows.filter(([child]) => descendants.has(child)).map(([pid, , rssKiB]) => ({ pid, rssKiB }));
 }
 
+const cpuTickRate = Number(execFileSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).trim());
+assert(cpuTickRate > 0);
+async function measureIdleCpu(pid) {
+  const sample = () => processRss(pid).flatMap(({ pid }) => {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      return [[pid, Number(fields[11]) + Number(fields[12])]];
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ESRCH") throw error;
+      return [];
+    }
+  });
+  const start = new Map(sample());
+  const started = performance.now();
+  await delay(2000);
+  const ticks = sample().reduce((sum, [pid, total]) =>
+    sum + (start.has(pid) ? total - start.get(pid) : 0), 0);
+  return { elapsedMs: performance.now() - started, ticks, tickRate: cpuTickRate };
+}
+
+async function measureWheel(cdp, evaluate) {
+  const layout = () => evaluate(`(() => {
+    const el = document.querySelector('[data-session-pane][data-visible="true"] [data-scroll-owner="transcript"]');
+    const box = el.getBoundingClientRect();
+    const points = [[0.5, 0.3], [0.3, 0.5], [0.7, 0.65]].map(([a, b]) => ({
+      x: Math.round(box.left + box.width * a), y: Math.round(box.top + box.height * b),
+    }));
+    const point = points.find(({ x, y }) => el.contains(document.elementFromPoint(x, y))) ?? points[0];
+    const target = document.elementFromPoint(point.x, point.y);
+    return { top: el.scrollTop, max: el.scrollHeight - el.clientHeight,
+      ...point, width: box.width, height: box.height, target: target?.className,
+      pointerInside: el.contains(target),
+    };
+  })()`);
+  const before = await layout();
+  const { x, y } = before;
+  const deltaY = before.top > 4 ? -360 : 360;
+  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  const started = performance.now();
+  for (let attempt = 0; attempt < 6; attempt++) {
+    await cdp("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY });
+    await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+    const after = await layout();
+    if (Math.abs(after.top - before.top) > 1) {
+      return { before, after, attempts: attempt + 1, observedMs: performance.now() - started };
+    }
+  }
+  return { before, after: await layout(), error: "No transcript motion after six input events" };
+}
+
 const scratch = await mkdtemp(join(tmpdir(), "pie-long-session-"));
 const dataDir = join(scratch, "data");
 const binary = join(dirname(executable), "resources", "bin", "pi-desktop-host-core");
@@ -69,7 +121,12 @@ const env = {
   HOME: scratch, PI_DESKTOP_DATA_DIR: dataDir, PI_CODING_AGENT_DIR: join(scratch, "agent"),
 };
 const host = new Host(binary, dataDir, { env, quiet: true });
+const failures = [];
 let desktop;
+let measurements;
+let memoryTimer;
+let peakRssKiB = 0;
+let memorySamples = 0;
 try {
   await new Promise((resolve, reject) => provider.once("error", reject).listen(0, "127.0.0.1", resolve));
   await host.start();
@@ -96,8 +153,17 @@ try {
   }
   await host.stop();
   desktop = await launchPieCodeDesktop({ executable, env, detached: true, args: ["--lang=en-US"] });
+  memoryTimer = setInterval(() => {
+    const rssKiB = processRss(desktop.child.pid).reduce((total, row) => total + row.rssKiB, 0);
+    peakRssKiB = Math.max(peakRssKiB, rssKiB);
+    memorySamples++;
+  }, 250).unref();
   const { cdp, evaluate, invoke } = desktop;
   await waitFor(() => evaluate("!!document.querySelector('[data-sidebar-session-row]')"), 15_000, "session catalog");
+  await waitFor(() => evaluate('typeof window.__PI_DESKTOP__?.skipStartupOverlays === "function"'),
+    5000, "startup overlay automation ready");
+  await evaluate("window.__PI_DESKTOP__.skipStartupOverlays()");
+  await waitFor(() => evaluate("!document.querySelector('[aria-modal=true]')"), 5000, "startup overlays dismissed");
   await evaluate("document.querySelector('[data-action=\"recent-sessions-load-more\"]')?.click()");
   const reads = [];
   const rowSelector = index => `[data-sidebar-session-row="${sessions[index].id}"] .thread-item-main`;
@@ -112,14 +178,15 @@ try {
       const sample = () => {
         const pane = document.querySelector(${JSON.stringify(`[data-session-pane="${id}"][data-visible="true"]`)});
         const elapsed = performance.now() - started;
-        if (pane?.textContent.includes(${JSON.stringify(tail)})) {
-          ms ??= elapsed;
-          if (!pane.querySelector('.transcript-settle-veil[data-phase="covering"]')) {
-            resolve({ ms, revealMs: elapsed });
-            return;
-          }
+        const tailMounted = pane?.textContent.includes(${JSON.stringify(tail)}) ?? false;
+        if (tailMounted) ms ??= elapsed;
+        if (pane && ms !== undefined && !pane.querySelector('.transcript-settle-veil[data-phase="covering"]')) {
+          resolve({ ms, revealMs: elapsed, tailMountedAtReveal: tailMounted });
+          return;
         }
-        if (elapsed > 8000) reject(new Error("selected history did not become visible"));
+        if (elapsed > 8000) reject(new Error(ms === undefined
+          ? "Session ${index}: tail marker did not mount"
+          : "Session ${index}: selected pane did not finish revealing after the tail first mounted"));
         else requestAnimationFrame(sample);
       };
       requestAnimationFrame(sample);
@@ -175,15 +242,27 @@ try {
     const { session } = await invoke(IPC.invoke.sessionGet, sessionId);
     return session?.messages.at(-1)?.content?.endsWith(marker);
   }, 10_000, "durable loopback reply");
-  console.log(JSON.stringify({
+  const idleCpu = await measureIdleCpu(desktop.child.pid);
+  const wheel = await measureWheel(cdp, evaluate).catch(error => ({ error: error.message }));
+  measurements = {
+    idleCpu, wheel, peakRssKiB, memorySamples,
     label, fixture: { sessionCount, messagesPerSession, bodyBytes: Buffer.byteLength(body), chunks, chunkIntervalMs },
     reads, initialMemory, hoverMemory, switchedMemory, settledMemory, stream,
-  }));
+  };
   await desktop.quit();
+} catch (error) {
+  failures.push(error);
 } finally {
-  await desktop?.forceStop();
-  await host.stop();
-  provider.closeAllConnections();
-  await new Promise(resolve => provider.close(resolve));
-  await rm(scratch, { recursive: true, force: true });
+  clearInterval(memoryTimer);
+  await finishCleanup(
+    failures,
+    () => desktop?.forceStop(),
+    () => host.stop(),
+    () => {
+      provider.closeAllConnections();
+      return new Promise(resolve => provider.close(resolve));
+    },
+    () => rm(scratch, { recursive: true, force: true, maxRetries: 3 }),
+  );
 }
+console.log(JSON.stringify(measurements));
